@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Baudet | Friendly Helpful Harness</title>
+    <link rel="stylesheet" href="style.css">
+
+</head>
+<body>
+    <header>
+        <h1>Baudet</h1>
+    </header>
+
+    <div class="container">
+        <main class="content">
+            <section id="about">
+                <h2>What is Baudet?</h2>
+                <p>Baudet is a <strong>friendly helpful harness</strong> designed to bridge the gap between Large Language Models and professional software development. It provides a structured environment where AI agents can operate with production-grade discipline, ensuring correctness, maintainability, and safety.</p>
+                <div class="card">
+                    <p>Unlike standard chat interfaces, Baudet focuses on <strong>Behavior-Driven Development (BDD)</strong>, minimal diffs, and strict engineering principles to deliver high-quality code changes without introducing regressions.</p>
+                </div>
+            </section>
+
+            <section id="why">
+                <h2>Why Baudet?</h2>
+                <p>Modern AI is powerful but often lacks the context and constraints required for professional engineering. Baudet solves this by implementing:</p>
+                <ul>
+                    <li><strong>Strict Engineering Principles:</strong> Correctness over speed, minimal diffs, and no speculative fixes.</li>
+                    <li><strong>Integrated Tooling:</strong> Seamless access to git, file system, and external MCP servers.</li>
+                    <li><strong>Verification-First Workflow:</strong> A mandate to run tests and verify behavior before reporting success.</li>
+                </ul>
+            </section>
+
+            <section id="help">
+                <h2>Help & Quickstart</h2>
+                <p>To get started with Baudet, you need to provide the harness with the necessary permissions to interact with your project. Baudet operates in a controlled environment to ensure that all changes are reviewed and approved.</p>
+                <div class="card">
+                    <h3>Basic Usage</h3>
+                    <p>Once connected, you can ask Baudet to perform complex tasks like:</p>
+                    <ul>
+                        <li>"Fix the bug in the authentication logic and verify it with a BDD test."</li>
+                        <li>"Refactor the API client to support timeouts, ensuring existing behavior is preserved."</li>
+                        <li>"Perform a git add, commit, and push for the current changes."</li>
+                    </ul>
+                </div>
+            </section>
+
+            <section id="config">
+                <h2>Configuration</h2>
+                <p>Baudet can be configured via environment variables and JSON files to handle authentication and transport settings.</p>
+                <h3>Authentication Override</h3>
+                <p>If you need to override default Git credentials, set the <code>BAUDET_GIT_AUTH_FILE</code> environment variable to an absolute path of a JSON file:</p>
+                <pre>{
+  "https://github.com/user/repo.git": {
+    "username": "my-user",
+    "token_env": "GITHUB_TOKEN"
+  }
+}</pre>
+                <p>Baudet will resolve the token from the specified environment variable for enhanced security.</p>
+            </section>
+
+            <section id="mcp">
+                <h2>Adding MCP Servers</h2>
+                <p>Baudet leverages the <strong>Model Context Protocol (MCP)</strong> to extend its capabilities. MCP servers allow Baudet to interact with external data sources, APIs, and specialized tools.</p>
+                <div class="card">
+                    <h3>How to add a server</h3>
+                    <p>Add the server configuration to your <code>mcp_config.json</code>:</p>
+                    <pre>{
+  "mcpServers": {
+    "my-custom-tool": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-everything"]
+    }
+  }
+}</pre>
+                    <p>Once added, Baudet will automatically discover the available tools and use them to provide more accurate and context-aware responses.</p>
+                </div>
+            </section>
+        </main>
+
+        <aside class="sitemap">
+            <h3>Sitemap</h3>
+            <ul>
+                <li><a href="#about">What is Baudet?</a></li>
+                <li><a href="#why">Why Baudet?</a></li>
+                <li><a href="#help">Help & Quickstart</a></li>
+                <li><a href="#config">Configuration</a></li>
+                <li><a href="#mcp">MCP Servers</a></li>
+            </ul>
+        </aside>
+    </div>
+</body>
+</html>
