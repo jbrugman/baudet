@@ -65,15 +65,12 @@
                 <p>Baudet leverages the <strong>Model Context Protocol (MCP)</strong> to extend its capabilities. MCP servers allow Baudet to interact with external data sources, APIs, and specialized tools.</p>
                 <div class="card">
                     <h3>How to add a server</h3>
-                    <p>Add the server configuration to your <code>mcp_config.json</code>:</p>
-                    <pre>{
-  "mcpServers": {
-    "my-custom-tool": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-everything"]
-    }
-  }
-}</pre>
+                    <p>Add the server configuration via the <strong>Settings</strong> menu within Baudet. You can specify the command and arguments for each MCP server, and then approve the server to enable its tools.</p>
+                    <div class="card">
+                        <p><strong>Example Configuration:</strong></p>
+                        <pre>Command: npx
+Args: -y @modelcontextprotocol/server-everything</pre>
+                    </div>
                     <p>Once added, Baudet will automatically discover the available tools and use them to provide more accurate and context-aware responses.</p>
                 </div>
             </section>
