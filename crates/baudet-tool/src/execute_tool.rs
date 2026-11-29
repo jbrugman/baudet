@@ -1,9 +1,9 @@
-use crate::command_signature;
 use crate::execute_workspace::ExecuteWorkspace;
 use crate::git_tool::GitTool;
 use crate::process_runner::ProcessRunner;
 use crate::safe_commands;
 use crate::tool::{Tool, ToolContext, ToolResult};
+use crate::{command_policy, command_signature};
 use baudet_core::item::ItemKind;
 use serde_json::{json, Value};
 use std::fs;
@@ -76,6 +76,9 @@ impl Tool for ExecuteTool {
         let Some(command) = args.get("command").and_then(Value::as_str).filter(|text| !text.trim().is_empty()) else {
             return fail("needs a command argument");
         };
+        if let Some(reason) = command_policy::forbidden_reason(command) {
+            return fail(reason);
+        }
         if let Some(result) = self.git.execute_shell(command, ctx) {
             return result;
         }
@@ -395,6 +398,28 @@ mod tests {
 
     fn run(args: Value, ctx: &ToolContext) -> ToolResult {
         ExecuteTool::default().execute(&args, ctx)
+    }
+
+    #[test]
+    fn given_execute_rights_when_root_removal_is_requested_then_both_routes_refuse_before_approval() {
+        let approvals = recorder(true);
+        // No workspace is linked, so a regression here cannot launch a process.
+        let mut context = ctx(Path::new("."), &approvals, true);
+        context.root = None;
+        for tool in [ExecuteTool::default(), ExecuteTool::for_project(GitTool::default())] {
+            for auto_safe in [true, false] {
+                context.auto_approve_safe = auto_safe;
+                for command in ["rm -rf /", "echo ready && /bin/rm -fR -- '/'", "sudo rm --recursive /."] {
+                    let result = tool.execute(&json!({"command": command}), &context);
+                    assert!(!result.ok, "{command}");
+                    assert_eq!(
+                        result.output, "run_command: command policy forbids recursive removal of the filesystem root",
+                        "{command}"
+                    );
+                }
+            }
+        }
+        assert!(approvals.asked.lock().unwrap().is_empty());
     }
 
     #[cfg(target_os = "windows")]

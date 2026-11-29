@@ -1,3 +1,4 @@
+use crate::command_policy::shell_segments;
 use crate::command_signature;
 use crate::git_command::{self, GitWrites};
 #[cfg(target_os = "macos")]
@@ -74,44 +75,13 @@ fn git_program(word: &str) -> bool {
 }
 
 pub(crate) fn shell_git_calls(command: &str) -> Option<Result<Vec<ShellGitCall>, &'static str>> {
-    let command = command.trim();
-    let mut parts = Vec::new();
-    let mut chars = command.char_indices().peekable();
-    let mut start = 0;
-    let mut quote = None;
-    let mut literal = true;
-    while let Some((index, ch)) = chars.next() {
-        match (quote, ch) {
-            (Some('\''), '\'') | (Some('"'), '"') => quote = None,
-            (Some('\''), _) => {}
-            (_, '\\') if chars.next().is_none_or(|(_, next)| next == '\n' || next == '\r') => {
-                literal = false;
-            }
-            (_, '\\') => {}
-            (_, '$' | '`') => literal = false,
-            (Some(_), _) => {}
-            (None, '\'' | '"') => quote = Some(ch),
-            (None, '&' | '|' | ';' | '\n' | '\r' | '<' | '>') => {
-                parts.push(&command[start..index]);
-                if ch == '&' && chars.peek().is_some_and(|(_, next)| *next == '&') {
-                    let (end, _) = chars.next().unwrap();
-                    start = end + 1;
-                } else {
-                    literal = false;
-                    start = index + ch.len_utf8();
-                }
-            }
-            (None, '*' | '?' | '[' | '~' | '#' | '(' | ')' | '{' | '}') => literal = false,
-            _ => {}
-        }
-    }
-    parts.push(&command[start..]);
+    let (parts, literal) = shell_segments(command, true);
     if !parts.iter().any(|part| shlex::Shlex::new(part).next().as_deref().is_some_and(git_program)) {
         return None;
     }
     const UNSUPPORTED: &str =
         "shell Git commands must be literal Git calls, optionally joined with &&. Use the git tool for supported operations.";
-    if !literal || quote.is_some() {
+    if !literal {
         return Some(Err(UNSUPPORTED));
     }
     Some(

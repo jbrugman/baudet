@@ -1,6 +1,7 @@
 //! Permission-gated project tools and the model tool loop.
 
 pub mod call_extractor;
+mod command_policy;
 pub mod command_signature;
 pub mod diff;
 pub mod edit_file;
