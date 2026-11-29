@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1240" height="775" viewBox="0 0 1240 775" role="img" aria-labelledby="title description">
   <title id="title">Baudet system architecture</title>
-  <desc id="description">Baudet is a Rust desktop app with nine crates. The egui interface uses the application layer, which owns conversation state and turn orchestration and uses the project, tool and backend crates. The desktop app also contains storage, settings, shared types and translations. The backend connects to an OpenAI-compatible model endpoint, and the tool crate can connect to configured MCP servers outside the app. Arrows show selected dependencies and external connections. The diagram does not show execution order.</desc>
+  <desc id="description">Baudet is a Rust desktop app with nine crates. The egui interface uses the application layer, which owns conversation state and turn orchestration and uses the project, tool and backend crates. The project layer discovers scoped file guidance. The tool layer handles retry and repetition checks, file edits and sandboxed shell execution. Settings store context windows reported by model endpoints. The backend connects to an OpenAI-compatible model endpoint, and the tool crate can connect to configured MCP servers outside the app. Arrows show selected dependencies and external connections. The diagram does not show execution order.</desc>
   <defs>
     <marker id="dependency" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
       <path d="M0 0L10 5L0 10Z" fill="#52647d"/>
@@ -55,12 +55,12 @@
     <rect x="52" y="384" width="280" height="94" rx="10" class="card"/>
     <text x="70" y="414" class="name">baudet-projects</text>
     <text x="70" y="439" class="body">Project catalog and session links</text>
-    <text x="70" y="461" class="body">Folder permissions and tool access</text>
+    <text x="70" y="461" class="body">Folder rights and scoped AGENTS.md</text>
 
     <rect x="350" y="384" width="280" height="94" rx="10" class="card"/>
     <text x="368" y="414" class="name">baudet-tool</text>
-    <text x="368" y="439" class="body">Tool loop and execution</text>
-    <text x="368" y="461" class="body">Workspace files, Git, shell and MCP</text>
+    <text x="368" y="439" class="body">Tool loop, retries and repetition checks</text>
+    <text x="368" y="461" class="body">File edits, Git, shell policy and MCP</text>
 
     <rect x="648" y="384" width="280" height="94" rx="10" class="card"/>
     <text x="666" y="414" class="name">baudet-backend</text>
@@ -93,8 +93,8 @@
 
     <rect x="275" y="590" width="207" height="89" rx="10" class="card"/>
     <text x="292" y="619" class="name">baudet-settings</text>
-    <text x="292" y="642" class="body">Local preferences and</text>
-    <text x="292" y="663" class="body">provider configuration</text>
+    <text x="292" y="642" class="body">Preferences, endpoints and</text>
+    <text x="292" y="663" class="body">reported model windows</text>
 
     <rect x="498" y="590" width="207" height="89" rx="10" class="card"/>
     <text x="515" y="619" class="name">baudet-core</text>
