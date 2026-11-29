@@ -1,4 +1,3 @@
-
 use crate::safe_commands;
 
 pub fn workspace_pin(scope: &str, cwd: &str, command: impl serde::Serialize) -> String {

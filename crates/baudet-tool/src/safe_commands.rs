@@ -1,4 +1,3 @@
-
 use std::collections::HashSet;
 
 const UNSAFE_CHARS: [char; 17] = [';', '&', '|', '<', '>', '$', '(', ')', '{', '}', '\\', '`', '*', '?', '!', '#', '~'];

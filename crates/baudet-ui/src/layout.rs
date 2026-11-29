@@ -1,4 +1,3 @@
-
 pub const LEFT_WIDTH: f32 = 280.0;
 pub const RIGHT_WIDTH: f32 = 320.0;
 
@@ -23,11 +22,19 @@ pub struct Dividers {
 // Zero in existing settings means the panel has no saved width.
 pub(crate) fn encode_width(width: f32) -> i32 {
     let width = width.round() as i32;
-    if width > 0 { width } else { -1 }
+    if width > 0 {
+        width
+    } else {
+        -1
+    }
 }
 
 pub(crate) fn decode_width(stored: i32, fallback: f32) -> f32 {
-    if stored == -1 { 0.0 } else { resolve_divider(None, stored, fallback) }
+    if stored == -1 {
+        0.0
+    } else {
+        resolve_divider(None, stored, fallback)
+    }
 }
 
 pub fn resolve_divider(previous: Option<f32>, persisted: i32, fallback: f32) -> f32 {

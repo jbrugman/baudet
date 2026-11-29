@@ -1,4 +1,3 @@
-
 use crate::ids::new_project_id;
 use crate::project::Project;
 use baudet_core::Msg;
@@ -111,8 +110,22 @@ impl Catalog {
     pub fn set_folder(&self, id: &str, path: Option<&str>, permissions: i32) -> Result<(), CatalogError> {
         let mut state = self.lock();
         let project = Self::project_mut(&mut state.data, id)?;
-        project.folder_path = path.map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned);
+        let folder = path.map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned);
+        if project.folder_path != folder {
+            project.agent_instructions = false;
+        }
+        project.folder_path = folder;
         project.permissions = crate::permissions::Permissions::normalize(permissions);
+        if !project.can_load_agent_instructions() {
+            project.agent_instructions = false;
+        }
+        self.write(&mut state)
+    }
+
+    pub fn set_agent_instructions(&self, id: &str, enabled: bool) -> Result<(), CatalogError> {
+        let mut state = self.lock();
+        let project = Self::project_mut(&mut state.data, id)?;
+        project.agent_instructions = enabled && project.can_load_agent_instructions();
         self.write(&mut state)
     }
 
@@ -186,8 +199,8 @@ impl Catalog {
 
     pub fn delete_session(&self, id: &str, rollout_root: &Path) -> Result<(), CatalogError> {
         let mut state = self.lock();
-        let index = state.data.sessions.iter().position(|session| session.id == id)
-            .ok_or_else(|| CatalogError::NotFound {
+        let index =
+            state.data.sessions.iter().position(|session| session.id == id).ok_or_else(|| CatalogError::NotFound {
                 path: state.path.display().to_string(),
                 message: format!("sessie {id} bestaat niet"),
             })?;
@@ -196,7 +209,9 @@ impl Catalog {
         if let Err(error) = self.write(&mut state) {
             state.data.sessions.insert(index, record);
             if let Some(staged) = staged {
-                staged.restore().map_err(|rollback| std::io::Error::other(format!("{error}; could not restore conversation files: {rollback}")))?;
+                staged.restore().map_err(|rollback| {
+                    std::io::Error::other(format!("{error}; could not restore conversation files: {rollback}"))
+                })?;
             }
             return Err(error);
         }

@@ -1,4 +1,3 @@
-
 use crate::config::Settings;
 use std::io::Write;
 use std::path::{Path, PathBuf};

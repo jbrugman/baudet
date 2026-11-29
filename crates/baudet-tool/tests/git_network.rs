@@ -57,10 +57,8 @@ fn given_a_worktree_symlink_when_pushing_then_each_remote_receives_the_current_b
         git(&client, &["add", "client.txt"]);
         git(&client, &["commit", "-m", "Client commit"]);
 
-        let push = GitTool::with_writes().execute(
-            &json!({"command": "push", "args": ["origin", "main"]}),
-            &network_context(&client),
-        );
+        let push = GitTool::with_writes()
+            .execute(&json!({"command": "push", "args": ["origin", "main"]}), &network_context(&client));
 
         assert!(push.ok, "{transport}: {}", push.output);
         assert_eq!(git(&remote, &["rev-parse", "main"]), git(&client, &["rev-parse", "HEAD"]));

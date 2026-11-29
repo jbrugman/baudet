@@ -1,4 +1,3 @@
-
 use crate::command_signature;
 use crate::execute_workspace::ExecuteWorkspace;
 use crate::git_tool::GitTool;
@@ -63,9 +62,11 @@ impl Tool for ExecuteTool {
     }
 
     fn can_run_parallel(&self, args: &Value, ctx: &ToolContext) -> bool {
-        !cfg!(target_os = "windows") && ctx.auto_approve_safe && args.get("command").and_then(Value::as_str).is_some_and(|command| {
-            safe_commands::is_safe(command) && crate::git_tool::shell_git_calls(command).is_none()
-        })
+        !cfg!(target_os = "windows")
+            && ctx.auto_approve_safe
+            && args.get("command").and_then(Value::as_str).is_some_and(|command| {
+                safe_commands::is_safe(command) && crate::git_tool::shell_git_calls(command).is_none()
+            })
     }
 
     fn execute(&self, args: &Value, ctx: &ToolContext) -> ToolResult {
@@ -96,7 +97,11 @@ impl Tool for ExecuteTool {
             }
             let outcome = crate::windows_appcontainer::system_cmd().and_then(|exe| {
                 crate::windows_appcontainer::run_project(
-                    &cwd, true, &exe, &format!("cmd.exe /d /s /c \"{command}\""), (timeout * 1000) as u32,
+                    &cwd,
+                    true,
+                    &exe,
+                    &format!("cmd.exe /d /s /c \"{command}\""),
+                    (timeout * 1000) as u32,
                 )
             });
             return match outcome {
@@ -115,11 +120,11 @@ impl Tool for ExecuteTool {
             let allowed = ctx.auto_allow();
             let trusted = command_signature::pinned(command);
             let family = command_signature::trusted_entry(command);
-            let pre_approved = !cfg!(target_os = "windows") && (
-                allowed.contains(&pin) || allowed.contains(&trusted)
-                || (ctx.auto_approve_safe && safe_commands::is_safe(command))
-                || family.as_deref().is_some_and(|key| ctx.trusted_commands().iter().any(|t| t == key))
-            );
+            let pre_approved = !cfg!(target_os = "windows")
+                && (allowed.contains(&pin)
+                    || allowed.contains(&trusted)
+                    || (ctx.auto_approve_safe && safe_commands::is_safe(command))
+                    || family.as_deref().is_some_and(|key| ctx.trusted_commands().iter().any(|t| t == key)));
 
             if !pre_approved && !(ctx.approve_command)(command, &cwd, timeout as u32, &pin) {
                 return fail("the user declined to run this command");
@@ -145,7 +150,15 @@ impl Tool for ExecuteTool {
             #[cfg(not(target_os = "linux"))]
             let script_arg = script.to_str().map(str::to_owned);
             match script_arg {
-                Some(script_arg) => run_sandboxed(&["/bin/bash", &script_arg], &cwd, temp, timeout, ctx.read_granted, ctx.write_granted, |_| {}),
+                Some(script_arg) => run_sandboxed(
+                    &["/bin/bash", &script_arg],
+                    &cwd,
+                    temp,
+                    timeout,
+                    ctx.read_granted,
+                    ctx.write_granted,
+                    |_| {},
+                ),
                 None => Err(command_start_error()),
             }
         } else {
@@ -251,9 +264,8 @@ pub(crate) fn run_sandboxed(
     let project_param = format!("PROJECT={cwd_param}");
     let temp_param = format!("TEMP={temp_param}");
     let program_param = format!("PROGRAM={}", command.first().ok_or_else(command_start_error)?);
-    let mut argv = vec![
-        "/usr/bin/sandbox-exec", "-D", &project_param, "-D", &temp_param, "-D", &program_param, "-p", &profile,
-    ];
+    let mut argv =
+        vec!["/usr/bin/sandbox-exec", "-D", &project_param, "-D", &temp_param, "-D", &program_param, "-p", &profile];
     argv.extend_from_slice(command);
     ProcessRunner::run_with(&argv, cwd, Duration::from_secs(timeout), |command| {
         command.env_clear().env("PATH", "/usr/bin:/bin").env("HOME", temp).env("TMPDIR", temp);
@@ -281,16 +293,36 @@ pub(crate) fn run_sandboxed(
 
     let mut argv = vec![
         "/usr/bin/bwrap",
-        "--unshare-user", "--disable-userns", "--unshare-pid", "--unshare-net",
-        "--unshare-ipc", "--unshare-uts", "--die-with-parent", "--new-session",
-        "--ro-bind", "/usr", "/usr",
-        "--ro-bind-try", "/bin", "/bin",
-        "--ro-bind-try", "/lib", "/lib",
-        "--ro-bind-try", "/lib64", "/lib64",
-        "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache",
-        "--dev", "/dev",
-        "--proc", "/proc",
-        "--bind", temp_path, "/tmp",
+        "--unshare-user",
+        "--disable-userns",
+        "--unshare-pid",
+        "--unshare-net",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--die-with-parent",
+        "--new-session",
+        "--ro-bind",
+        "/usr",
+        "/usr",
+        "--ro-bind-try",
+        "/bin",
+        "/bin",
+        "--ro-bind-try",
+        "/lib",
+        "/lib",
+        "--ro-bind-try",
+        "/lib64",
+        "/lib64",
+        "--ro-bind-try",
+        "/etc/ld.so.cache",
+        "/etc/ld.so.cache",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--bind",
+        temp_path,
+        "/tmp",
     ];
     if read_granted {
         let mount = if write_granted { "--bind" } else { "--ro-bind" };
@@ -571,8 +603,7 @@ mod tests {
         let context = ctx(dir.path(), &rec, true);
         assert_eq!(ExecuteTool::default().item_kind(), ItemKind::CommandExecution);
         assert!(
-            ExecuteTool::default().can_run_parallel(&json!({"command": "ls"}), &context)
-                == !cfg!(target_os = "windows"),
+            ExecuteTool::default().can_run_parallel(&json!({"command": "ls"}), &context) != cfg!(target_os = "windows"),
             "zonder isolatie op Windows vraagt ook een leescommando individuele goedkeuring"
         );
         assert!(

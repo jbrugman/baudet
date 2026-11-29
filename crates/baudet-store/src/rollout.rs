@@ -1,4 +1,3 @@
-
 use crate::records::{Record, Session, SessionDetail, SessionMeta};
 use baudet_core::{Item, Msg};
 use std::fs;
@@ -63,7 +62,7 @@ impl Rollout {
                 Err(error) => return Err(error),
             }
         }
-        if !read_meta(&original)?.is_some_and(|meta| meta.session_id == id) {
+        if read_meta(&original)?.is_none_or(|meta| meta.session_id != id) {
             return Err(Error::new(ErrorKind::InvalidData, "conversation metadata does not match its ID"));
         }
         let staging = day.join(format!(".{id}.deleting"));
@@ -168,11 +167,7 @@ impl Rollout {
     }
 
     // Read from the tail so opening a large transcript only decodes the visible page.
-    pub fn item_rows(
-        &self,
-        limit: Option<usize>,
-        before_seq: Option<u64>,
-    ) -> std::io::Result<Vec<(u64, Item)>> {
+    pub fn item_rows(&self, limit: Option<usize>, before_seq: Option<u64>) -> std::io::Result<Vec<(u64, Item)>> {
         let path = self.dir.join(ITEMS_FILE);
         let want = limit.map(|limit| limit + 1);
         let mut out: Vec<(u64, Item)> = Vec::new();

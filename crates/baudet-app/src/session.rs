@@ -1,4 +1,3 @@
-
 pub mod tool_turn;
 
 use crate::reducer::{reduce, Emitter, Rows};
@@ -182,7 +181,10 @@ fn msg_of(item: &Item) -> Option<Msg> {
 
 impl AppState {
     // Commit storage before changing the conversation in memory.
-    pub fn compact(&self, plan: &crate::compaction::CompactionPlan) -> Result<crate::compaction::CompactionOutcome, String> {
+    pub fn compact(
+        &self,
+        plan: &crate::compaction::CompactionPlan,
+    ) -> Result<crate::compaction::CompactionOutcome, String> {
         use crate::compaction::{summarize, CompactionOutcome, Compactor};
 
         self.live_turns.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).map_err(|_| TurnBusy.to_string())?;
@@ -372,7 +374,11 @@ impl AppState {
                 Some(settings) => {
                     let limits = Self::context_limits(&*backend, settings, &choices);
                     match Self::chat_context(
-                        settings.resolved_system_prompt(), &active.messages, summary, user_text, &limits,
+                        settings.resolved_system_prompt(),
+                        &active.messages,
+                        summary,
+                        user_text,
+                        &limits,
                     ) {
                         Ok(context) => context,
                         Err(error) => {
@@ -393,8 +399,7 @@ impl AppState {
             });
             active.messages.push(Msg::user(user_text));
             let mut rows = self.rows.lock().unwrap();
-            let mut emitter =
-                Emitter::storing(&mut rows, &mut active.items, &thread_id, &turn_id);
+            let mut emitter = Emitter::storing(&mut rows, &mut active.items, &thread_id, &turn_id);
             emitter.started(question.clone());
             emitter.completed(question);
             (turn_id, history, system)
@@ -457,11 +462,7 @@ impl AppState {
             system = instructions(base_prompt, summary, true);
         }
         let input_tokens = (prompt_chars + system.chars().count()).div_ceil(3);
-        let history_tokens = if !limits.strategy.trims_history() {
-            prior_chars.div_ceil(3)
-        } else {
-            0
-        };
+        let history_tokens = if !limits.strategy.trims_history() { prior_chars.div_ceil(3) } else { 0 };
         if limits.over((input_tokens + history_tokens) as u64, limits.hard_ceiling()) {
             return Err(SendError::ContextLimit);
         }
@@ -502,9 +503,8 @@ impl AppState {
     pub fn apply(&self, event: &ThreadEvent) -> bool {
         let mut active = self.active.lock().unwrap();
         if let ThreadEvent::TurnCompleted { response_id, usage, final_event, .. } = event {
-            *self.last_turn.lock().unwrap() = Some(TurnReport {
-                response_id: response_id.clone(), usage: *usage, final_event: final_event.clone(),
-            });
+            *self.last_turn.lock().unwrap() =
+                Some(TurnReport { response_id: response_id.clone(), usage: *usage, final_event: final_event.clone() });
         }
         let mut rows = self.rows.lock().unwrap();
         let mut emitter = Emitter::storing(&mut rows, &mut active.items, "", "");
@@ -607,8 +607,8 @@ impl AppState {
         model: &str,
         project_id: Option<&str>,
     ) -> Result<(Transcript, Session), String> {
-        let opened = Transcript::open_or_create(root, session_id, Some(model), None)
-            .map_err(|error| error.to_string())?;
+        let opened =
+            Transcript::open_or_create(root, session_id, Some(model), None).map_err(|error| error.to_string())?;
         let mut session = match opened.build(model) {
             Ok(session) => session,
             Err(_) => Session::new(session_id, model),
@@ -720,8 +720,8 @@ impl AppState {
         model: &str,
         project_id: Option<&str>,
     ) -> Result<AppState, String> {
-        let opened = Transcript::open_or_create(root, session_id, Some(model), None)
-            .map_err(|error| error.to_string())?;
+        let opened =
+            Transcript::open_or_create(root, session_id, Some(model), None).map_err(|error| error.to_string())?;
         let state = self;
         let mut active = match opened.build(model) {
             Ok(session) => session,

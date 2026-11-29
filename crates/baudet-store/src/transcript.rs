@@ -1,4 +1,3 @@
-
 use crate::paging::ItemWindow;
 use crate::records::{SessionDetail, SessionMeta};
 use crate::repository::page;
@@ -46,7 +45,9 @@ impl Transcript {
         session.messages = messages;
         // The old server-side chain may still contain the turns replaced by the checkpoint.
         if checkpoint.as_ref().is_some_and(|summary| {
-            !detail.as_ref().is_some_and(|detail| detail.summary.as_ref() == Some(summary) && detail.seq == session.messages.len() as u64)
+            !detail.as_ref().is_some_and(|detail| {
+                detail.summary.as_ref() == Some(summary) && detail.seq == session.messages.len() as u64
+            })
         }) {
             session.previous_response_id = None;
         }
@@ -68,9 +69,8 @@ impl Transcript {
             session.persisted_messages = session.messages.len();
         }
         // An older page adds rows before this boundary. Only append rows after it.
-        let start = session.items.iter().rposition(|row| {
-            session.persisted_items_tail_id.as_deref() == Some(row.item_id())
-        });
+        let start =
+            session.items.iter().rposition(|row| session.persisted_items_tail_id.as_deref() == Some(row.item_id()));
         let new_items: &[Item] = match start {
             Some(index) => &session.items[index + 1..],
             None => &session.items[..],
@@ -79,8 +79,7 @@ impl Transcript {
             for item in new_items {
                 self.rollout.append_item(item)?;
             }
-            session.persisted_items_tail_id =
-                session.items.last().map(Item::item_id).map(String::from);
+            session.persisted_items_tail_id = session.items.last().map(Item::item_id).map(String::from);
         }
         self.rollout.write_detail(&SessionDetail {
             session_id: session.session_id.clone(),

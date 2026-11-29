@@ -1,4 +1,3 @@
-
 use baudet_i18n::Language;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -50,8 +49,12 @@ pub enum ContextStrategy {
 }
 
 impl ContextStrategy {
-    pub const ALL: [ContextStrategy; 4] =
-        [ContextStrategy::RecentMessages, ContextStrategy::RollingWindow, ContextStrategy::StopAtLimit, ContextStrategy::AutoCompact];
+    pub const ALL: [ContextStrategy; 4] = [
+        ContextStrategy::RecentMessages,
+        ContextStrategy::RollingWindow,
+        ContextStrategy::StopAtLimit,
+        ContextStrategy::AutoCompact,
+    ];
 
     pub fn index(self) -> usize {
         match self {
@@ -278,9 +281,11 @@ impl Settings {
     }
 
     pub fn learned_window(&self, key: &str) -> Option<u32> {
-        self.learned_context_windows.get(key).copied().or_else(|| {
-            (self.learned_context_key == key).then_some(self.learned_context_window)
-        }).filter(|tokens| *tokens > 0)
+        self.learned_context_windows
+            .get(key)
+            .copied()
+            .or_else(|| (self.learned_context_key == key).then_some(self.learned_context_window))
+            .filter(|tokens| *tokens > 0)
     }
 
     pub fn learn_context_window(&mut self, claimed: Option<u32>, base_url: &str) {
@@ -293,8 +298,7 @@ impl Settings {
 
     pub fn record_context_window(&mut self, key: String, tokens: u32) {
         if self.learned_context_window > 0 && !self.learned_context_key.is_empty() {
-            self.learned_context_windows.entry(self.learned_context_key.clone())
-                .or_insert(self.learned_context_window);
+            self.learned_context_windows.entry(self.learned_context_key.clone()).or_insert(self.learned_context_window);
         }
         self.learned_context_windows.insert(key, tokens);
     }
@@ -336,8 +340,7 @@ mod tests {
         let json = serde_json::to_string(&Settings::default()).unwrap();
         assert!(json.contains("\"language\":\"en\""), "het bestand noemt het veld zoals het heet: {json}");
 
-        let mut settings = Settings::default();
-        settings.language = Language::Nl;
+        let settings = Settings { language: Language::Nl, ..Default::default() };
         let json = serde_json::to_string(&settings).unwrap();
         assert!(json.contains("\"language\":\"nl\""), "{json}");
         let back: Settings = serde_json::from_str(&json).unwrap();
@@ -617,8 +620,12 @@ mod tests {
 
     #[test]
     fn context_strategy_words_and_positions_match_the_reference_list() {
-        let strategies =
-            [ContextStrategy::RecentMessages, ContextStrategy::RollingWindow, ContextStrategy::StopAtLimit, ContextStrategy::AutoCompact];
+        let strategies = [
+            ContextStrategy::RecentMessages,
+            ContextStrategy::RollingWindow,
+            ContextStrategy::StopAtLimit,
+            ContextStrategy::AutoCompact,
+        ];
         for (expected, strategy) in strategies.iter().copied().enumerate() {
             assert_eq!(strategy.index(), expected);
             assert_eq!(ContextStrategy::from_word(strategy.word()), Some(strategy));

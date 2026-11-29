@@ -1,4 +1,3 @@
-
 use baudet_i18n::{Key, Language, Texts};
 use baudet_projects::{FolderPermission, Permissions};
 use baudet_ui::sidebar::{Confirm, NameAsk, Selection, SidebarModel, SidebarOutcome};
@@ -73,7 +72,6 @@ fn stored(model: &SidebarModel, project_id: &str) -> baudet_projects::Project {
         .find(|row| row.id == project_id)
         .expect("het project staat in de catalogus")
 }
-
 
 #[test]
 fn de_add_knop_staat_op_een_vindbaar_adres() {
@@ -174,7 +172,11 @@ fn project_rename_preserves_the_conversation_created_by_the_new_session_menu() {
     paint_once(&ctx, &mut app);
     let mut frame = input();
     frame.events.push(egui::Event::Key {
-        key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND,
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
     });
     frame.events.push(egui::Event::Text("After rename".into()));
     ctx.run_ui(frame, |ui| app.paint(ui)).drop_without_applying_deltas();
@@ -188,7 +190,6 @@ fn project_rename_preserves_the_conversation_created_by_the_new_session_menu() {
     assert_eq!(catalog.sessions_in(Some(&project.id)).iter().map(|session| &session.id).collect::<Vec<_>>(), [id]);
     assert!(catalog.sessions_in(None).is_empty());
 }
-
 
 #[test]
 fn een_lege_invoer_maakt_geen_project() {
@@ -267,7 +268,16 @@ fn de_rechtenvakjes_volgen_de_bits_van_de_catalogus() {
     assert!(after.read, "een eerste koppeling geeft Lezen");
     assert!(!after.write && !after.execute, "een eerste koppeling geeft méér dan Lezen");
     assert!(
-        after.disk_capability.unwrap_or_default().starts_with("op schijf: leesbaar=ja"),
+        after.disk_capability.is_some_and(|capability| {
+            use baudet_i18n::Key;
+            let yes = Texts::get(Key::Yes);
+            let no = Texts::get(Key::No);
+            [yes, no].into_iter().any(|write| {
+                [yes, no]
+                    .into_iter()
+                    .any(|execute| capability == Texts::fmt(Key::FolderDiskCapability, &[&yes, &write, &execute]))
+            })
+        }),
         "de schijf-rij gaat niet met de leesbaarheid in op woord"
     );
 

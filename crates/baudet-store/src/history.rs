@@ -1,4 +1,3 @@
-
 use baudet_core::Msg;
 
 pub fn cost_chars(msg: &Msg) -> usize {

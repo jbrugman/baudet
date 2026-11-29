@@ -1,4 +1,3 @@
-
 use baudet_backend::scripted::{Script, ScriptedBackend, Step};
 use baudet_backend::{Backend, SendRequest};
 use baudet_core::*;

@@ -1,4 +1,3 @@
-
 use std::collections::VecDeque;
 use std::io::Read;
 use std::path::Path;
@@ -61,9 +60,23 @@ pub struct StartError {
 // Inherit only platform settings needed to find programs, user configuration and temp files.
 pub(crate) fn restrict_environment(command: &mut Command) {
     const INHERITED: &[&str] = &[
-        "PATH", "HOME", "USERPROFILE", "SystemRoot", "WINDIR", "ComSpec", "PATHEXT",
-        "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
-        "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "LC_CTYPE",
+        "PATH",
+        "HOME",
+        "USERPROFILE",
+        "SystemRoot",
+        "WINDIR",
+        "ComSpec",
+        "PATHEXT",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
     ];
     command.env_clear();
     for name in INHERITED {
@@ -81,9 +94,9 @@ fn given_a_child_environment_with_an_app_secret_when_restricted_then_only_explic
     restrict_environment(&mut command);
     assert!(!command.get_envs().any(|(key, _)| key == "BAUDET_TEST_SECRET"));
     command.env("BAUDET_TEST_SECRET", "explicit");
-    assert!(command.get_envs().any(|(key, value)| {
-        key == "BAUDET_TEST_SECRET" && value.is_some_and(|value| value == "explicit")
-    }));
+    assert!(command
+        .get_envs()
+        .any(|(key, value)| { key == "BAUDET_TEST_SECRET" && value.is_some_and(|value| value == "explicit") }));
 }
 
 pub struct ProcessRunner;

@@ -1,4 +1,3 @@
-
 use crate::history::cost_chars;
 use baudet_core::Msg;
 

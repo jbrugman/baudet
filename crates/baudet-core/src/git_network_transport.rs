@@ -19,7 +19,10 @@ pub struct SshConfig {
     identities_only: bool,
 }
 
-pub fn resolve_ssh_config(destination: &GitNetworkDestination, project: &Path) -> Result<SshConfig, Box<dyn std::error::Error>> {
+pub fn resolve_ssh_config(
+    destination: &GitNetworkDestination,
+    project: &Path,
+) -> Result<SshConfig, Box<dyn std::error::Error>> {
     let home = std::env::home_dir().ok_or("could not locate the SSH user's home directory")?;
     let host = destination.url.host_str().ok_or("missing SSH host")?;
     if host.starts_with('-') || !host.bytes().all(|ch| ch.is_ascii_alphanumeric() || b".-_:[]".contains(&ch)) {
@@ -44,8 +47,9 @@ pub fn resolve_ssh_config(destination: &GitNetworkDestination, project: &Path) -
         return Err("OpenSSH could not resolve the remote's user configuration".into());
     }
     let config = String::from_utf8(output.stdout)?;
-    let value = |key| config.lines().filter_map(|line| line.split_once(' '))
-        .find_map(|(name, value)| (name == key).then_some(value));
+    let value = |key| {
+        config.lines().filter_map(|line| line.split_once(' ')).find_map(|(name, value)| (name == key).then_some(value))
+    };
     if ["proxycommand", "proxyjump"].iter().any(|key| value(*key).is_some_and(|v| v != "none")) {
         return Err("the isolated Git transport does not support SSH proxies".into());
     }
@@ -60,16 +64,15 @@ pub fn resolve_ssh_config(destination: &GitNetworkDestination, project: &Path) -
         if port != 22 {
             return Err("SSH aliases with a custom port require an ssh:// remote URL".into());
         }
-        format!("{user}@{}:{}", resolved.url.host_str().ok_or("missing resolved SSH host")?,
-            resolved.url.path().trim_start_matches('/'))
+        format!(
+            "{user}@{}:{}",
+            resolved.url.host_str().ok_or("missing resolved SSH host")?,
+            resolved.url.path().trim_start_matches('/')
+        )
     };
     let mut keys = Vec::new();
     for key in config.lines().filter_map(|line| line.strip_prefix("identityfile ")) {
-        let path = if let Some(relative) = key.strip_prefix("~/") {
-            home.join(relative)
-        } else {
-            home.join(key)
-        };
+        let path = if let Some(relative) = key.strip_prefix("~/") { home.join(relative) } else { home.join(key) };
         if let Ok(path) = path.canonicalize() {
             if path.is_file() && !path.starts_with(project) && !keys.contains(&path) {
                 keys.push(path);
@@ -87,7 +90,7 @@ pub fn run_staged(
     remote_name: &str,
     branch: &str,
     push: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<git2::Oid, Box<dyn std::error::Error>> {
     configure_network_timeouts()?;
     let git = workspace.join(".git");
     if !git.is_dir()
@@ -111,7 +114,7 @@ pub fn run_staged(
         &config,
         "[core]\nrepositoryformatversion = 0\nfilemode = false\nbare = false\n[http]\nsslVerify = true\n",
     )?;
-    let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+    let result = (|| -> Result<git2::Oid, Box<dyn std::error::Error>> {
         let repository = Repository::open(workspace)?;
         if repository.workdir().and_then(|path| path.canonicalize().ok()) != Some(workspace.canonicalize()?)
             || repository.path().canonicalize()? != git.canonicalize()?
@@ -170,7 +173,7 @@ pub fn run_staged(
         bare.reference(&tracking_ref, fetched, true, "baudet: pull")?;
         let mut fetched_ref = bare.find_reference(FETCHED_REF)?;
         fetched_ref.delete()?;
-        Ok(())
+        Ok(fetched)
     })();
     std::fs::write(config, previous_config)?;
     result
@@ -197,6 +200,7 @@ pub fn validate_branch(branch: &str) -> Result<(), Error> {
 
 /// Selected by the host application for the approved destination, outside
 /// the model's tool arguments.
+#[derive(Clone, Copy)]
 pub enum Authentication<'a> {
     None,
     Https { username: &'a str, token: &'a str },
@@ -234,9 +238,13 @@ pub fn push_branch(
     destination: &GitNetworkDestination,
     authentication: Authentication<'_>,
     branch: &str,
-) -> Result<(), Error> {
-    let branch = branch_ref(branch)?;
+) -> Result<git2::Oid, Error> {
+    let reference = branch_ref(branch)?;
     let mut remote = staging_remote(staging, destination)?;
+    let expected = staging.refname_to_id(&reference)?;
+    if staging.find_reference(FETCHED_REF).is_ok() {
+        return Err(Error::from_str("the staging repository already has a verification reference"));
+    }
     let mut callbacks = callbacks(destination, authentication)?;
     callbacks.push_update_reference(|_, rejection| match rejection {
         Some(_) => Err(Error::from_str("the Git server rejected the branch update")),
@@ -244,7 +252,39 @@ pub fn push_branch(
     });
     let mut options = PushOptions::new();
     options.remote_callbacks(callbacks).follow_redirects(RemoteRedirect::None).proxy_options(ProxyOptions::new());
-    remote.push(&[format!("{branch}:{branch}")], Some(&mut options))
+    remote.push(&[format!("{reference}:{reference}")], Some(&mut options))?;
+    let actual = fetch_branch(staging, destination, authentication, branch).map_err(|error| {
+        Error::from_str(&format!("push sent, but the remote commit could not be verified: {error}"))
+    })?;
+    if actual != expected {
+        return Err(Error::from_str(&format!("remote branch {reference} points to {actual}, expected {expected}")));
+    }
+    Ok(actual)
+}
+
+pub fn record_verified_push(
+    root: &Path,
+    remote: &str,
+    branch: &str,
+    destination: &GitNetworkDestination,
+    commit: git2::Oid,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use crate::context::git_network_destination;
+    if git_network_destination(root, remote, true)? != *destination {
+        return Err("the configured push destination changed".into());
+    }
+    if git_network_destination(root, remote, false)? != *destination {
+        // The tracking ref represents the fetch destination, which may differ.
+        return Ok(());
+    }
+    let repository = Repository::open(root)?;
+    let reference = format!("refs/remotes/{remote}/{branch}");
+    if !Reference::is_valid_name(&reference) {
+        return Err("invalid remote-tracking reference".into());
+    }
+    repository.find_commit(commit)?;
+    repository.reference(&reference, commit, true, "baudet: verified push")?;
+    Ok(())
 }
 
 fn branch_ref(branch: &str) -> Result<String, Error> {
@@ -271,21 +311,26 @@ fn staging_remote<'repo>(
     Ok(remote)
 }
 
+fn validate_authentication(scheme: &str, authentication: Authentication<'_>) -> Result<(), Error> {
+    if matches!(
+        (scheme, authentication),
+        ("https", Authentication::None | Authentication::Https { .. })
+            | ("ssh", Authentication::None | Authentication::Ssh { .. } | Authentication::SshConfig(_))
+    ) {
+        Ok(())
+    } else {
+        Err(Error::from_str("the approved destination needs matching authentication"))
+    }
+}
+
 fn callbacks<'a>(
     destination: &'a GitNetworkDestination,
     authentication: Authentication<'a>,
 ) -> Result<RemoteCallbacks<'a>, Error> {
-    if !matches!(
-        (destination.url.scheme(), &authentication),
-        ("https", Authentication::None | Authentication::Https { .. })
-            | ("ssh", Authentication::None | Authentication::Ssh { .. } | Authentication::SshConfig(_))
-    ) {
-        return Err(Error::from_str("the approved destination needs matching authentication"));
-    }
+    validate_authentication(destination.url.scheme(), authentication)?;
 
     let mut issued = false;
-    let mut try_agent = cfg!(windows)
-        || std::env::var_os("SSH_AUTH_SOCK").is_some_and(|socket| !socket.is_empty());
+    let mut try_agent = cfg!(windows) || std::env::var_os("SSH_AUTH_SOCK").is_some_and(|socket| !socket.is_empty());
     let mut keys = match &authentication {
         Authentication::SshConfig(config) => config.keys.iter(),
         _ => [].iter(),
@@ -297,16 +342,15 @@ fn callbacks<'a>(
             return Err(Error::from_str("credentials are unavailable for this Git connection"));
         }
         match &authentication {
-            Authentication::None if destination.url.scheme() == "https"
-                && allowed.contains(CredentialType::USER_PASS_PLAINTEXT) =>
+            Authentication::None
+                if destination.url.scheme() == "https" && allowed.contains(CredentialType::USER_PASS_PLAINTEXT) =>
             {
                 issued = true;
                 // Use the user's Git configuration, without repository-local helpers.
                 Cred::credential_helper(&Config::open_default()?, destination.url.as_str(), user)
             }
             Authentication::SshConfig(config)
-                if allowed.contains(CredentialType::SSH_KEY)
-                && user == Some(destination.url.username()) =>
+                if allowed.contains(CredentialType::SSH_KEY) && user == Some(destination.url.username()) =>
             {
                 let username = destination.url.username();
                 if let Some(private_key) = keys.next() {
@@ -361,16 +405,10 @@ mod tests {
     }
 
     #[test]
-    fn given_an_ssh_remote_when_https_credentials_are_selected_then_network_access_is_refused() {
-        let project = tempfile::tempdir().unwrap();
-        let repo = Repository::init(project.path()).unwrap();
-        repo.remote("origin", "ssh://git@approved.invalid/team/project.git").unwrap();
-        let approved = git_network_destination(project.path(), "origin", true).unwrap();
-        let stage = tempfile::tempdir().unwrap();
-        let bare = Repository::init_bare(stage.path()).unwrap();
+    fn given_an_ssh_destination_when_https_credentials_are_validated_then_they_are_refused() {
         let credentials = Authentication::Https { username: "fixture", token: "fixture" };
 
-        let error = push_branch(&bare, &approved, credentials, "main").unwrap_err();
+        let error = validate_authentication("ssh", credentials).unwrap_err();
         assert!(error.message().contains("matching authentication"));
     }
 }

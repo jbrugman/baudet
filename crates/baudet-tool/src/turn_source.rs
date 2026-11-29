@@ -1,4 +1,3 @@
-
 use crate::tool::{ToolCall, ToolRegistry};
 use baudet_core::msg::Msg;
 use baudet_core::protocol::Turn;

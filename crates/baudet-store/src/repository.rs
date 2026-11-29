@@ -1,4 +1,3 @@
-
 use crate::paging::ItemWindow;
 use crate::records::SessionDetail;
 use crate::rollout::Rollout;
@@ -15,12 +14,7 @@ pub mod page {
 pub struct Repository;
 
 impl Repository {
-    pub fn build(
-        &self,
-        root: &Path,
-        session_id: &str,
-        fallback_model: &str,
-    ) -> std::io::Result<Session> {
+    pub fn build(&self, root: &Path, session_id: &str, fallback_model: &str) -> std::io::Result<Session> {
         let rollout = Rollout::open(root, session_id)?;
         let detail = rollout.detail()?;
         let mut session = Session::new(
@@ -35,7 +29,9 @@ impl Repository {
         let (messages, checkpoint) = rollout.context()?;
         session.messages = messages;
         if checkpoint.as_ref().is_some_and(|summary| {
-            !detail.as_ref().is_some_and(|detail| detail.summary.as_ref() == Some(summary) && detail.seq == session.messages.len() as u64)
+            !detail.as_ref().is_some_and(|detail| {
+                detail.summary.as_ref() == Some(summary) && detail.seq == session.messages.len() as u64
+            })
         }) {
             session.previous_response_id = None;
         }
@@ -57,9 +53,8 @@ impl Repository {
             }
             session.persisted_messages = session.messages.len();
         }
-        let start = session.items.iter().rposition(|row| {
-            session.persisted_items_tail_id.as_deref() == Some(row.item_id())
-        });
+        let start =
+            session.items.iter().rposition(|row| session.persisted_items_tail_id.as_deref() == Some(row.item_id()));
         let new_items: &[Item] = match start {
             Some(index) => &session.items[index + 1..],
             None => &session.items[..],
@@ -68,8 +63,7 @@ impl Repository {
             for item in new_items {
                 rollout.append_item(item)?;
             }
-            session.persisted_items_tail_id =
-                session.items.last().map(Item::item_id).map(String::from);
+            session.persisted_items_tail_id = session.items.last().map(Item::item_id).map(String::from);
         }
         rollout.write_detail(&SessionDetail {
             session_id: session.session_id.clone(),
@@ -108,8 +102,8 @@ impl Repository {
             use std::io::Write;
             let mut file = std::fs::File::create(&temp)?;
             for msg in &messages {
-                let line = serde_json::to_string(&crate::records::Record::Msg(msg.clone()))
-                    .map_err(std::io::Error::other)?;
+                let line =
+                    serde_json::to_string(&crate::records::Record::Msg(msg.clone())).map_err(std::io::Error::other)?;
                 file.write_all(line.as_bytes())?;
                 file.write_all(b"\n")?;
             }
@@ -126,9 +120,7 @@ impl Repository {
 mod tests {
     use super::*;
     use crate::records::SessionMeta;
-    use baudet_core::{
-        AgentMessageItem, ItemStatus, Msg, ToolCallItem, UserMessageItem,
-    };
+    use baudet_core::{AgentMessageItem, ItemStatus, Msg, ToolCallItem, UserMessageItem};
 
     struct Root(std::path::PathBuf);
 
@@ -231,7 +223,11 @@ mod tests {
         assert_eq!(rollout.items().unwrap().len(), 2);
         let detail = rollout.detail().unwrap().expect("een beurt persisteert ook de kop");
         assert_eq!(detail.prev_response_id.as_deref(), Some("resp-1"));
-        assert_eq!(detail.summary.as_deref(), Some("kort gesprek"), "een samenvatting mag niet alleen na verdichting meegaan");
+        assert_eq!(
+            detail.summary.as_deref(),
+            Some("kort gesprek"),
+            "een samenvatting mag niet alleen na verdichting meegaan"
+        );
         assert_eq!(detail.seq, 2);
     }
 
@@ -354,7 +350,10 @@ mod tests {
 
         let compacted = vec![Msg::user("beurt 2"), Msg::assistant("beurt 3")];
         repo.rewrite_messages(&root.0, &mut session, compacted.clone()).unwrap();
-        assert_eq!(session.persisted_messages, 2, "de anker wordt verzet, anders schrijft de volgende persist de weggegoonde staart terug");
+        assert_eq!(
+            session.persisted_messages, 2,
+            "de anker wordt verzet, anders schrijft de volgende persist de weggegoonde staart terug"
+        );
         session.summary = Some("samenvatting".into());
         session.messages.push(Msg::user("na de verdichting"));
         repo.persist(&root.0, &mut session).unwrap();
@@ -362,8 +361,11 @@ mod tests {
         let rollout = Rollout::open(&root.0, &id).unwrap();
         let mut expected = compacted.clone();
         expected.push(Msg::user("na de verdichting"));
-        assert_eq!(rollout.messages().unwrap(), expected, "wat verdwenen is, blijft verdwenen; wat daarna kwam, staat er wél bij");
+        assert_eq!(
+            rollout.messages().unwrap(),
+            expected,
+            "wat verdwenen is, blijft verdwenen; wat daarna kwam, staat er wél bij"
+        );
         assert_eq!(rollout.detail().unwrap().unwrap().summary.as_deref(), Some("samenvatting"));
     }
-
 }

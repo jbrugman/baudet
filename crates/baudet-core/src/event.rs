@@ -1,4 +1,3 @@
-
 use crate::item::{ApprovalDecision, FileChangeItem, Item, ItemKind, PlanEntry};
 use crate::usage::Usage;
 use serde::Deserialize;
@@ -8,18 +7,39 @@ use serde::Serialize;
 #[serde(tag = "method", rename_all = "camelCase")]
 pub enum ThreadEvent {
     #[serde(rename = "turn/started")]
-    TurnStarted { thread_id: String, turn_id: String },
+    TurnStarted {
+        thread_id: String,
+        turn_id: String,
+    },
 
     #[serde(rename = "item/started")]
-    ItemStarted { thread_id: String, turn_id: String, item: Item },
+    ItemStarted {
+        thread_id: String,
+        turn_id: String,
+        item: Item,
+    },
 
-    ItemDelta { thread_id: String, turn_id: String, item_id: String, kind: ItemKind, delta: String },
+    ItemDelta {
+        thread_id: String,
+        turn_id: String,
+        item_id: String,
+        kind: ItemKind,
+        delta: String,
+    },
 
     #[serde(rename = "item/completed")]
-    ItemCompleted { thread_id: String, turn_id: String, item: Item },
+    ItemCompleted {
+        thread_id: String,
+        turn_id: String,
+        item: Item,
+    },
 
     #[serde(rename = "turn/plan/updated")]
-    PlanUpdated { thread_id: String, turn_id: String, entries: Vec<PlanEntry> },
+    PlanUpdated {
+        thread_id: String,
+        turn_id: String,
+        entries: Vec<PlanEntry>,
+    },
 
     #[serde(rename = "turn/diff/updated")]
     TurnDiffUpdated {
@@ -32,7 +52,11 @@ pub enum ThreadEvent {
     },
 
     #[serde(rename = "thread/tokenUsage/updated")]
-    TokenUsageUpdated { thread_id: String, turn_id: String, usage: Usage },
+    TokenUsageUpdated {
+        thread_id: String,
+        turn_id: String,
+        usage: Usage,
+    },
 
     #[serde(rename = "turn/completed")]
     TurnCompleted {
@@ -48,10 +72,20 @@ pub enum ThreadEvent {
         incomplete_reason: Option<String>,
     },
 
-    ApprovalRequested { thread_id: String, turn_id: String, item_id: String, request: ApprovalRequest },
+    ApprovalRequested {
+        thread_id: String,
+        turn_id: String,
+        item_id: String,
+        request: ApprovalRequest,
+    },
 
     #[serde(rename = "serverRequest/resolved")]
-    ApprovalResolved { thread_id: String, turn_id: String, item_id: String, decision: ApprovalDecision },
+    ApprovalResolved {
+        thread_id: String,
+        turn_id: String,
+        item_id: String,
+        decision: ApprovalDecision,
+    },
 }
 
 impl ThreadEvent {
@@ -118,7 +152,11 @@ pub enum ApprovalRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         diff: Option<String>,
     },
-    McpTool { server_id: String, tool: String, arguments: String },
+    McpTool {
+        server_id: String,
+        tool: String,
+        arguments: String,
+    },
 }
 
 impl ApprovalRequest {

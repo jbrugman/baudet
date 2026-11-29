@@ -1,4 +1,3 @@
-
 use std::path::Path;
 
 // Keep the read-only command allowlist separate from write verbs.
@@ -37,8 +36,13 @@ pub fn check_allowed(command: &str, args: &[String], writes: GitWrites, message:
     if NETWORK.contains(&command) {
         return match (writes, args) {
             (GitWrites::Enabled, [remote, branch])
-                if !remote.is_empty() && !remote.starts_with('-') && !branch.is_empty() && !branch.starts_with('-') => None,
-            (GitWrites::Disabled, _) => Some("git: pull and push require project Read, Write and Execute rights".into()),
+                if !remote.is_empty() && !remote.starts_with('-') && !branch.is_empty() && !branch.starts_with('-') =>
+            {
+                None
+            }
+            (GitWrites::Disabled, _) => {
+                Some("git: pull and push require project Read, Write and Execute rights".into())
+            }
             _ => Some("git: supply exactly one configured remote name and one branch".into()),
         };
     }

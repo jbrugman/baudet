@@ -1,4 +1,3 @@
-
 use baudet_ui::{panels, root_ui_id, TranscriptApp, TREE_REFRESH};
 use eframe::egui;
 

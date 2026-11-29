@@ -1,4 +1,3 @@
-
 use baudet_app::session::pump;
 use baudet_app::AppState;
 use baudet_backend::openai::RequestShape;

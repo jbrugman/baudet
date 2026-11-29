@@ -1,4 +1,3 @@
-
 use baudet_ui::{chosen_backend, Startup};
 
 const SCRIPTWOORD: &str = "scripted player";

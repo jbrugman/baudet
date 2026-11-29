@@ -1,4 +1,3 @@
-
 use baudet_ui::{root_ui_id, tab_size, Tab, TranscriptApp, TABSTRIP, TAB_GAP};
 use eframe::egui;
 

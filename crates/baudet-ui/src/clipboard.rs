@@ -1,4 +1,3 @@
-
 use eframe::egui;
 
 pub fn display_path(root: Option<&std::path::Path>, path: Option<&std::path::Path>) -> String {
@@ -114,7 +113,10 @@ impl Attachment {
     }
 
     pub(crate) fn restore(ctx: &egui::Context, image: SubmittedImage) -> Self {
-        let thumbnail = image.thumbnail.as_deref().and_then(|url| decode_png_url(url, 96))
+        let thumbnail = image
+            .thumbnail
+            .as_deref()
+            .and_then(|url| decode_png_url(url, 96))
             .map(|rgba| thumbnail_texture(ctx, &rgba.into_rgba8()));
         Self { image, thumbnail }
     }
@@ -197,14 +199,15 @@ fn clipboard_encoding_preserves_rgba_pixels_in_a_png_data_url() {
     use base64::Engine;
     let input = image::RgbaImage::from_pixel(2, 3, image::Rgba([25, 50, 75, 127]));
     let url = png_data_url(&input).unwrap();
-    let bytes = base64::engine::general_purpose::STANDARD.decode(url.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
+    let bytes =
+        base64::engine::general_purpose::STANDARD.decode(url.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
     let decoded = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).unwrap().into_rgba8();
     assert_eq!(decoded, input);
 }
 
 pub(crate) fn show_image(ui: &mut eframe::egui::Ui, image_id: eframe::egui::Id, item: &baudet_core::ImageItem) {
-    use baudet_i18n::{Key, Texts};
     use base64::Engine;
+    use baudet_i18n::{Key, Texts};
     use std::sync::Arc;
 
     type Loaded = Option<(egui::TextureHandle, Arc<Vec<u8>>, &'static str)>;

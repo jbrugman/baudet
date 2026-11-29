@@ -129,15 +129,18 @@ pub fn git_workspace_within_project(project: &Path) -> Option<bool> {
     let project = project.canonicalize().ok()?;
     let repo = Repository::discover(&project).ok()?;
     let Some(worktree) = repo.workdir() else { return Some(false) };
-    Some([worktree, repo.path(), repo.commondir()]
-        .iter()
-        .all(|path| path.canonicalize().is_ok_and(|path| path.starts_with(&project))))
+    Some(
+        [worktree, repo.path(), repo.commondir()]
+            .iter()
+            .all(|path| path.canonicalize().is_ok_and(|path| path.starts_with(&project))),
+    )
 }
 
 /// Read an explicitly named remote from a contained repository. Return the
 /// validated destination itself so a network runner need not reload Git config.
 pub fn git_network_destination(project: &Path, name: &str, push: bool) -> Result<GitNetworkDestination, String> {
-    if name.is_empty() || name.starts_with('-')
+    if name.is_empty()
+        || name.starts_with('-')
         || !name.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.' | b'/'))
     {
         return Err("use a configured Git remote name".into());
@@ -172,19 +175,24 @@ fn parse_network_destination(value: &str) -> Result<GitNetworkDestination, Strin
             return Err(invalid());
         }
         url::Url::parse(&format!("ssh://{authority}/{path}"))
-    }.map_err(|_| invalid())?;
-    if !matches!(url.scheme(), "https" | "ssh") || url.host_str().is_none() ||
-        url.password().is_some() || (url.scheme() == "https" && !url.username().is_empty()) ||
-        url.query().is_some() || url.fragment().is_some() || url.path().trim_matches('/').is_empty()
+    }
+    .map_err(|_| invalid())?;
+    if !matches!(url.scheme(), "https" | "ssh")
+        || url.host_str().is_none()
+        || url.password().is_some()
+        || (url.scheme() == "https" && !url.username().is_empty())
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.path().trim_matches('/').is_empty()
     {
         return Err(invalid());
     }
-    if url.scheme() == "ssh" && (
-        url.username().is_empty() ||
-        !url.username().bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')) ||
-        url.username().starts_with('-') ||
-        !url.path().bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.' | b'/'))
-    ) {
+    if url.scheme() == "ssh"
+        && (url.username().is_empty()
+            || !url.username().bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
+            || url.username().starts_with('-')
+            || !url.path().bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.' | b'/')))
+    {
         return Err(invalid());
     }
     // A relative SCP path is relative to the SSH user's home. Rewriting it as
@@ -195,13 +203,24 @@ fn parse_network_destination(value: &str) -> Result<GitNetworkDestination, Strin
 
 #[test]
 fn given_https_and_ssh_remotes_when_validated_then_only_supported_credential_free_destinations_are_accepted() {
-    for accepted in ["https://example.org/team/project.git", "ssh://git@example.org:2222/team/project.git",
-        "git@example.org:team/project.git"] {
+    for accepted in [
+        "https://example.org/team/project.git",
+        "ssh://git@example.org:2222/team/project.git",
+        "git@example.org:team/project.git",
+    ] {
         assert!(parse_network_destination(accepted).is_ok(), "{accepted}");
     }
-    for rejected in ["file:///tmp/project", "http://example.org/project", "https://token@example.org/project",
-        "ssh://git:token@example.org/project", "ssh://example.org/project", "ssh://@example.org/project",
-        "@example.org:project", "https://example.org/project?token=secret", "ext::git project"] {
+    for rejected in [
+        "file:///tmp/project",
+        "http://example.org/project",
+        "https://token@example.org/project",
+        "ssh://git:token@example.org/project",
+        "ssh://example.org/project",
+        "ssh://@example.org/project",
+        "@example.org:project",
+        "https://example.org/project?token=secret",
+        "ext::git project",
+    ] {
         assert!(parse_network_destination(rejected).is_err(), "{rejected}");
     }
     let scp_address = "git@example.org:team/project.git";
@@ -215,8 +234,14 @@ fn given_distinct_fetch_and_push_urls_when_a_remote_is_resolved_then_the_operati
     repo.remote("origin", "https://fetch.example.org/team/project.git").unwrap();
     repo.remote_set_pushurl("origin", Some("git@push.example.org:team/project.git")).unwrap();
 
-    assert_eq!(git_network_destination(folder.path(), "origin", false).unwrap().url.host_str(), Some("fetch.example.org"));
-    assert_eq!(git_network_destination(folder.path(), "origin", true).unwrap().url.host_str(), Some("push.example.org"));
+    assert_eq!(
+        git_network_destination(folder.path(), "origin", false).unwrap().url.host_str(),
+        Some("fetch.example.org")
+    );
+    assert_eq!(
+        git_network_destination(folder.path(), "origin", true).unwrap().url.host_str(),
+        Some("push.example.org")
+    );
 }
 
 /// Return only the identity fields needed for a commit with an isolated home directory.

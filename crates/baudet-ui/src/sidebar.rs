@@ -1,4 +1,3 @@
-
 use baudet_i18n::{Key, Texts};
 use baudet_projects::{Catalog, FolderPermission, Permissions, Project, SessionSummary};
 
@@ -157,7 +156,7 @@ impl SidebarModel {
 
     pub fn add_project(&mut self, name: &str) -> Result<Project, String> {
         if name.trim().is_empty() {
-            return Err("projectnaam mag niet leeg zijn".to_string());
+            return Err(Texts::get(Key::ProjectNameRequired).to_owned());
         }
         let created = self.catalog.create_project(name).map_err(|error| error.to_string())?;
         self.selection = Some(Selection::Project(created.id.clone()));
@@ -166,7 +165,7 @@ impl SidebarModel {
 
     pub fn rename_project(&mut self, id: &str, name: &str) -> Result<(), String> {
         if name.trim().is_empty() {
-            return Err("projectnaam mag niet leeg zijn".to_string());
+            return Err(Texts::get(Key::ProjectNameRequired).to_owned());
         }
         self.catalog.rename_project(id, name).map_err(|error| error.to_string())
     }
@@ -202,7 +201,7 @@ impl SidebarModel {
     pub fn link_folder(&mut self, project_id: &str, path: Option<&str>) -> Result<(), String> {
         let current = self.catalog.list_projects().into_iter().find(|project| project.id == project_id);
         let Some(project) = current else {
-            return Err("project niet gevonden".to_string());
+            return Err(Texts::get(Key::ProjectNotFound).to_owned());
         };
         match path {
             None => self.catalog.set_folder(project_id, None, 0),
@@ -245,7 +244,7 @@ impl SidebarModel {
             .sessions_in(project.as_deref())
             .into_iter()
             .find(|session| session.id == id)
-            .ok_or_else(|| "sessie niet gevonden".to_string())
+            .ok_or_else(|| Texts::get(Key::ConversationNotFound).to_owned())
     }
 
     pub fn rename_session(&mut self, id: &str, title: &str) -> Result<(), String> {
@@ -356,12 +355,10 @@ impl SidebarModel {
 fn disk_capability(path: &str) -> String {
     let probe = std::path::Path::new(path);
     let exists = probe.is_dir();
-    let word = |name: &str, ok: bool| format!("{name}={}", if ok { "ja" } else { "nee" });
-    format!(
-        "op schijf: {}  {}  {}",
-        word("leesbaar", exists && readable(probe)),
-        word("schrijfbaar", exists && writable(probe)),
-        word("uitvoerbaar", exists && executable(probe)),
+    let word = |ok| Texts::get(if ok { Key::Yes } else { Key::No });
+    Texts::fmt(
+        Key::FolderDiskCapability,
+        &[&word(exists && readable(probe)), &word(exists && writable(probe)), &word(exists && executable(probe))],
     )
 }
 

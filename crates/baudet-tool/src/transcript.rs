@@ -1,4 +1,3 @@
-
 use baudet_core::Msg;
 use baudet_store::window::{self, ContextStrategy};
 
@@ -64,11 +63,7 @@ pub fn current_input(history: &[Msg], under_server_session: bool) -> String {
         None if !history.is_empty() => &history[history.len() - 1..],
         None => &[],
     };
-    let joined = tail
-        .iter()
-        .map(|msg| scrub(&msg.content))
-        .collect::<Vec<_>>()
-        .join("\n\n");
+    let joined = tail.iter().map(|msg| scrub(&msg.content)).collect::<Vec<_>>().join("\n\n");
     if joined.trim().is_empty() {
         return history.last().map(|msg| scrub(&msg.content)).unwrap_or_default();
     }
@@ -77,10 +72,7 @@ pub fn current_input(history: &[Msg], under_server_session: bool) -> String {
 
 pub fn split_for_window(history: &[Msg]) -> (Vec<Msg>, String) {
     let user_text = history.last().map(|msg| scrub(&msg.content)).unwrap_or_default();
-    let prior = history[..history.len().saturating_sub(1)]
-        .iter()
-        .map(scrubbed)
-        .collect();
+    let prior = history[..history.len().saturating_sub(1)].iter().map(scrubbed).collect();
     (prior, user_text)
 }
 
@@ -174,8 +166,10 @@ mod tests {
         assert_eq!(sources * 112, 336);
         assert!(kept[1..].iter().all(|m| m.content == "y".repeat(100)));
         assert_eq!(kept[0].role, "user");
-        assert!(kept[0].content.contains("The oldest context is gone; the turns below are intact."),
-            "de noot is de tekst van `Transcript.kt:102-103`, niet een eigen verzonnen");
+        assert!(
+            kept[0].content.contains("The oldest context is gone; the turns below are intact."),
+            "de noot is de tekst van `Transcript.kt:102-103`, niet een eigen verzonnen"
+        );
 
         let tight = fit(&prior, 112);
         assert_eq!(tight.len(), 2, "noot plus één bron");
@@ -200,12 +194,8 @@ mod tests {
     fn the_current_input_replays_client_side_and_joins_server_side() {
         let history = vec![chat("user", "vraag"), chat("assistant", "antwoord"), chat("tool", "obs")];
         assert_eq!(current_input(&history, false), "obs");
-        let with_two = vec![
-            chat("user", "vraag"),
-            chat("assistant", "antwoord"),
-            chat("tool", "obs1"),
-            chat("tool", "obs2"),
-        ];
+        let with_two =
+            vec![chat("user", "vraag"), chat("assistant", "antwoord"), chat("tool", "obs1"), chat("tool", "obs2")];
         assert_eq!(current_input(&with_two, true), "obs1\n\nobs2");
         assert_eq!(current_input(&[chat("user", "alle")], true), "alle");
         let blank = vec![chat("user", "vraag"), chat("assistant", "antwoord"), chat("tool", "   ")];

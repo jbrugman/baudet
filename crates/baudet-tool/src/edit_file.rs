@@ -523,10 +523,13 @@ mod tests {
         let path = project.path().join("notes.txt");
         std::fs::write(&path, "private note").unwrap();
         let context = ToolContext::for_folder(project.path(), false, true, false);
-        let result = EditFileTool.execute(&json!({
-            "file": "notes.txt",
-            "edits": [{"old_text": "private note", "new_text": "updated"}]
-        }), &context);
+        let result = EditFileTool.execute(
+            &json!({
+                "file": "notes.txt",
+                "edits": [{"old_text": "private note", "new_text": "updated"}]
+            }),
+            &context,
+        );
         assert!(!result.ok && result.diff.is_none());
         assert_eq!(std::fs::read_to_string(path).unwrap(), "private note");
     }

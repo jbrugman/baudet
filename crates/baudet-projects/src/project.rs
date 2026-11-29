@@ -1,4 +1,3 @@
-
 use crate::permissions::{FolderPermission, Permissions};
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +10,8 @@ pub struct Project {
     #[serde(default, deserialize_with = "read_permissions")]
     pub permissions: i32,
     #[serde(default)]
+    pub agent_instructions: bool,
+    #[serde(default)]
     pub archived: bool,
     pub created_at: i64,
 }
@@ -21,7 +22,15 @@ fn read_permissions<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result
 
 impl Project {
     pub fn new(id: String, name: impl Into<String>, created_at: i64) -> Self {
-        Self { id, name: name.into().trim().to_owned(), folder_path: None, permissions: 0, archived: false, created_at }
+        Self {
+            id,
+            name: name.into().trim().to_owned(),
+            folder_path: None,
+            permissions: 0,
+            agent_instructions: false,
+            archived: false,
+            created_at,
+        }
     }
 
     pub fn granted(&self) -> Vec<FolderPermission> {
@@ -31,8 +40,11 @@ impl Project {
     pub fn is_granted(&self, permission: FolderPermission) -> bool {
         Permissions::has(self.permissions, permission)
     }
-}
 
+    pub fn can_load_agent_instructions(&self) -> bool {
+        self.folder_path.is_some() && self.is_granted(FolderPermission::Read)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -40,9 +52,8 @@ mod tests {
 
     #[test]
     fn given_a_saved_project_with_read_and_execute_when_loaded_then_it_keeps_only_read() {
-        let project: Project = serde_json::from_str(
-            r#"{"id":"project","name":"Fixture","permissions":5,"created_at":0}"#,
-        ).unwrap();
+        let project: Project =
+            serde_json::from_str(r#"{"id":"project","name":"Fixture","permissions":5,"created_at":0}"#).unwrap();
         assert_eq!(project.granted(), [FolderPermission::Read]);
         assert_eq!(project.permissions, FolderPermission::Read.bit());
     }

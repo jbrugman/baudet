@@ -5,9 +5,9 @@
 //!        +---- Rows (snapshot) <----- AppState + pump() over a ScriptedBackend
 //! ```
 
-use crate::layout::{self, worth_remembering, Dividers};
 use crate::diff_view::DiffView;
 use crate::folder_watch::FolderWatch;
+use crate::layout::{self, worth_remembering, Dividers};
 use crate::palette;
 use crate::panels::{self, Changes, SidebarIntent, Workspace, NO_FOLDER, NO_READ};
 use crate::rows::Row;
@@ -21,8 +21,8 @@ use baudet_backend::transport::{Endpoint, ResponsesBackend};
 use baudet_backend::Backend;
 use baudet_core::{AgentMessageItem, Item, ItemStatus, ThreadEvent};
 use baudet_i18n::{Key, Texts};
-use baudet_settings::Provider;
 use baudet_settings::config::Appearance;
+use baudet_settings::Provider;
 use eframe::egui;
 use egui::{CentralPanel, ColorImage, Frame, Id, Panel, ScrollArea, UiBuilder};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -134,7 +134,11 @@ impl TranscriptApp {
 
     fn new_inner(backend: Arc<dyn Backend>, live_settings: bool, preview: bool) -> TranscriptApp {
         let app = Self::new_with_storage(
-            backend, live_settings, preview, baudet_store::data_dir(), SidebarModel::open_default(),
+            backend,
+            live_settings,
+            preview,
+            baudet_store::data_dir(),
+            SidebarModel::open_default(),
         );
         Texts::set_language(app.settings.language());
         app
@@ -165,9 +169,8 @@ impl TranscriptApp {
         let (report_tx, settings_events) = mpsc::channel::<SettingsEvent>();
         let configure = live_settings.then(|| intent_tx.clone());
         let writable_settings = settings_file.clone();
-        let settings_worker = std::thread::spawn(move || {
-            settings_worker_loop(settings_rx, report_tx, configure, writable_settings)
-        });
+        let settings_worker =
+            std::thread::spawn(move || settings_worker_loop(settings_rx, report_tx, configure, writable_settings));
         let mut settings = SettingsView::new();
         settings.load(&settings_file);
         let dividers = settings.dividers();
@@ -319,12 +322,11 @@ impl TranscriptApp {
             remembered.left = layout::encode_width(left);
             remembered.right_width = layout::encode_width(right);
         }
-        remembered.files =
-            worth_remembering(remembered.files as f32, ctx.viewport_rect().height(), stored.files);
+        remembered.files = worth_remembering(remembered.files as f32, ctx.viewport_rect().height(), stored.files);
         self.settings.set_dividers(&remembered);
         match self.settings.geometry_draft(&remembered) {
             Ok(draft) => {
-                let _ = self.settings_tx.send(SettingsCommand::Save(draft));
+                let _ = self.settings_tx.send(SettingsCommand::Save(Box::new(draft)));
             }
             Err(problem) => self.settings.report(problem),
         }
@@ -390,9 +392,13 @@ impl TranscriptApp {
                     }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let messages = self.rows.iter().filter(|row| {
-                        matches!(row.kind, baudet_core::ItemKind::UserMessage | baudet_core::ItemKind::AgentMessage)
-                    }).count();
+                    let messages = self
+                        .rows
+                        .iter()
+                        .filter(|row| {
+                            matches!(row.kind, baudet_core::ItemKind::UserMessage | baudet_core::ItemKind::AgentMessage)
+                        })
+                        .count();
                     ui.label(egui::RichText::new(Texts::fmt(Key::MessagesCount, &[&messages])).size(16.0).strong());
                 });
             });
@@ -410,8 +416,7 @@ impl TranscriptApp {
         });
 
         let budget = (window_width - layout::CENTER_MIN).max(0.0);
-        let requested = if self.show_sidebar { left } else { 0.0 }
-            + if self.show_filetree { right } else { 0.0 };
+        let requested = if self.show_sidebar { left } else { 0.0 } + if self.show_filetree { right } else { 0.0 };
         let scale = if requested > budget { budget / requested } else { 1.0 };
         let visible_left = (left * scale).floor();
         let visible_right = (right * scale).floor();
@@ -426,8 +431,15 @@ impl TranscriptApp {
         self.sync_folder_watch(ui.ctx());
         if self.show_filetree {
             let max = (ui.available_width() - layout::CENTER_MIN).max(0.0);
-            let (refresh, preview) =
-                panels::file_tree(ui, &mut self.workspace, &self.changes, &mut self.dividers, &mut right, visible_right, max);
+            let (refresh, preview) = panels::file_tree(
+                ui,
+                &mut self.workspace,
+                &self.changes,
+                &mut self.dividers,
+                &mut right,
+                visible_right,
+                max,
+            );
             if refresh {
                 if let Some(watch) = &self.folder_watch {
                     watch.refresh();
@@ -514,7 +526,9 @@ impl TranscriptApp {
             let reserve = if needs_approval { crate::approval::CARD_HEIGHT } else { 0.0 };
             let max = (ui.available_height() - 36.0 - reserve).max(0.0);
             let height = self.composer_height(max);
-            Panel::bottom("composer").exact_size(height).show_separator_line(false)
+            Panel::bottom("composer")
+                .exact_size(height)
+                .show_separator_line(false)
                 .show(ui, |ui| self.composer(ui, max));
         }
 
@@ -551,8 +565,11 @@ impl TranscriptApp {
             match tab {
                 Tab::Chat => {
                     if needs_approval {
-                        let granted = Panel::bottom("tool-approval").exact_size(crate::approval::CARD_HEIGHT)
-                            .frame(egui::Frame::NONE).show(ui, |ui| self.approvals.show(ui)).inner;
+                        let granted = Panel::bottom("tool-approval")
+                            .exact_size(crate::approval::CARD_HEIGHT)
+                            .frame(egui::Frame::NONE)
+                            .show(ui, |ui| self.approvals.show(ui))
+                            .inner;
                         if let Some(grant) = granted {
                             let command = match grant {
                                 crate::approval::SavedGrant::Command(key) => SettingsCommand::AllowCommand(key),
@@ -598,11 +615,7 @@ impl TranscriptApp {
 
     fn status_line(status: &ContextStatus) -> String {
         let reading = status.reading;
-        let compact = if !reading.trimming && reading.percent > 80 {
-            Texts::get(Key::CompactRecommended)
-        } else {
-            ""
-        };
+        let compact = if !reading.trimming && reading.percent > 80 { Texts::get(Key::CompactRecommended) } else { "" };
         let context = if reading.budget == 0 {
             format!("~{} / ? tokens (?%){compact}", reading.used)
         } else {
@@ -613,12 +626,16 @@ impl TranscriptApp {
             let tokens = |value: Option<i64>| value.map_or_else(|| "?".to_owned(), |value| value.to_string());
             let usage = turn.usage.unwrap_or_default();
             let event = Texts::fmt(Key::LastEvent, &[&turn.final_event.as_deref().unwrap_or("?")]);
-            format!("id={id} · prompt={} · completion={} · {event} · {context}", tokens(usage.prompt), tokens(usage.completion))
+            format!(
+                "id={id} · prompt={} · completion={} · {event} · {context}",
+                tokens(usage.prompt),
+                tokens(usage.completion)
+            )
         } else {
-            let mode = status.server_session.as_deref().map_or_else(
-                || Texts::get(Key::ClientReplay).to_owned(),
-                |id| Texts::fmt(Key::ServerSession, &[&id]),
-            );
+            let mode = status
+                .server_session
+                .as_deref()
+                .map_or_else(|| Texts::get(Key::ClientReplay).to_owned(), |id| Texts::fmt(Key::ServerSession, &[&id]));
             format!("{} · {context} · {mode}", Texts::fmt(Key::MessagesCount, &[&status.messages]))
         }
     }
@@ -651,7 +668,7 @@ impl TranscriptApp {
             match intent {
                 SidebarIntent::OpenSession(id) => {
                     if self.busy || self.loading || self.deletion.is_some() {
-                        self.status = "busy — finish the turn first".to_string();
+                        self.status = Texts::get(Key::FinishCurrentTurn).to_owned();
                         continue;
                     }
                     self.compaction = None;
@@ -668,9 +685,9 @@ impl TranscriptApp {
                         let (reply, result) = mpsc::channel();
                         if self.intents.send(Intent::DeleteSession { id, reply }).is_ok() {
                             self.deletion = Some(result);
-                            self.status = "deleting conversation".into();
+                            self.status = Texts::get(Key::DeletingConversation).to_owned();
                         } else {
-                            self.status = "could not start conversation deletion".into();
+                            self.status = Texts::get(Key::ConversationDeletionStartFailed).to_owned();
                         }
                     }
                 }
@@ -722,7 +739,7 @@ impl TranscriptApp {
                 }
                 self.status = deleted.cleanup_warning.unwrap_or_else(|| "conversation deleted".into());
             }
-            Err(error) => self.status = format!("could not delete conversation: {error}"),
+            Err(error) => self.status = Texts::fmt(Key::ConversationDeletionFailed, &[&error]),
         }
     }
 
@@ -833,9 +850,12 @@ impl TranscriptApp {
             if about {
                 ui.label(Texts::fmt(Key::AboutVersion, &[&env!("CARGO_PKG_VERSION")]));
             }
-            ScrollArea::vertical().max_height((ctx.content_rect().height() - 120.0).clamp(80.0, 490.0)).show(ui, |ui| {
-                crate::markdown::show(ui, Texts::get(body), true);
-            });
+            ScrollArea::vertical().max_height((ctx.content_rect().height() - 120.0).clamp(80.0, 490.0)).show(
+                ui,
+                |ui| {
+                    crate::markdown::show(ui, Texts::get(body), true);
+                },
+            );
             ui.button(Texts::get(Key::CloseButton)).clicked()
         });
         if modal.inner || modal.should_close() {
@@ -844,7 +864,9 @@ impl TranscriptApp {
     }
 
     fn reasoning_rows(&self) -> impl Iterator<Item = &Row> {
-        self.rows.iter().rev()
+        self.rows
+            .iter()
+            .rev()
             .take_while(|row| row.kind != baudet_core::ItemKind::UserMessage)
             .filter(|row| row.kind == baudet_core::ItemKind::Reasoning && !row.body.is_empty())
     }
@@ -949,7 +971,9 @@ impl TranscriptApp {
             let width = (ui.available_width() - frame.total_margin().sum().x).max(1.0);
             let ink = ui.visuals().text_color();
             let galley = ui.painter().layout(text.to_owned(), font, ink, width);
-            Panel::bottom("honesty-footer").frame(frame).show_separator_line(false)
+            Panel::bottom("honesty-footer")
+                .frame(frame)
+                .show_separator_line(false)
                 .exact_size(galley.size().y + frame.total_margin().sum().y)
                 .show(ui, |ui| {
                     ui.label(egui::RichText::new(text).size(15.0).color(ink));
@@ -986,11 +1010,13 @@ impl TranscriptApp {
             ui.request_repaint();
         }
         if let Some(attachment) = &self.attachment {
-            let remove = ui.horizontal_wrapped(|ui| {
-                attachment.show_thumbnail(ui);
-                ui.label(Texts::get(Key::ImageAttached));
-                ui.small_button(Texts::get(Key::ImageRemoveButton)).clicked()
-            }).inner;
+            let remove = ui
+                .horizontal_wrapped(|ui| {
+                    attachment.show_thumbnail(ui);
+                    ui.label(Texts::get(Key::ImageAttached));
+                    ui.small_button(Texts::get(Key::ImageRemoveButton)).clicked()
+                })
+                .inner;
             if remove {
                 self.attachment = None;
             }
@@ -999,30 +1025,76 @@ impl TranscriptApp {
         let can_start = can_submit && !self.busy;
         let can_steer = can_submit && self.busy && !self.input.trim().is_empty();
         let send_label = if self.busy { Key::SteerButton } else { Key::SendButton };
-        let (send_clicked, compact_clicked, stop_clicked) = ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(9.0, 8.0);
-            let stop_text = Texts::get(Key::StopButton);
-            let font = egui::TextStyle::Button.resolve(ui.style());
-            let text_width = ui.painter().layout_no_wrap(stop_text.to_owned(), font, palette::TEXT).size().x;
-            let stop_width = (text_width + 2.0 * ui.spacing().button_padding.x)
-                .max(ui.spacing().interact_size.x);
-            let left_width = (ui.available_width() - stop_width - ui.spacing().item_spacing.x).max(0.0);
-            let (send, compact) = ui.allocate_ui_with_layout(
-                egui::vec2(left_width, 0.0),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.set_width(left_width);
-                    ui.horizontal_wrapped(|ui| {
-                        let send = ui.add_enabled(can_start || can_steer, egui::Button::new(Texts::get(send_label))).clicked();
-                        let compact = ui.add_enabled(can_start, egui::Button::new(Texts::get(Key::CompactButton))).clicked();
-                        self.reasoning_toggle(ui);
-                        (send, compact)
-                    }).inner
-                },
-            ).inner;
-            let stop = ui.add_enabled(self.busy, egui::Button::new(stop_text).min_size(egui::vec2(stop_width, 0.0))).clicked();
-            (send, compact, stop)
-        }).inner;
+        let (send_clicked, compact_clicked, stop_clicked) = ui
+            .horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(9.0, 8.0);
+                let stop_text = Texts::get(Key::StopButton);
+                let font = egui::TextStyle::Button.resolve(ui.style());
+                let text_width = ui.painter().layout_no_wrap(stop_text.to_owned(), font, palette::TEXT).size().x;
+                let stop_width = (text_width + 2.0 * ui.spacing().button_padding.x).max(ui.spacing().interact_size.x);
+                let left_width = (ui.available_width() - stop_width - ui.spacing().item_spacing.x).max(0.0);
+                let (send, compact) = ui
+                    .allocate_ui_with_layout(
+                        egui::vec2(left_width, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_width(left_width);
+                            ui.horizontal_wrapped(|ui| {
+                                let send = ui
+                                    .add_enabled(can_start || can_steer, egui::Button::new(Texts::get(send_label)))
+                                    .clicked();
+                                let compact = ui
+                                    .add_enabled(can_start, egui::Button::new(Texts::get(Key::CompactButton)))
+                                    .clicked();
+                                self.reasoning_toggle(ui);
+                                if can_start
+                                    && self.sidebar.selected_project().is_some_and(|project| project.agent_instructions)
+                                {
+                                    ui.menu_button(Texts::get(Key::SkillsMenu), |ui| {
+                                        use baudet_projects::agent_instructions::AgentInstructions;
+                                        let Some(instructions) =
+                                            self.sidebar.selected_project().as_ref().and_then(AgentInstructions::open)
+                                        else {
+                                            ui.label(Texts::get(Key::ProjectInstructionsUnavailable));
+                                            return;
+                                        };
+                                        let sources = instructions.project_sources();
+                                        if !sources.is_empty() {
+                                            ui.label(Texts::fmt(
+                                                Key::ProjectInstructionSources,
+                                                &[&sources.join(", ")],
+                                            ));
+                                            ui.separator();
+                                        }
+                                        let skills = instructions.skills();
+                                        if skills.is_empty() {
+                                            ui.label(Texts::get(Key::NoProjectSkills));
+                                        }
+                                        for skill in skills {
+                                            let button = ui
+                                                .button(format!("{} ({})", skill.name, skill.id))
+                                                .on_hover_text(skill.description);
+                                            if button.clicked() {
+                                                let (_, draft) =
+                                                    baudet_projects::agent_instructions::split_invocation(&self.input);
+                                                self.input = format!("/skill {}\n{draft}", skill.id);
+                                                ui.close();
+                                            }
+                                        }
+                                    });
+                                }
+                                (send, compact)
+                            })
+                            .inner
+                        },
+                    )
+                    .inner;
+                let stop = ui
+                    .add_enabled(self.busy, egui::Button::new(stop_text).min_size(egui::vec2(stop_width, 0.0)))
+                    .clicked();
+                (send, compact, stop)
+            })
+            .inner;
         if compact_clicked {
             self.start_compaction();
             ui.request_repaint();
@@ -1034,19 +1106,24 @@ impl TranscriptApp {
         let send_requested = (can_start || can_steer)
             && ui.memory(|memory| memory.has_focus(composer_id))
             && ui.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Enter));
-        let response = ScrollArea::vertical().id_salt("composer-scroll")
-            .max_height(input_height).min_scrolled_height(0.0).auto_shrink([false, false]).show(ui, |ui| {
+        let response = ScrollArea::vertical()
+            .id_salt("composer-scroll")
+            .max_height(input_height)
+            .min_scrolled_height(0.0)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
                 ui.add_enabled(
                     self.server_beurt,
                     egui::TextEdit::multiline(&mut self.input)
                         .id(composer_id)
-                        .hint_text("Ask something…  (Ctrl+Enter sends)")
+                        .hint_text(Texts::get(Key::ComposerPlaceholder))
                         .desired_rows(1)
                         .min_size(egui::vec2(0.0, (input_height - 8.0).max(0.0)))
                         .lock_focus(false)
                         .desired_width(f32::INFINITY),
                 )
-            }).inner;
+            })
+            .inner;
         if self.server_beurt
             && response.has_focus()
             && ui.input(|input| crate::clipboard::image_paste_requested(&input.events))
@@ -1077,7 +1154,7 @@ impl TranscriptApp {
             let image = self.attachment.take().map(|attachment| attachment.image);
             let _ = self.intents.send(Intent::Submit(text, image));
             self.busy = true;
-            self.status = "starting".to_string();
+            self.status = Texts::get(Key::TurnStarting).to_owned();
         }
         if stop_clicked {
             let _ = self.intents.send(Intent::Stop);
@@ -1181,7 +1258,11 @@ mod geometry_tests {
         let root = tempfile::tempdir().unwrap();
         let catalog = baudet_projects::Catalog::open(root.path()).unwrap();
         let app = TranscriptApp::new_with_storage(
-            TranscriptApp::demo_backend(), false, false, root.path().to_owned(), SidebarModel::new(catalog),
+            TranscriptApp::demo_backend(),
+            false,
+            false,
+            root.path().to_owned(),
+            SidebarModel::new(catalog),
         );
         (root, app)
     }
@@ -1199,21 +1280,32 @@ mod geometry_tests {
             output
         };
         let label_position = |output: &egui::FullOutput, key| {
-            output.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if text.galley.text() == Texts::get(key) => {
-                    Some(text.visual_bounding_rect().center())
-                }
-                _ => None,
-            }).expect("the appearance option is visible")
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == Texts::get(key) => {
+                        Some(text.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .expect("the appearance option is visible")
         };
         let click = |app: &mut TranscriptApp, pos| {
             for pressed in [true, false] {
-                paint(app, vec![
-                    egui::Event::PointerMoved(pos),
-                    egui::Event::PointerButton {
-                        pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
-                    },
-                ]).drop_without_applying_deltas();
+                paint(
+                    app,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                )
+                .drop_without_applying_deltas();
             }
             paint(app, Vec::new())
         };
@@ -1260,13 +1352,17 @@ mod geometry_tests {
         let (intents, requests) = mpsc::channel();
         app.intents = intents;
         let history = |start, end| {
-            (start..end).map(|number| Row::from(&Item::UserMessage(baudet_core::UserMessageItem {
-                thumbnail: None,
-                created_at_ms: None,
-                item_id: format!("history/{number}"),
-                text: format!("History {number}"),
-                status: ItemStatus::Completed,
-            }))).collect::<Vec<_>>()
+            (start..end)
+                .map(|number| {
+                    Row::from(&Item::UserMessage(baudet_core::UserMessageItem {
+                        thumbnail: None,
+                        created_at_ms: None,
+                        item_id: format!("history/{number}"),
+                        text: format!("History {number}"),
+                        status: ItemStatus::Completed,
+                    }))
+                })
+                .collect::<Vec<_>>()
         };
         app.rows = history(10, 35);
         let ctx = egui::Context::default();
@@ -1282,20 +1378,29 @@ mod geometry_tests {
                 input.events = vec![
                     egui::Event::PointerMoved(egui::pos2(600.0, 240.0)),
                     egui::Event::MouseWheel {
-                        unit: egui::MouseWheelUnit::Point, phase: egui::TouchPhase::Move,
-                        delta: egui::vec2(0.0, wheel), modifiers: egui::Modifiers::NONE,
+                        unit: egui::MouseWheelUnit::Point,
+                        phase: egui::TouchPhase::Move,
+                        delta: egui::vec2(0.0, wheel),
+                        modifiers: egui::Modifiers::NONE,
                     },
                 ];
             }
             let output = ctx.run_ui(input, |ui| app.paint(ui));
-            let visible = output.shapes.iter().filter_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) => Some((text, shape.clip_rect)),
-                _ => None,
-            }).flat_map(|(text, clip)| {
-                text.galley.rows.iter()
-                    .filter(move |row| clip.contains_rect(row.rect().translate(text.pos.to_vec2())))
-                    .map(|row| row.text())
-            }).collect::<Vec<_>>();
+            let visible = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some((text, shape.clip_rect)),
+                    _ => None,
+                })
+                .flat_map(|(text, clip)| {
+                    text.galley
+                        .rows
+                        .iter()
+                        .filter(move |row| clip.contains_rect(row.rect().translate(text.pos.to_vec2())))
+                        .map(|row| row.text())
+                })
+                .collect::<Vec<_>>();
             output.drop_without_applying_deltas();
             visible
         };
@@ -1353,15 +1458,20 @@ mod geometry_tests {
         };
         let mut output = ctx.run_ui(input, |ui| app.paint(ui));
         output.textures_delta.clear();
-        let (answer, chat) = output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text().starts_with("Mogelijke oorzaken:") => {
-                Some((text, shape.clip_rect))
-            }
-            _ => None,
-        }).expect("the model answer is visible");
+        let (answer, chat) = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text().starts_with("Mogelijke oorzaken:") => {
+                    Some((text, shape.clip_rect))
+                }
+                _ => None,
+            })
+            .expect("the model answer is visible");
         let rows: Vec<_> = answer.galley.rows.iter().map(|row| row.text()).collect();
         for prefix in ["1. ", "2. "] {
-            let index = rows.iter().position(|text| text.starts_with(prefix)).expect("the list item starts on its own line");
+            let index =
+                rows.iter().position(|text| text.starts_with(prefix)).expect("the list item starts on its own line");
             let next = &rows[index + 1];
             assert!(!next.is_empty() && !next.starts_with("2. "), "the list item has a continuation: {rows:?}");
         }
@@ -1386,10 +1496,14 @@ mod geometry_tests {
             ScrollArea::vertical().show(ui, |ui| paint_row(ui, &row, None, true));
         });
         output.textures_delta.clear();
-        let (text, clip) = output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == item => Some((text, shape.clip_rect)),
-            _ => None,
-        }).expect("the entire numbered item is rendered");
+        let (text, clip) = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == item => Some((text, shape.clip_rect)),
+                _ => None,
+            })
+            .expect("the entire numbered item is rendered");
         assert!(text.galley.rows.len() > 1);
         assert!(text.visual_bounding_rect().right() <= clip.right());
     }
@@ -1441,14 +1555,26 @@ mod geometry_tests {
         assert!(!initial.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::Shape::Text(text) if text.galley.text().contains("<svg")
         )));
-        let details = initial.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == "Details" => Some(text.visual_bounding_rect().center()),
-            _ => None,
-        }).expect("the full command is available even with no command output");
+        let details = initial
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Details" => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .expect("the full command is available even with no command output");
         for pressed in [true, false] {
-            paint(vec![egui::Event::PointerMoved(details), egui::Event::PointerButton {
-                pos: details, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
-            }]);
+            paint(vec![
+                egui::Event::PointerMoved(details),
+                egui::Event::PointerButton {
+                    pos: details,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
         }
         let open = paint(Vec::new());
         let (header, source, end) = crate::svg_preview::block(command).unwrap();
@@ -1457,10 +1583,14 @@ mod geometry_tests {
                 egui::Shape::Text(text) if text.galley.text() == label
             )));
         }
-        let rendered = open.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == source => Some((text, shape.clip_rect)),
-            _ => None,
-        }).expect("Details renders the original SVG source");
+        let rendered = open
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == source => Some((text, shape.clip_rect)),
+                _ => None,
+            })
+            .expect("Details renders the original SVG source");
         if wrap {
             assert!(rendered.0.galley.rows.len() > source.lines().count());
             assert!(rendered.0.visual_bounding_rect().right() <= rendered.1.right());
@@ -1496,21 +1626,36 @@ mod geometry_tests {
             _ => None,
         };
         let buttons = |output: &egui::FullOutput| {
-            output.shapes.iter().filter_map(label).filter_map(|(text, pos)| (text == "Details").then_some(pos))
+            output
+                .shapes
+                .iter()
+                .filter_map(label)
+                .filter_map(|(text, pos)| (text == "Details").then_some(pos))
                 .collect::<Vec<_>>()
         };
         let visible = |output: &egui::FullOutput| {
-            output.shapes.iter().filter_map(label).map(|(text, _)| text)
-                .filter(|text| text.ends_with("tool output")).collect::<Vec<_>>()
+            output
+                .shapes
+                .iter()
+                .filter_map(label)
+                .map(|(text, _)| text)
+                .filter(|text| text.ends_with("tool output"))
+                .collect::<Vec<_>>()
         };
         let click = |app: &TranscriptApp, pos| {
             for pressed in [true, false] {
-                paint(app, vec![
-                    egui::Event::PointerMoved(pos),
-                    egui::Event::PointerButton {
-                        pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
-                    },
-                ]);
+                paint(
+                    app,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
             }
             paint(app, Vec::new())
         };
@@ -1551,7 +1696,8 @@ mod geometry_tests {
             let id = ui.make_persistent_id(COMPOSER_FIELD);
             ui.memory_mut(|memory| memory.request_focus(id));
             app.composer(ui, 700.0);
-        }).drop_without_applying_deltas();
+        })
+        .drop_without_applying_deltas();
 
         for modifiers in [egui::Modifiers::NONE, egui::Modifiers::CTRL] {
             let raw = egui::RawInput {
@@ -1590,7 +1736,8 @@ mod geometry_tests {
             let id = ui.make_persistent_id(COMPOSER_FIELD);
             ui.memory_mut(|memory| memory.request_focus(id));
             app.composer(ui, 700.0);
-        }).drop_without_applying_deltas();
+        })
+        .drop_without_applying_deltas();
 
         let input = egui::RawInput {
             events: vec![egui::Event::Key {
@@ -1623,7 +1770,8 @@ mod geometry_tests {
             let id = ui.make_persistent_id(COMPOSER_FIELD);
             ui.memory_mut(|memory| memory.request_focus(id));
             app.composer(ui, 700.0);
-        }).drop_without_applying_deltas();
+        })
+        .drop_without_applying_deltas();
         let raw = egui::RawInput {
             events: vec![egui::Event::Key {
                 key: egui::Key::Enter,
@@ -1636,15 +1784,16 @@ mod geometry_tests {
         };
 
         ctx.run_ui(raw, |ui| app.composer(ui, 700.0)).drop_without_applying_deltas();
-        assert!(matches!(intents.try_recv(), Ok(Intent::Submit(text, Some(image))) if text.is_empty() && image.url == url));
+        assert!(
+            matches!(intents.try_recv(), Ok(Intent::Submit(text, Some(image))) if text.is_empty() && image.url == url)
+        );
     }
 
     #[test]
     fn given_an_image_only_message_when_the_session_reopens_then_it_still_shows_the_thumbnail() {
         let root = tempfile::tempdir().unwrap();
         let backend: Arc<dyn Backend> = TranscriptApp::demo_backend();
-        let state = AppState::new(Arc::clone(&backend), "")
-            .with_persistence(root.path(), "demo").unwrap();
+        let state = AppState::new(Arc::clone(&backend), "").with_persistence(root.path(), "demo").unwrap();
         let ctx = egui::Context::default();
         let url = concat!(
             "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAABQCAIAAAARP+ljAAAA1ElEQVR4nO3RAQkAIBDA",
@@ -1656,9 +1805,14 @@ mod geometry_tests {
         let attachment = crate::clipboard::Attachment::new(&ctx, url.to_owned()).image;
         let thumbnail = attachment.thumbnail.expect("the draft has a thumbnail");
         assert_ne!(thumbnail, url);
-        let _sent = state.send_with_context_and_thumbnail(
-            "", Some(attachment.url), Some(thumbnail.clone()), &baudet_settings::Settings::default(),
-        ).unwrap();
+        let _sent = state
+            .send_with_context_and_thumbnail(
+                "",
+                Some(attachment.url),
+                Some(thumbnail.clone()),
+                &baudet_settings::Settings::default(),
+            )
+            .unwrap();
         state.finish();
         assert_eq!(state.persist(), None);
 
@@ -1670,9 +1824,12 @@ mod geometry_tests {
         let output = ctx.run_ui(egui::RawInput::default(), |ui| paint_row(ui, &row, None, true));
         let primitives = ctx.tessellate(output.shapes.clone(), output.pixels_per_point);
         output.drop_without_applying_deltas();
-        assert!(primitives.iter().any(|primitive| matches!(&primitive.primitive,
-            egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id != egui::TextureId::default()
-        )), "the reopened message paints the image");
+        assert!(
+            primitives.iter().any(|primitive| matches!(&primitive.primitive,
+                egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id != egui::TextureId::default()
+            )),
+            "the reopened message paints the image"
+        );
     }
 
     #[test]
@@ -1694,9 +1851,9 @@ mod geometry_tests {
                 pos = app.reasoning_toggle(ui).rect.center();
                 app.thinking_dock(ui);
             });
-            let visible = output.shapes.iter().any(|shape| {
-                matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "Thinking summary")
-            });
+            let visible = output.shapes.iter().any(
+                |shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "Thinking summary"),
+            );
             output.drop_without_applying_deltas();
             (pos, visible)
         };
@@ -1752,15 +1909,9 @@ mod geometry_tests {
     #[test]
     fn status_line_matches_kotlin_and_uses_live_turn_metadata() {
         let state = AppState::new(TranscriptApp::demo_backend(), "");
-        let mut settings = baudet_settings::Settings {
-            context_budget_tokens: 24_576,
-            ..Default::default()
-        };
+        let mut settings = baudet_settings::Settings { context_budget_tokens: 24_576, ..Default::default() };
         let context = state.context_status(&settings, false);
-        assert_eq!(
-            TranscriptApp::status_line(&context),
-            "0 messages · ~0 / 24576 tokens (0%) · client-side replay"
-        );
+        assert_eq!(TranscriptApp::status_line(&context), "0 messages · ~0 / 24576 tokens (0%) · client-side replay");
         let mut session = baudet_store::session::Session::new("fixture", "");
         session.messages.push(baudet_core::Msg::user("Explain this function."));
         session.previous_response_id = Some("resp_previous".into());
@@ -1773,13 +1924,17 @@ mod geometry_tests {
         settings.use_responses_api = true;
         settings.store_responses = true;
         settings.protocol = Some("responses".into());
-        assert!(TranscriptApp::status_line(&state.context_status(&settings, true)).ends_with("server session resp_previous"));
+        assert!(TranscriptApp::status_line(&state.context_status(&settings, true))
+            .ends_with("server session resp_previous"));
         assert!(TranscriptApp::status_line(&state.context_status(&settings, false)).ends_with("client-side replay"));
 
         state.apply(&ThreadEvent::TurnCompleted {
-            thread_id: "th_1".into(), turn_id: "tu_1".into(), response_id: Some("resp_current".into()),
+            thread_id: "th_1".into(),
+            turn_id: "tu_1".into(),
+            response_id: Some("resp_current".into()),
             usage: Some(baudet_core::Usage::new(Some(48), None, None)),
-            final_event: Some("response.completed".into()), incomplete_reason: None,
+            final_event: Some("response.completed".into()),
+            incomplete_reason: None,
         });
         let line = TranscriptApp::status_line(&state.context_status(&settings, true));
         assert!(line.starts_with("id=resp_current · prompt=48 · completion=? · last=response.completed · ~"));
@@ -1789,8 +1944,7 @@ mod geometry_tests {
 
     #[test]
     fn compact_click_shows_progress_and_result_in_the_fixed_chat_status() {
-        let mut app = TranscriptApp::new(TranscriptApp::demo_backend())
-            .with_server("Ready for a local model".into());
+        let mut app = TranscriptApp::new(TranscriptApp::demo_backend()).with_server("Ready for a local model".into());
         let (intents, submitted) = mpsc::channel();
         app.intents = intents;
         let (snapshots, updates) = ampcc::unbounded_channel();
@@ -1808,10 +1962,13 @@ mod geometry_tests {
         };
         let panel = |id| egui::containers::PanelState::load(&ctx, egui::Id::new(id)).unwrap().outer_rect;
         let text = |out: &egui::FullOutput, label: &str| {
-            out.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if text.galley.text() == label => Some(text.visual_bounding_rect()),
-                _ => None,
-            }).expect("the chat text is visible")
+            out.shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => Some(text.visual_bounding_rect()),
+                    _ => None,
+                })
+                .expect("the chat text is visible")
         };
 
         let out = paint(Vec::new());
@@ -1824,7 +1981,10 @@ mod geometry_tests {
             paint(vec![
                 egui::Event::PointerMoved(pos),
                 egui::Event::PointerButton {
-                    pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE,
+                    pos,
+                    pressed,
+                    button: egui::PointerButton::Primary,
+                    modifiers: egui::Modifiers::NONE,
                 },
             ]);
         }
@@ -1841,8 +2001,14 @@ mod geometry_tests {
 
         let result = Texts::fmt(Key::CompactionDone, &[&364]);
         let snapshot = |busy, reason, compaction| Snapshot {
-            rows: Vec::new(), busy, loading: false, context: None,
-            has_more_older: false, reason, rejected_draft: None, compaction,
+            rows: Vec::new(),
+            busy,
+            loading: false,
+            context: None,
+            has_more_older: false,
+            reason,
+            rejected_draft: None,
+            compaction,
         };
         snapshots.send(snapshot(false, None, Some(result.clone()))).unwrap();
         let out = paint(Vec::new());
@@ -1876,12 +2042,15 @@ mod geometry_tests {
         let pin = "fixture-exact-command";
         let (result, decision) = mpsc::channel();
         std::thread::spawn(move || {
-            let outcome = approvals.request(ApprovalRequest::RunCommand {
-                command: "git add -- README.md".into(),
-                cwd: Some("/fixture/project".into()),
-                timeout_seconds: Some(30),
-                always_key: Some(pin.into()),
-            }, &AtomicBool::new(false));
+            let outcome = approvals.request(
+                ApprovalRequest::RunCommand {
+                    command: "git add -- README.md".into(),
+                    cwd: Some("/fixture/project".into()),
+                    timeout_seconds: Some(30),
+                    always_key: Some(pin.into()),
+                },
+                &AtomicBool::new(false),
+            );
             let _ = result.send(outcome);
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -1892,35 +2061,49 @@ mod geometry_tests {
         let ctx = egui::Context::default();
         palette::install(&ctx);
         let mut paint = |events| {
-            let mut out = ctx.run_ui(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(650.0, 360.0))),
-                events,
-                ..Default::default()
-            }, |ui| app.paint(ui));
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(650.0, 360.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.paint(ui),
+            );
             out.textures_delta.clear();
             out
         };
         paint(Vec::new());
         let out = paint(Vec::new());
         let card = egui::containers::PanelState::load(&ctx, egui::Id::new("tool-approval")).unwrap().outer_rect;
-        let locate_button = |key| out.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == Texts::get(key) => {
-                let rect = text.visual_bounding_rect();
-                (card.contains_rect(rect) && shape.clip_rect.contains_rect(rect)).then_some(rect.center())
-            }
-            _ => None,
-        });
+        let locate_button = |key| {
+            out.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == Texts::get(key) => {
+                    let rect = text.visual_bounding_rect();
+                    (card.contains_rect(rect) && shape.clip_rect.contains_rect(rect)).then_some(rect.center())
+                }
+                _ => None,
+            })
+        };
         for key in [Key::AllowOnce, Key::AlwaysAllow, Key::DenyButton] {
             assert!(locate_button(key).is_some(), "the chat card must show {}", Texts::get(key));
         }
         assert!(matches!(decision.try_recv(), Err(mpsc::TryRecvError::Empty)));
         let pos = locate_button(Key::AlwaysAllow).unwrap();
         for pressed in [true, false] {
-            paint(vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton {
-                pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
-            }]);
+            paint(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
         }
-        assert_eq!(decision.recv_timeout(std::time::Duration::from_secs(1)).unwrap(), ApprovalDecision::AcceptForSession);
+        assert_eq!(
+            decision.recv_timeout(std::time::Duration::from_secs(1)).unwrap(),
+            ApprovalDecision::AcceptForSession
+        );
         assert!(matches!(saved.try_recv(), Ok(SettingsCommand::AllowCommand(key)) if key == pin));
     }
 
@@ -1957,16 +2140,14 @@ mod geometry_tests {
         let ctx = egui::Context::default();
         let (settings_tx, saved) = mpsc::channel();
         app.settings_tx = settings_tx;
-        for (grip, delta, expected) in [
-            ("composer-split", -30.0, [180, 0]),
-            ("thinking-split", 30.0, [180, 94]),
-        ] {
+        for (grip, delta, expected) in [("composer-split", -30.0, [180, 0]), ("thinking-split", 30.0, [180, 94])] {
             let before = [app.dividers.composer, app.dividers.thinking];
             let mut id = egui::Id::NULL;
             ctx.run_ui(egui::RawInput::default(), |ui| {
                 id = ui.make_persistent_id(grip);
                 app.composer(ui, 700.0);
-            }).drop_without_applying_deltas();
+            })
+            .drop_without_applying_deltas();
             let start = ctx.read_response(id).unwrap().rect.center();
             let end = start + egui::vec2(0.0, delta);
             for (pos, pressed) in [(start, None), (start, Some(true)), (end, None), (end, Some(false))] {
@@ -2018,19 +2199,29 @@ mod geometry_tests {
             ctx.run_ui(raw, |ui| app.paint(ui))
         };
         let controls = |out: &egui::FullOutput| {
-            for label in [Texts::get(Key::SendButton), Texts::get(Key::CompactButton), Texts::get(Key::StopButton),
-                "Ask something…  (Ctrl+Enter sends)"] {
-                assert!(out.shapes.iter().any(|shape| matches!(
-                    &shape.shape,
-                    egui::Shape::Text(text) if text.galley.text() == label
-                        && shape.clip_rect.contains_rect(text.visual_bounding_rect())
-                )), "{label} is clipped in the full chat layout");
+            for label in [
+                Texts::get(Key::SendButton),
+                Texts::get(Key::CompactButton),
+                Texts::get(Key::StopButton),
+                Texts::get(Key::ComposerPlaceholder),
+            ] {
+                assert!(
+                    out.shapes.iter().any(|shape| matches!(
+                        &shape.shape,
+                        egui::Shape::Text(text) if text.galley.text() == label
+                            && shape.clip_rect.contains_rect(text.visual_bounding_rect())
+                    )),
+                    "{label} is clipped in the full chat layout"
+                );
             }
-            let button = |key| out.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if text.galley.text() == Texts::get(key) =>
-                    Some(text.visual_bounding_rect()),
-                _ => None,
-            });
+            let button = |key| {
+                out.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == Texts::get(key) => {
+                        Some(text.visual_bounding_rect())
+                    }
+                    _ => None,
+                })
+            };
             let compact = button(Key::CompactButton).unwrap();
             let stop = button(Key::StopButton).unwrap();
             let reasoning = button(Key::HideReasoning).or_else(|| button(Key::ShowReasoning)).unwrap();
@@ -2040,15 +2231,21 @@ mod geometry_tests {
         };
         let grips = |out: &egui::FullOutput| {
             let panel = egui::containers::PanelState::load(&ctx, egui::Id::new("composer")).unwrap().outer_rect;
-            let mut grips: Vec<_> = out.shapes.iter().filter_map(|shape| match &shape.shape {
-                egui::Shape::LineSegment { points, stroke }
-                    if stroke.color == palette::CHECK_BORDER && points[0].y == points[1].y
-                        && panel.contains(points[0]) && panel.contains(points[1]) =>
-                {
-                    Some(points[0].lerp(points[1], 0.5))
-                }
-                _ => None,
-            }).collect();
+            let mut grips: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::LineSegment { points, stroke }
+                        if stroke.color == palette::CHECK_BORDER
+                            && points[0].y == points[1].y
+                            && panel.contains(points[0])
+                            && panel.contains(points[1]) =>
+                    {
+                        Some(points[0].lerp(points[1], 0.5))
+                    }
+                    _ => None,
+                })
+                .collect();
             grips.sort_by(|a, b| a.y.total_cmp(&b.y));
             grips
         };
@@ -2065,7 +2262,10 @@ mod geometry_tests {
                 let mut events = vec![egui::Event::PointerMoved(pos)];
                 if let Some(pressed) = pressed {
                     events.push(egui::Event::PointerButton {
-                        pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE,
+                        pos,
+                        pressed,
+                        button: egui::PointerButton::Primary,
+                        modifiers: egui::Modifiers::NONE,
                     });
                 }
                 paint(&mut app, height, events).drop_without_applying_deltas();
@@ -2099,14 +2299,14 @@ mod geometry_tests {
                 ..Default::default()
             };
             let output = ctx.run_ui(input, |ui| app.paint(ui));
-            let widths = ["projects", "filetree"].map(|id| {
-                egui::containers::PanelState::load(&ctx, egui::Id::new(id)).unwrap().size().x
-            });
+            let widths = ["projects", "filetree"]
+                .map(|id| egui::containers::PanelState::load(&ctx, egui::Id::new(id)).unwrap().size().x);
             assert_eq!(widths, expected);
             assert_eq!(app.side_widths, Some([93.0, 107.0]));
-            assert!(!output.viewport_output.values().flat_map(|viewport| &viewport.commands).any(
-                |command| matches!(command, egui::ViewportCommand::InnerSize(_) | egui::ViewportCommand::MinInnerSize(_))
-            ));
+            assert!(!output.viewport_output.values().flat_map(|viewport| &viewport.commands).any(|command| matches!(
+                command,
+                egui::ViewportCommand::InnerSize(_) | egui::ViewportCommand::MinInnerSize(_)
+            )));
             output.drop_without_applying_deltas();
         }
     }
@@ -2168,8 +2368,11 @@ fn the_worker_learns_from_the_endpoint_and_model_that_received_the_turn() {
         incomplete_reason: Some("Maximum context length is 8,192 tokens".into()),
     });
     let folder = tempfile::tempdir().unwrap();
-    let state = Arc::new(AppState::new(Arc::new(BackendWithEndpoint(ScriptedBackend::new(vec![script]))), "test")
-        .with_persistence(folder.path(), "default-model").unwrap());
+    let state = Arc::new(
+        AppState::new(Arc::new(BackendWithEndpoint(ScriptedBackend::new(vec![script]))), "test")
+            .with_persistence(folder.path(), "default-model")
+            .unwrap(),
+    );
     state.set_request_choices(Some("chosen-model".into()), None, None);
     let catalog = baudet_projects::Catalog::open(folder.path()).unwrap();
     catalog.upsert_session(&state.session_id(), Some("default-model"), None, 0).unwrap();
@@ -2191,6 +2394,64 @@ fn the_worker_learns_from_the_endpoint_and_model_that_received_the_turn() {
     ));
 }
 
+#[cfg(test)]
+#[test]
+fn given_an_enabled_project_when_a_skill_is_invoked_then_the_model_receives_project_and_skill_guidance() {
+    use baudet_backend::{BackendError, SendRequest, TurnHandle};
+    use baudet_projects::{Catalog, FolderPermission};
+
+    struct RecordingBackend(mpsc::Sender<SendRequest>, ScriptedBackend);
+
+    impl Backend for RecordingBackend {
+        fn send(&self, request: SendRequest) -> Result<TurnHandle, BackendError> {
+            self.0.send(request.clone()).unwrap();
+            self.1.send(request)
+        }
+    }
+
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let skill = workspace.path().join(".agents/skills/review");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(workspace.path().join("AGENTS.md"), "Project convention").unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: review\ndescription: Review a change.\n---\nSelected review workflow",
+    )
+    .unwrap();
+    let catalog = Catalog::open(home.path()).unwrap();
+    let project = catalog.create_project("Fixture").unwrap();
+    catalog.set_folder(&project.id, workspace.path().to_str(), FolderPermission::Read.bit()).unwrap();
+    catalog.set_agent_instructions(&project.id, true).unwrap();
+    baudet_settings::SettingsFile::at(home.path().join("settings.json"))
+        .write(&baudet_settings::Settings { tool_mode: baudet_settings::config::ToolMode::Off, ..Default::default() })
+        .unwrap();
+    let (requests, received) = mpsc::channel();
+    let state = Arc::new(
+        AppState::new(Arc::new(RecordingBackend(requests, ScriptedBackend::new(vec![Script::new()]))), "test")
+            .with_persistence(home.path(), "fixture-model")
+            .unwrap(),
+    );
+    state.switch_project(Some(project.id.clone()));
+    catalog.upsert_session(&state.session_id(), Some("fixture-model"), Some(&project.id), 0).unwrap();
+    let root = home.path().to_owned();
+    let (intents, worker_intents) = mpsc::channel();
+    let (snapshots, _reports) = ampcc::unbounded_channel();
+    let (settings, _commands) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        worker_loop(state, Some(root), worker_intents, snapshots, Arc::default(), catalog, settings);
+    });
+
+    intents.send(Intent::Submit("/skill codex/review\nReview the change".into(), None)).unwrap();
+    let request = received.recv_timeout(std::time::Duration::from_secs(3));
+    intents.send(Intent::Quit).unwrap();
+    worker.join().unwrap();
+    let request = request.unwrap();
+    assert!(request.system.contains("Project convention"));
+    assert!(request.system.contains("Selected review workflow"));
+    assert!(request.tools.is_none());
+}
+
 // Only this worker starts a turn or switches sessions.
 fn worker_loop(
     state: Arc<AppState>,
@@ -2202,7 +2463,9 @@ fn worker_loop(
     settings_tx: mpsc::Sender<SettingsCommand>,
 ) {
     let loading = Arc::new(AtomicBool::new(false));
-    let settings_file = root.as_ref().map(|path| baudet_settings::SettingsFile::at(path.join("settings.json")))
+    let settings_file = root
+        .as_ref()
+        .map(|path| baudet_settings::SettingsFile::at(path.join("settings.json")))
         .unwrap_or_else(baudet_settings::SettingsFile::default_location);
     let mut connection_problem: Option<String> = None;
     let mut catalog = Some(catalog);
@@ -2223,7 +2486,9 @@ fn worker_loop(
             has_more_older: state.paging().0,
             reason: if busy && state.is_auto_compacting() {
                 Some(Texts::get(Key::AutoCompacting).to_owned())
-            } else { reason },
+            } else {
+                reason
+            },
             rejected_draft,
             compaction: None,
         });
@@ -2282,8 +2547,16 @@ fn worker_loop(
                     publish(&state, false, &catalog, Some(reason.clone()), Some((text, image)));
                     continue;
                 }
-                if root.is_some() && catalog.as_ref().and_then(|catalog| catalog.session_assignment(&state.session_id())).is_none() {
-                    publish(&state, false, &catalog, Some(Texts::get(Key::ChooseSession).to_owned()), Some((text, image)));
+                if root.is_some()
+                    && catalog.as_ref().and_then(|catalog| catalog.session_assignment(&state.session_id())).is_none()
+                {
+                    publish(
+                        &state,
+                        false,
+                        &catalog,
+                        Some(Texts::get(Key::ChooseSession).to_owned()),
+                        Some((text, image)),
+                    );
                     continue;
                 }
                 let current = settings_file.read();
@@ -2295,6 +2568,25 @@ fn worker_loop(
                     }
                 }
                 let project = state.project().and_then(|id| catalog.as_ref()?.project(&id));
+                let (selected_skill, _) = baudet_projects::agent_instructions::split_invocation(&text);
+                let instructions =
+                    project.as_ref().and_then(baudet_projects::agent_instructions::AgentInstructions::open);
+                let instruction_error = match instructions {
+                    Some(instructions) => {
+                        match instructions.append_to_prompt(settings.resolved_system_prompt(), selected_skill) {
+                            Ok(prompt) => {
+                                settings.system_prompt = prompt;
+                                None
+                            }
+                            Err(error) => Some(Texts::fmt(Key::ProjectSkillLoadFailed, &[&error])),
+                        }
+                    }
+                    None => selected_skill.map(|_| Texts::get(Key::EnableProjectSkills).to_owned()),
+                };
+                if let Some(error) = instruction_error {
+                    publish(&state, false, &catalog, Some(error), Some((text, image)));
+                    continue;
+                }
                 let tools_active = AppState::tools_active(&settings, project.as_ref());
                 let auto_compact = settings.context_strategy == baudet_settings::config::ContextStrategy::AutoCompact;
                 let handle = if !tools_active && !auto_compact {
@@ -2307,7 +2599,13 @@ fn worker_loop(
                     ) {
                         Ok(sent) => sent,
                         Err(SendError::ContextLimit) => {
-                            publish(&state, false, &catalog, Some(Texts::get(Key::ContextTooLong).to_owned()), Some((text, image)));
+                            publish(
+                                &state,
+                                false,
+                                &catalog,
+                                Some(Texts::get(Key::ContextTooLong).to_owned()),
+                                Some((text, image)),
+                            );
                             continue;
                         }
                         Err(SendError::Busy(_)) => {
@@ -2343,18 +2641,23 @@ fn worker_loop(
                             Some(image) => (Some(image.url.as_str()), image.thumbnail.clone()),
                             None => (None, None),
                         };
-                        folder.run_steerable_context_turn(
-                            &text, url, thumbnail, run, tools_active, Some(&tool_steering),
-                        ).ok().flatten()
+                        folder
+                            .run_steerable_context_turn(&text, url, thumbnail, run, tools_active, Some(&tool_steering))
+                            .ok()
+                            .flatten()
                     } else if let Some(handle) = handle {
                         let mut failure = None;
                         let (tx, _rx) = ampcc::unbounded_channel();
-                        pump(&handle, |event| {
-                            if let ThreadEvent::TurnCompleted { incomplete_reason, .. } = event {
-                                failure.clone_from(incomplete_reason);
-                            }
-                            folder.apply(event)
-                        }, &tx);
+                        pump(
+                            &handle,
+                            |event| {
+                                if let ThreadEvent::TurnCompleted { incomplete_reason, .. } = event {
+                                    failure.clone_from(incomplete_reason);
+                                }
+                                folder.apply(event)
+                            },
+                            &tx,
+                        );
                         folder.finish();
                         failure
                     } else {
@@ -2365,8 +2668,8 @@ fn worker_loop(
                 });
                 let mut pending_configuration = None;
                 while watched.load(Ordering::SeqCst) {
-                    let steer_status = (!steering.lock().unwrap().is_empty())
-                        .then(|| Texts::get(Key::SteerQueued).to_owned());
+                    let steer_status =
+                        (!steering.lock().unwrap().is_empty()).then(|| Texts::get(Key::SteerQueued).to_owned());
                     publish(&state, true, &catalog, steer_status, None);
                     match intents.recv_timeout(std::time::Duration::from_millis(32)) {
                         Ok(Intent::UseCatalog(replacement)) => catalog = Some(replacement),
@@ -2393,12 +2696,14 @@ fn worker_loop(
                             return;
                         }
                         Ok(Intent::Configure(backend, settings)) => {
-                            let backend = backend.or_else(|| pending_configuration.take().and_then(|(backend, _)| backend));
+                            let backend =
+                                backend.or_else(|| pending_configuration.take().and_then(|(backend, _)| backend));
                             pending_configuration = Some((backend, settings));
                         }
-                        Ok(intent @ (Intent::DeleteSession { .. } | Intent::CloseDeletedSession(_))) => deferred.push_back(intent),
-                        Ok(Intent::LoadSession(_) | Intent::LoadOlder) => {
+                        Ok(intent @ (Intent::DeleteSession { .. } | Intent::CloseDeletedSession(_))) => {
+                            deferred.push_back(intent)
                         }
+                        Ok(Intent::LoadSession(_) | Intent::LoadOlder) => {}
                         Err(_) => {}
                     }
                 }
@@ -2438,7 +2743,13 @@ fn worker_loop(
             Intent::LoadSession(id) => {
                 let Some(project) = catalog.as_ref().and_then(|catalog| catalog.session_assignment(&id)) else {
                     loading.store(false, Ordering::SeqCst);
-                    publish(&state, false, &catalog, Some("conversation no longer exists in the catalogue".into()), None);
+                    publish(
+                        &state,
+                        false,
+                        &catalog,
+                        Some("conversation no longer exists in the catalogue".into()),
+                        None,
+                    );
                     continue;
                 };
                 if !load_session(&state, root.as_deref(), &id, project.as_deref(), &loading, &snapshots) {
@@ -2487,11 +2798,7 @@ fn worker_loop(
     }
 }
 
-fn after_turn(
-    state: &AppState,
-    catalog: &Option<baudet_projects::Catalog>,
-    report: &ampcc::UnboundedSender<Snapshot>,
-) {
+fn after_turn(state: &AppState, catalog: &Option<baudet_projects::Catalog>, report: &ampcc::UnboundedSender<Snapshot>) {
     let id = state.session_id();
     if let Some(reason) = state.persist() {
         let _ = report.send(Snapshot {
@@ -2575,7 +2882,9 @@ fn settings_worker_loop(
 ) {
     while let Ok(command) = commands.recv() {
         match command {
-            command @ (SettingsCommand::ApplyMcp { .. } | SettingsCommand::ClearMcpAllow | SettingsCommand::AllowMcp(_)) => {
+            command @ (SettingsCommand::ApplyMcp { .. }
+            | SettingsCommand::ClearMcpAllow
+            | SettingsCommand::AllowMcp(_)) => {
                 update_mcp(command, &report);
             }
             SettingsCommand::Fetch { endpoint, api_key } => {
@@ -2642,10 +2951,11 @@ fn settings_worker_loop(
                             || old.temperature != settings.temperature
                             || old.top_p != settings.top_p;
                         let backend = changed.then(|| {
-                            endpoint_from_settings(&settings).and_then(|endpoint| configured_backend(&settings, endpoint))
+                            endpoint_from_settings(&settings)
+                                .and_then(|endpoint| configured_backend(&settings, endpoint))
                         });
                         let connection = backend.as_ref().map(|result| result.as_ref().err().cloned());
-                        let _ = configure.send(Intent::Configure(backend, Box::new(settings)));
+                        let _ = configure.send(Intent::Configure(backend, settings));
                         if let Some(problem) = connection {
                             let _ = report.send(SettingsEvent::ConnectionChanged(problem));
                         }
@@ -2680,11 +2990,15 @@ fn settings_worker_loop(
                 mutate_and_save(&|settings| settings.trusted_commands = kept.clone(), afgevallen, &report);
             }
             SettingsCommand::ClearTrusted => mutate_and_save(&|settings| settings.trusted_commands.clear(), 0, &report),
-            SettingsCommand::AllowCommand(key) => mutate_and_save(&|settings| {
-                if !settings.auto_allow_commands.contains(&key) {
-                    settings.auto_allow_commands.push(key.clone());
-                }
-            }, 0, &report),
+            SettingsCommand::AllowCommand(key) => mutate_and_save(
+                &|settings| {
+                    if !settings.auto_allow_commands.contains(&key) {
+                        settings.auto_allow_commands.push(key.clone());
+                    }
+                },
+                0,
+                &report,
+            ),
             SettingsCommand::ClearAlways => {
                 mutate_and_save(&|settings| settings.auto_allow_commands.clear(), 0, &report)
             }
@@ -2704,22 +3018,33 @@ fn update_mcp(command: SettingsCommand, report: &mpsc::Sender<SettingsEvent>) {
             refresh_servers = true;
             let mut ids = HashSet::new();
             let mut dropped = 0;
-            settings.mcp_servers = servers.lines().map(str::trim).filter(|line| !line.is_empty()).filter_map(|line| {
-                match serde_json::from_str::<McpServerConfig>(line) {
+            settings.mcp_servers = servers
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .filter_map(|line| match serde_json::from_str::<McpServerConfig>(line) {
                     Ok(server) if server.valid() && ids.insert(server.id.clone()) => Some(server),
-                    _ => { dropped += 1; None }
-                }
-            }).collect();
+                    _ => {
+                        dropped += 1;
+                        None
+                    }
+                })
+                .collect();
             let mut seen = HashSet::new();
             let mut ignored = 0;
-            settings.mcp_allow_servers = allowed.lines().map(str::trim).filter(|line| !line.is_empty()).filter_map(|id| {
-                if ids.contains(id) {
-                    seen.insert(id).then(|| id.to_owned())
-                } else {
-                    ignored += 1;
-                    None
-                }
-            }).collect();
+            settings.mcp_allow_servers = allowed
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .filter_map(|id| {
+                    if ids.contains(id) {
+                        seen.insert(id).then(|| id.to_owned())
+                    } else {
+                        ignored += 1;
+                        None
+                    }
+                })
+                .collect();
             format!("{} · {}", Texts::fmt(Key::McpDropped, &[&dropped]), Texts::fmt(Key::McpAllowApplied, &[&ignored]))
         }
         SettingsCommand::ClearMcpAllow => {
@@ -2736,7 +3061,11 @@ fn update_mcp(command: SettingsCommand, report: &mpsc::Sender<SettingsEvent>) {
     };
     let outcome = file.write(&settings);
     let _ = report.send(SettingsEvent::McpUpdated {
-        servers: settings.mcp_servers, allowed: settings.mcp_allow_servers, refresh_servers, status, outcome,
+        servers: settings.mcp_servers,
+        allowed: settings.mcp_allow_servers,
+        refresh_servers,
+        status,
+        outcome,
     });
 }
 
@@ -2799,11 +3128,8 @@ pub fn describe_discovery(discovery: &baudet_backend::protocol::Discovery) -> St
     let names = |protocols: &[Protocol]| protocols.iter().map(Protocol::word).collect::<Vec<_>>().join(", ");
     let mut lines = Vec::new();
     for outcome in &discovery.tried {
-        let verdict = if outcome.usable() {
-            format!("answers {}", names(&outcome.protocols))
-        } else {
-            "no".to_string()
-        };
+        let verdict =
+            if outcome.usable() { format!("answers {}", names(&outcome.protocols)) } else { "no".to_string() };
         lines.push(format!("  {} — {verdict}", outcome.endpoint));
         for note in &outcome.notes {
             lines.push(format!("      {note}"));
@@ -2888,9 +3214,10 @@ fn progress_indicator(ui: &mut egui::Ui) {
 
 fn paint_row(ui: &mut egui::Ui, row: &Row, session: Option<&str>, wrap: bool) {
     let label = kind_label(row);
-    let multiline_command = row.subject.as_deref().filter(|subject| {
-        row.kind == baudet_core::ItemKind::CommandExecution && subject.lines().nth(1).is_some()
-    });
+    let multiline_command = row
+        .subject
+        .as_deref()
+        .filter(|subject| row.kind == baudet_core::ItemKind::CommandExecution && subject.lines().nth(1).is_some());
     let bounded_subject = if let Some(command) = multiline_command {
         command.lines().next()
     } else if wrap {
@@ -2946,7 +3273,8 @@ fn paint_row(ui: &mut egui::Ui, row: &Row, session: Option<&str>, wrap: bool) {
                         crate::markdown::show_code(ui, text, wrap);
                     }
                 })
-                .header_response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                .header_response
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
         } else if row.kind == baudet_core::ItemKind::AgentMessage {
             crate::markdown::show(ui, &row.body, wrap);
         } else {
@@ -3039,8 +3367,8 @@ impl Startup {
                     Some(path) => Some(path.to_owned()),
                     None => args.next().filter(|path| !path.starts_with("--")),
                 };
-                let path = path.filter(|path| !path.is_empty())
-                    .ok_or_else(|| format!("{USAGE}\n--home needs a folder"))?;
+                let path =
+                    path.filter(|path| !path.is_empty()).ok_or_else(|| format!("{USAGE}\n--home needs a folder"))?;
                 out.data_dir = Some(std::path::PathBuf::from(path));
             } else if arg == "--settings" {
                 out.settings = true;
@@ -3068,7 +3396,8 @@ impl Startup {
                 return Err(format!("{USAGE}\nunknown option: {arg}"));
             }
         }
-        Ok(out)    }
+        Ok(out)
+    }
 }
 
 const USAGE: &str =
@@ -3235,7 +3564,8 @@ pub fn chosen_backend(startup: &Startup) -> (Arc<dyn Backend>, Option<String>) {
     }
     let address = settings.base_url.trim().to_string();
     let dialect = match scan_endpoint(&address, settings.resolved_key()) {
-        Ok(outcome) => Protocol::preferred(&outcome.protocols, settings.use_responses_api).map(|protocol| protocol.word().to_string()),
+        Ok(outcome) => Protocol::preferred(&outcome.protocols, settings.use_responses_api)
+            .map(|protocol| protocol.word().to_string()),
         Err(_) => None,
     };
     let Some(word) = dialect else {

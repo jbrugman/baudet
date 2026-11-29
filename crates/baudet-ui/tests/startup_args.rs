@@ -1,4 +1,3 @@
-
 use baudet_ui::Startup;
 
 fn parse(args: &[&str]) -> Result<Startup, String> {

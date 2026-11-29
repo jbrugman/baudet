@@ -1,4 +1,3 @@
-
 use baudet_core::{Item, ItemKind, ItemStatus};
 
 pub struct Row {
@@ -20,12 +19,50 @@ impl Row {
         let kind = item.kind();
         let message_timestamp = item.message_timestamp();
         match item {
-            Item::UserMessage(i) => Row { item_id, message_timestamp, kind, status, body: i.text.clone(), subject: None, collapsed: false, thumbnail: i.thumbnail.clone(), image: None },
-            Item::AgentMessage(i) => Row { item_id, message_timestamp, kind, status, body: i.text.clone(), subject: None, collapsed: false, thumbnail: None, image: None },
-            Item::Reasoning(i) => Row { item_id, message_timestamp, kind, status, body: i.text.clone(), subject: None, collapsed: true, thumbnail: None, image: None },
-            Item::CommandExecution(i) => {
-                Row { item_id, message_timestamp, kind, status, body: i.output.clone(), subject: Some(i.command.clone()), collapsed: true, thumbnail: None, image: None }
-            }
+            Item::UserMessage(i) => Row {
+                item_id,
+                message_timestamp,
+                kind,
+                status,
+                body: i.text.clone(),
+                subject: None,
+                collapsed: false,
+                thumbnail: i.thumbnail.clone(),
+                image: None,
+            },
+            Item::AgentMessage(i) => Row {
+                item_id,
+                message_timestamp,
+                kind,
+                status,
+                body: i.text.clone(),
+                subject: None,
+                collapsed: false,
+                thumbnail: None,
+                image: None,
+            },
+            Item::Reasoning(i) => Row {
+                item_id,
+                message_timestamp,
+                kind,
+                status,
+                body: i.text.clone(),
+                subject: None,
+                collapsed: true,
+                thumbnail: None,
+                image: None,
+            },
+            Item::CommandExecution(i) => Row {
+                item_id,
+                message_timestamp,
+                kind,
+                status,
+                body: i.output.clone(),
+                subject: Some(i.command.clone()),
+                collapsed: true,
+                thumbnail: None,
+                image: None,
+            },
             Item::FileChange(i) => Row {
                 item_id,
                 message_timestamp,
@@ -76,7 +113,17 @@ impl Row {
                 thumbnail: None,
                 image: None,
             },
-            Item::Error(i) => Row { item_id, message_timestamp, kind, status, body: i.message.clone(), subject: None, collapsed: false, thumbnail: None, image: None },
+            Item::Error(i) => Row {
+                item_id,
+                message_timestamp,
+                kind,
+                status,
+                body: i.message.clone(),
+                subject: None,
+                collapsed: false,
+                thumbnail: None,
+                image: None,
+            },
         }
     }
 

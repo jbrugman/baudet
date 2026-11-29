@@ -1,4 +1,3 @@
-
 use crate::openai::{events_for_payload, request_body, Delta, StreamState, TurnAccumulator};
 use crate::protocol::{chat_request_body, chat_summary_body, wire_history, Protocol};
 use crate::sse::Framer;
@@ -6,8 +5,8 @@ use crate::{Backend, BackendError, SendRequest, TurnHandle};
 use baudet_core::{CoreError, ItemStatus, ThreadEvent, Turn};
 use serde_json::Value;
 use std::sync::{Arc, Mutex, OnceLock};
-use tokio::sync::Notify;
 use std::time::Duration;
+use tokio::sync::Notify;
 
 // The streaming read timeout re-arms whenever another chunk arrives.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(1_800);
@@ -15,11 +14,7 @@ pub const READ_TIMEOUT: Duration = Duration::from_secs(1_800);
 fn http_runtime() -> &'static tokio::runtime::Runtime {
     static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()
-            .expect("HTTP runtime")
+        tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().expect("HTTP runtime")
     })
 }
 
@@ -139,7 +134,8 @@ impl Shared {
         };
         match outcome {
             Ok(mut turn) => {
-                turn.incomplete_reason = turn.incomplete_reason.map(|detail| redact(&detail, &self.endpoint.credential));
+                turn.incomplete_reason =
+                    turn.incomplete_reason.map(|detail| redact(&detail, &self.endpoint.credential));
                 *result.lock().unwrap() = Some(turn.clone());
                 *self.last.lock().unwrap() = turn.final_event.clone();
                 let _ = tx.send(ThreadEvent::TurnCompleted {
@@ -174,7 +170,8 @@ impl Shared {
         state: &mut StreamState,
     ) -> Result<Turn, BackendError> {
         let reasoning = request.reasoning.as_deref().or(self.reasoning.as_deref());
-        let enable_thinking = reasoning.filter(|effort| self.endpoint.thinking_template && !effort.is_empty())
+        let enable_thinking = reasoning
+            .filter(|effort| self.endpoint.thinking_template && !effort.is_empty())
             .map(|effort| effort != crate::openai::REASONING_NONE);
         let model = request.model.as_deref().filter(|m| !m.trim().is_empty()).unwrap_or(&self.endpoint.model);
         if model.trim().is_empty() {
@@ -328,10 +325,7 @@ impl Shared {
             body.insert("stream".into(), Value::Bool(false));
         }
         crate::openai::insert_thinking_template(&mut body, self.endpoint.thinking_template.then_some(false));
-        let mut call = self
-            .client
-            .post(self.endpoint.url_for(self.endpoint.protocol))
-            .json(&Value::Object(body));
+        let mut call = self.client.post(self.endpoint.url_for(self.endpoint.protocol)).json(&Value::Object(body));
         if let Some(key) = &self.endpoint.credential.value {
             call = call.bearer_auth(key);
         }
@@ -340,8 +334,10 @@ impl Shared {
             .await
             .map_err(|error| BackendError::Core(CoreError::Http { status: 0, detail: error.to_string() }))?;
         let status = response.status();
-        let text =
-            response.text().await.map_err(|error| BackendError::Core(CoreError::Incomplete { detail: error.to_string() }))?;
+        let text = response
+            .text()
+            .await
+            .map_err(|error| BackendError::Core(CoreError::Incomplete { detail: error.to_string() }))?;
         if !status.is_success() {
             return Err(BackendError::Core(CoreError::Http {
                 status: status.as_u16(),
@@ -376,19 +372,22 @@ impl Shared {
         let mut turn = Turn::text(answer);
         let finish = match self.endpoint.protocol {
             Protocol::Responses => value.get("status").and_then(Value::as_str).map(|status| (status, "completed")),
-            Protocol::ChatCompletions => value.pointer("/choices/0/finish_reason").and_then(Value::as_str)
-                .map(|reason| (reason, "stop")),
+            Protocol::ChatCompletions => {
+                value.pointer("/choices/0/finish_reason").and_then(Value::as_str).map(|reason| (reason, "stop"))
+            }
         };
         if finish.is_none_or(|(actual, expected)| actual != expected) {
             turn.final_event = None;
-            turn.incomplete_reason = value.pointer("/incomplete_details/reason").and_then(Value::as_str)
-                .or(finish.map(|(actual, _)| actual)).map(str::to_owned);
+            turn.incomplete_reason = value
+                .pointer("/incomplete_details/reason")
+                .and_then(Value::as_str)
+                .or(finish.map(|(actual, _)| actual))
+                .map(str::to_owned);
         }
         turn.response_id = value.get("id").and_then(Value::as_str).map(str::to_string);
         turn.usage = usage;
         Ok(turn)
     }
-
 }
 
 impl Backend for ResponsesBackend {

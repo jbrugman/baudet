@@ -1,4 +1,3 @@
-
 use crate::window::ContextStrategy;
 use baudet_core::Msg;
 
@@ -103,7 +102,8 @@ impl ContextLimits {
         let Some(window) = self.context_window() else {
             return self.typed_budget().unwrap_or(0);
         };
-        let early = (u64::from(window) * u64::from(FOLD_WINDOW_PERCENT) / 100).max(u64::from(MIN_CONTEXT_CEILING_TOKENS)) as u32;
+        let early = (u64::from(window) * u64::from(FOLD_WINDOW_PERCENT) / 100)
+            .max(u64::from(MIN_CONTEXT_CEILING_TOKENS)) as u32;
         self.capped_by_budget(early).min(self.hard_ceiling())
     }
 
@@ -111,7 +111,8 @@ impl ContextLimits {
         let Some(window) = self.context_window() else {
             return self.typed_budget().unwrap_or(0);
         };
-        let fill = (u64::from(window) * u64::from(ROLLING_WINDOW_PERCENT) / 100).max(u64::from(MIN_CONTEXT_CEILING_TOKENS)) as u32;
+        let fill = (u64::from(window) * u64::from(ROLLING_WINDOW_PERCENT) / 100)
+            .max(u64::from(MIN_CONTEXT_CEILING_TOKENS)) as u32;
         self.capped_by_budget(fill).min(self.hard_ceiling())
     }
 
@@ -270,8 +271,9 @@ mod tests {
 
     #[test]
     fn the_reading_shows_the_window_when_a_trimming_strategy_is_in_force() {
-        let history: Vec<Msg> =
-            (0..40).flat_map(|i| vec![Msg::user(format!("vraag {i}")), Msg::assistant("antwoord".repeat(20))]).collect();
+        let history: Vec<Msg> = (0..40)
+            .flat_map(|i| vec![Msg::user(format!("vraag {i}")), Msg::assistant("antwoord".repeat(20))])
+            .collect();
         let whole = crate::history::estimate_tokens(&history) as u64;
         let limits = known();
         let reading = limits.context_reading(&history);
