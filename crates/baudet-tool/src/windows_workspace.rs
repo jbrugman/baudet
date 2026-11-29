@@ -427,7 +427,14 @@ mod tests {
 
         assert_eq!(acl(&original, &[]), before);
         let inherited = acl(&nested.join("new.txt"), &[]);
-        assert!(inherited.lines().any(|line| line.contains("(I)(DENY)") && line.contains("(X)")), "{inherited}");
+        assert!(
+            inherited.lines().any(|line| {
+                line.split_once("(I)(DENY)(")
+                    .and_then(|(_, permissions)| permissions.split_once(')'))
+                    .is_some_and(|(permissions, _)| permissions.split(',').any(|right| right.trim() == "X"))
+            }),
+            "{inherited}"
+        );
         assert_eq!(fs::read(&original).unwrap(), b"after");
     }
 

@@ -6,6 +6,7 @@ use serde::Deserialize;
 use std::{fmt::Write as _, io::Read, path::Path};
 
 const MAX_DOCUMENT_BYTES: usize = 32 * 1024;
+const ROOT_SKILL_ID: &str = "project";
 const SKILL_ROOTS: [(&str, &str); 2] = [("codex", ".agents/skills"), ("claude", ".claude/skills")];
 
 #[derive(Debug, Deserialize)]
@@ -31,6 +32,23 @@ pub fn split_invocation(input: &str) -> (Option<&str>, &str) {
         Some(id) => (Some(id), draft),
         None => (None, input),
     }
+}
+
+fn skill_frontmatter(text: &str) -> Option<(Metadata, &str)> {
+    let mut lines = text.split_inclusive('\n');
+    let first = lines.next()?;
+    if first.trim_end_matches(['\r', '\n']) != "---" {
+        return None;
+    }
+    let mut end = first.len();
+    for line in lines {
+        if line.trim_end_matches(['\r', '\n']) == "---" {
+            let metadata = serde_yaml_ng::from_str(&text[first.len()..end]).ok()?;
+            return Some((metadata, &text[end + line.len()..]));
+        }
+        end += line.len();
+    }
+    None
 }
 
 impl AgentInstructions {
@@ -80,29 +98,28 @@ impl AgentInstructions {
         }
         let path = Path::new(folder).join(name).join("SKILL.md");
         let text = self.read(&path)?;
-        let mut lines = text.lines();
-        if lines.next()? != "---" {
+        let (metadata, body) = skill_frontmatter(&text)?;
+        let description = metadata.description.trim();
+        if metadata.name != name || description.is_empty() || description.chars().count() > 1024 {
             return None;
         }
-        let mut frontmatter = String::new();
-        for line in &mut lines {
-            if line == "---" {
-                let metadata: Metadata = serde_yaml_ng::from_str(&frontmatter).ok()?;
-                let description = metadata.description.trim();
-                if metadata.name != name || description.is_empty() || description.chars().count() > 1024 {
-                    return None;
-                }
-                let skill =
-                    Skill { id: format!("{source}/{name}"), name: metadata.name, description: description.into() };
-                return Some((skill, lines.collect::<Vec<_>>().join("\n")));
-            }
-            writeln!(frontmatter, "{line}").ok()?;
-        }
-        None
+        let skill = Skill { id: format!("{source}/{name}"), name: metadata.name, description: description.into() };
+        Some((skill, body.to_owned()))
+    }
+
+    fn root_skill(&self) -> Option<(Skill, String)> {
+        let text = self.read(Path::new("SKILL.md"))?;
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let (name, description, body) = match skill_frontmatter(text) {
+            Some((metadata, body)) => (metadata.name, metadata.description, body),
+            None => ("SKILL.md".into(), String::new(), text),
+        };
+        let skill = Skill { id: ROOT_SKILL_ID.into(), name, description };
+        Some((skill, body.to_owned()))
     }
 
     pub fn skills(&self) -> Vec<Skill> {
-        let mut skills = Vec::new();
+        let mut skills: Vec<_> = self.root_skill().into_iter().map(|(skill, _)| skill).collect();
         for (source, folder) in SKILL_ROOTS {
             let Ok(entries) = self.root.read_dir(folder) else { continue };
             for entry in entries.flatten() {
@@ -125,6 +142,14 @@ impl AgentInstructions {
             let _ = write!(prompt, "\n\n## Project guidance ({path})\n\n{text}");
         }
         if let Some(id) = selected_skill {
+            if id == ROOT_SKILL_ID {
+                let (_, body) = self.root_skill().ok_or_else(|| format!("Project skill unavailable: {id}"))?;
+                let _ = write!(
+                    prompt,
+                    "\n\n## Selected project skill (SKILL.md)\n\nResolve the skill's relative paths from the project root.\n\n{body}",
+                );
+                return Ok(prompt);
+            }
             let (source, name) = id.split_once('/').ok_or_else(|| format!("Unknown project skill: {id}"))?;
             let (_, folder) = SKILL_ROOTS
                 .into_iter()
@@ -153,6 +178,43 @@ mod tests {
         project.folder_path = Some(dir.path().to_string_lossy().into_owned());
         project.permissions = Permissions::encode([FolderPermission::Read]);
         project
+    }
+
+    #[test]
+    fn given_a_plain_root_skill_when_it_is_selected_then_baudet_loads_it_for_that_turn() {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join("SKILL.md"), "# Festival workflow\nUse the project brief.\n").unwrap();
+        let mut project = project_at(&dir);
+        project.agent_instructions = true;
+        let instructions = AgentInstructions::open(&project).unwrap();
+        let skills = instructions.skills();
+        assert_eq!(skills.len(), 1);
+        assert_eq!(skills[0].id, "project");
+        assert_eq!(skills[0].name, "SKILL.md");
+        let (selected, _) = split_invocation("/skill project\nReview the plan");
+        let prompt = instructions.append_to_prompt("Base instructions", selected).unwrap();
+        assert!(prompt.contains("## Selected project skill (SKILL.md)"));
+        assert!(prompt.contains("Use the project brief."));
+        assert_eq!(instructions.append_to_prompt("Base instructions", None).unwrap(), "Base instructions");
+    }
+
+    #[test]
+    fn given_a_root_skill_with_frontmatter_when_discovered_then_its_metadata_is_shown() {
+        let dir = TempDir::new().unwrap();
+        fs::write(
+            dir.path().join("SKILL.md"),
+            "---\r\nname: festival-check\r\ndescription: Review the festival plan.\r\n---\r\nCheck the plan.\r\n",
+        )
+        .unwrap();
+        let mut project = project_at(&dir);
+        project.agent_instructions = true;
+        let instructions = AgentInstructions::open(&project).unwrap();
+        let skills = instructions.skills();
+        assert_eq!(skills[0].name, "festival-check");
+        assert_eq!(skills[0].description, "Review the festival plan.");
+        let prompt = instructions.append_to_prompt("", Some("project")).unwrap();
+        assert!(prompt.contains("Check the plan."));
+        assert!(!prompt.contains("name: festival-check"));
     }
 
     #[test]

@@ -121,11 +121,12 @@ in the project details. Baudet sends the project guidance to the configured mode
 on each new turn. It reads root-level `AGENTS.md` (or `AGENTS.override.md` when
 present) and `CLAUDE.md`. The **Skills** menu in the chat lists the sources.
 
-The same menu lists skills under `.agents/skills/<name>/SKILL.md` and
-`.claude/skills/<name>/SKILL.md`. Each skill needs YAML frontmatter with a
-`name` matching its directory and a `description`. Pick a skill to add a
-`/skill codex/<name>` or `/skill claude/<name>` line to your draft. Its
-instructions apply to that turn.
+The same menu lists a root-level `SKILL.md`, with or without YAML frontmatter,
+and skills under `.agents/skills/<name>/SKILL.md` and
+`.claude/skills/<name>/SKILL.md`. Skills in those subfolders need YAML
+frontmatter with a `name` matching their directory and a `description`.
+Pick a skill to add a `/skill project`, `/skill codex/<name>`, or
+`/skill claude/<name>` line to your draft. Its instructions apply to that turn.
 
 Enable this option only for projects whose instructions you trust. Baudet's
 folder permissions and tool approvals apply to any action the model requests.
