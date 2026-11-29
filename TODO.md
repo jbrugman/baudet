@@ -11,7 +11,7 @@ For each implementation prompt, check all affected usages first, keep the diff m
 
 Source is [Harness Engineering, §16](https://arxiv.org/pdf/2609.00006#page=67). The list focuses on Baudet's local-model desktop workflow.
 
-1. **Linear loop and independent turn policies — Partial.** The loop has separate reply-retry and repeated-call policies. **Remaining** Bring iteration and context checks into the same policy structure when they need independent ordering or composition.
+1. **Linear loop and independent turn policies — Done.** The loop evaluates independent policies for context, iteration, reply retries and repeated calls. The context ceiling takes precedence over the iteration limit and also governs queued steering.
 2. **Provider abstraction and model metadata — Done.** Endpoint detection, Responses and Chat Completions adapters, model context windows and an optional thinking switch. **Follow-up** Validate compatibility on a repeatable matrix of local servers and models.
 3. **Small built-in tool surface — Done.** File read, file edit, Git and shell, exposed according to project rights. **Follow-up** Add tools when local-model task runs show a recurring failure the current tools cannot address.
 4. **Deferred tools for large catalogs — Conditional.** The built-in catalog stays below the paper's approximate 15-tool threshold. **Remaining** Defer discovery and schema injection when configured MCP servers push the catalog above that threshold.
