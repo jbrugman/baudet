@@ -2074,6 +2074,7 @@ mod geometry_tests {
         std::thread::spawn(move || {
             let outcome = approvals.request(
                 ApprovalRequest::RunCommand {
+                    reason: None,
                     command: "git add -- README.md".into(),
                     cwd: Some("/fixture/project".into()),
                     timeout_seconds: Some(30),
@@ -2604,7 +2605,16 @@ fn worker_loop(
                 if let Some(instructions) =
                     project.as_ref().and_then(baudet_projects::agent_instructions::AgentInstructions::open)
                 {
-                    settings.system_prompt = instructions.append_to_prompt(settings.resolved_system_prompt());
+                    let prompt = settings_file.path().parent().map_or_else(
+                        || settings.resolved_system_prompt().to_owned(),
+                        |dir| {
+                            baudet_projects::agent_instructions::AgentInstructions::prepend_user_guidance(
+                                dir,
+                                settings.resolved_system_prompt(),
+                            )
+                        },
+                    );
+                    settings.system_prompt = instructions.append_to_prompt(&prompt);
                 }
                 let tools_active = AppState::tools_active(&settings, project.as_ref());
                 let auto_compact = settings.context_strategy == baudet_settings::config::ContextStrategy::AutoCompact;

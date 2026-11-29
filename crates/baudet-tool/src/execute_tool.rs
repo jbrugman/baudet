@@ -62,10 +62,16 @@ impl Tool for ExecuteTool {
     }
 
     fn can_run_parallel(&self, args: &Value, ctx: &ToolContext) -> bool {
-        !cfg!(target_os = "windows")
-            && ctx.auto_approve_safe
+        ctx.exec_granted
             && args.get("command").and_then(Value::as_str).is_some_and(|command| {
-                safe_commands::is_safe(command) && crate::git_tool::shell_git_calls(command).is_none()
+                ctx.auto_approve_safe
+                    && safe_commands::is_safe(command)
+                    && crate::git_tool::shell_git_calls(command).is_none()
+                    && command_policy::forbidden_reason(command).is_none()
+                    && matches!(
+                        command_policy::shell_decision(command, "", ctx, self.workspace),
+                        command_policy::ShellDecision::Allow
+                    )
             })
     }
 
@@ -94,10 +100,27 @@ impl Tool for ExecuteTool {
         };
         let timeout = timeout_arg(args).unwrap_or(DEFAULT_TIMEOUT_SECONDS).clamp(1, MAX_TIMEOUT_SECONDS);
         #[cfg(windows)]
-        if self.workspace {
-            if !ctx.read_granted || !ctx.write_granted {
-                return fail("Windows project shell requires Read, Write and Execute rights");
+        if self.workspace && (!ctx.read_granted || !ctx.write_granted) {
+            return fail("Windows project shell requires Read, Write and Execute rights");
+        }
+
+        let cwd_label = cwd.to_string_lossy();
+        let pin = command_signature::workspace_pin("shell", &cwd_label, command);
+        if let command_policy::ShellDecision::Ask { reason, pin } =
+            command_policy::shell_decision(command, &pin, ctx, self.workspace)
+        {
+            let allowed = if let Some(approve) = &ctx.approve_shell {
+                approve(command, &cwd_label, timeout as u32, pin, reason)
+            } else {
+                (ctx.approve_command)(command, &cwd_label, timeout as u32, pin.unwrap_or_default())
+            };
+            if !allowed {
+                return fail(format!("the user declined to run this command. {reason}"));
             }
+        }
+
+        #[cfg(windows)]
+        if self.workspace {
             let outcome = crate::windows_appcontainer::system_cmd().and_then(|exe| {
                 crate::windows_appcontainer::run_project(
                     &cwd,
@@ -116,23 +139,6 @@ impl Tool for ExecuteTool {
         let Some(temp) = ExecuteWorkspace::temp_dir() else {
             return fail("no writable temp folder is available to stage the run");
         };
-
-        if !self.workspace {
-            let cwd = cwd.to_string_lossy();
-            let pin = command_signature::workspace_pin("shell", &cwd, command);
-            let allowed = ctx.auto_allow();
-            let trusted = command_signature::pinned(command);
-            let family = command_signature::trusted_entry(command);
-            let pre_approved = !cfg!(target_os = "windows")
-                && (allowed.contains(&pin)
-                    || allowed.contains(&trusted)
-                    || (ctx.auto_approve_safe && safe_commands::is_safe(command))
-                    || family.as_deref().is_some_and(|key| ctx.trusted_commands().iter().any(|t| t == key)));
-
-            if !pre_approved && !(ctx.approve_command)(command, &cwd, timeout as u32, &pin) {
-                return fail("the user declined to run this command");
-            }
-        }
 
         let private_temp = if self.workspace {
             match tempfile::Builder::new().prefix("baudet-workspace-").tempdir_in(&temp) {
@@ -406,6 +412,7 @@ mod tests {
         // No workspace is linked, so a regression here cannot launch a process.
         let mut context = ctx(Path::new("."), &approvals, true);
         context.root = None;
+        context.auto_allow_provider = Box::new(|| vec!["rm -rf /".to_owned()]);
         for tool in [ExecuteTool::default(), ExecuteTool::for_project(GitTool::default())] {
             for auto_safe in [true, false] {
                 context.auto_approve_safe = auto_safe;
@@ -420,6 +427,28 @@ mod tests {
             }
         }
         assert!(approvals.asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn given_execute_rights_and_a_saved_grant_when_opaque_syntax_is_requested_then_approval_is_one_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let approvals = recorder(false);
+        let mut context = ctx(dir.path(), &approvals, true);
+        context.read_granted = true;
+        context.write_granted = true;
+        let command = "echo hello > output.txt";
+        let cwd = ExecuteWorkspace::project_dir(dir.path()).unwrap();
+        let key = command_signature::workspace_pin("shell", cwd.to_string_lossy().as_ref(), command);
+        context.auto_allow_provider = Box::new(move || vec![key.clone()]);
+        context.approve_shell = Some(Box::new(|_, _, _, pin, reason| {
+            assert!(pin.is_none());
+            assert!(reason.contains("one-time"));
+            false
+        }));
+        let result = ExecuteTool::for_project(GitTool::default()).execute(&json!({"command": command}), &context);
+        assert!(!result.ok);
+        assert!(result.output.contains("one-time approval"));
+        assert!(!dir.path().join("output.txt").exists());
     }
 
     #[cfg(target_os = "windows")]
@@ -478,7 +507,7 @@ mod tests {
         let marker = dir.path().join("geland");
         let rec = recorder(false);
         let result = run(json!({"command": format!("touch {}", marker.display())}), &ctx(dir.path(), &rec, false));
-        assert_eq!(result.output, "run_command: the user declined to run this command");
+        assert!(result.output.starts_with("run_command: the user declined to run this command."));
         assert!(!marker.exists(), "geweigerd betekent niets gedraaid");
         assert_eq!(rec.asked.lock().unwrap().len(), 1);
     }
@@ -528,7 +557,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let rec = recorder(false);
         let result = run(json!({"command": "ls"}), &ctx(dir.path(), &rec, false));
-        assert_eq!(result.output, "run_command: the user declined to run this command");
+        assert!(result.output.starts_with("run_command: the user declined to run this command."));
         assert_eq!(rec.asked.lock().unwrap().len(), 1);
     }
 
@@ -537,7 +566,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let rec = recorder(false);
         let result = run(json!({"command": "rm -r iets"}), &ctx(dir.path(), &rec, true));
-        assert_eq!(result.output, "run_command: the user declined to run this command");
+        assert!(result.output.starts_with("run_command: the user declined to run this command."));
         assert_eq!(rec.asked.lock().unwrap().len(), 1);
     }
 
@@ -649,7 +678,7 @@ mod workspace_tests {
 
     #[test]
     #[cfg_attr(target_os = "linux", ignore = "requires Bubblewrap and user namespaces")]
-    fn workspace_enforces_project_permissions_without_command_approval() {
+    fn given_approved_workspace_commands_when_running_then_the_sandbox_enforces_project_permissions() {
         let project = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
         let marker = outside.path().join("private.txt");
@@ -659,7 +688,7 @@ mod workspace_tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let mut ctx = ToolContext::for_folder(project.path(), true, true, true);
-        ctx.approve_command = Box::new(|_, _, _, _| panic!("workspace command requested approval"));
+        ctx.approve_command = Box::new(|_, _, _, _| true);
         let command = format!(
             r#"test "$(cat input.txt)" = input &&
                echo written > output.txt &&

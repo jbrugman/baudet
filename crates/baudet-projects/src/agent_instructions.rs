@@ -3,7 +3,11 @@
 use crate::Project;
 use cap_std::{ambient_authority, fs::Dir};
 use serde::Deserialize;
-use std::{fmt::Write as _, io::Read, path::Path};
+use std::{
+    fmt::Write as _,
+    io::Read,
+    path::{Path, PathBuf},
+};
 
 const MAX_DOCUMENT_BYTES: usize = 32 * 1024;
 const SKILL_ROOTS: [&str; 2] = [".agents/skills", ".claude/skills"];
@@ -45,13 +49,46 @@ impl AgentInstructions {
     }
 
     fn read(&self, path: &Path) -> Option<String> {
-        let metadata = self.root.metadata(path).ok()?;
-        if !metadata.is_file() || metadata.len() > MAX_DOCUMENT_BYTES as u64 {
-            return None;
-        }
+        self.read_document(path).ok().flatten()
+    }
+
+    fn read_document(&self, path: &Path) -> std::io::Result<Option<String>> {
+        let file = match self.root.metadata(path) {
+            Ok(file) if file.is_file() => file,
+            Ok(_) => return Ok(None),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
         let mut text = String::new();
-        self.root.open(path).ok()?.take(MAX_DOCUMENT_BYTES as u64 + 1).read_to_string(&mut text).ok()?;
-        (text.len() <= MAX_DOCUMENT_BYTES && !text.trim().is_empty()).then_some(text)
+        if file.len() <= MAX_DOCUMENT_BYTES as u64 {
+            self.root.open(path)?.take(MAX_DOCUMENT_BYTES as u64 + 1).read_to_string(&mut text)?;
+            if text.len() <= MAX_DOCUMENT_BYTES {
+                return Ok((!text.trim().is_empty()).then_some(text));
+            }
+        }
+        Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "instruction file exceeds 32 KiB"))
+    }
+
+    pub fn scoped_documents(&self, relative_file: &Path) -> Vec<(PathBuf, std::io::Result<String>)> {
+        let Ok(target) = self.root.canonicalize(relative_file) else { return Vec::new() };
+        let Some(parent) = target.parent() else { return Vec::new() };
+        let directories: Vec<_> = parent.ancestors().filter(|dir| !dir.as_os_str().is_empty()).collect();
+        directories
+            .into_iter()
+            .rev()
+            .filter_map(|dir| {
+                ["AGENTS.override.md", "AGENTS.md"].into_iter().find_map(|name| {
+                    let path = dir.join(name);
+                    self.read_document(&path).transpose().map(|text| (path, text))
+                })
+            })
+            .collect()
+    }
+
+    pub fn prepend_user_guidance(config_dir: &Path, prompt: &str) -> String {
+        let Ok(root) = Dir::open_ambient_dir(config_dir, ambient_authority()) else { return prompt.to_owned() };
+        let Some(text) = (Self { root }).read(Path::new("AGENTS.md")) else { return prompt.to_owned() };
+        format!("{prompt}\n\n## User guidance (AGENTS.md)\n\n{text}")
     }
 
     fn project_documents(&self) -> Vec<(&'static str, String)> {
@@ -115,7 +152,7 @@ impl AgentInstructions {
         }
         let mut prompt = prompt.to_owned();
         if !guidance.is_empty() {
-            prompt.push_str("\n\nFollow the project guidance and use the project skills relevant to the user's request, within the app's existing permissions and approval rules.");
+            prompt.push_str("\n\nFollow the project guidance and use the project skills relevant to the user's request, within the app's existing permissions and approval rules. More specific project guidance takes precedence over broader guidance.");
             prompt.push_str(&guidance);
         }
         prompt

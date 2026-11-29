@@ -809,6 +809,70 @@ fn plain_read_edit_and_command_calls_use_the_existing_tool_checks() {
 }
 
 #[test]
+fn given_a_read_and_edit_in_one_batch_when_a_new_instruction_scope_is_found_then_only_a_later_edit_writes() {
+    use baudet_app::session::tool_turn::ToolTurn;
+    use baudet_projects::{FolderPermission, Permissions, Project};
+    use baudet_tool::mcp::McpServers;
+    use std::sync::atomic::AtomicBool;
+
+    let root = scratch("nested-instructions");
+    let folder = root.join("nested");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("AGENTS.md"), "fallback instruction").unwrap();
+    std::fs::write(folder.join("AGENTS.override.md"), "use approved replacement").unwrap();
+    let file = folder.join("example.txt");
+    std::fs::write(&file, "original").unwrap();
+    let edit = r#"{"tool":"edit_file","arguments":{"file":"nested/example.txt","edits":[{"old_text":"original","new_text":"updated"}]}}"#;
+    let read = r#"{"tool":"read_file","arguments":{"file":"nested/example.txt"}}"#;
+    let tag = baudet_tool::turn_source::FENCE_TAG;
+    let batch = format!("```{tag}\n[{read},{edit}]\n```");
+    let fixture = format!("```{tag}\n{edit}\n```");
+    let completed = |turn: &str, text: &str| {
+        let mut events = answer(turn, text);
+        events.push(ThreadEvent::TurnCompleted {
+            thread_id: "th_1".into(),
+            turn_id: turn.into(),
+            response_id: None,
+            usage: None,
+            final_event: Some("response.completed".into()),
+            incomplete_reason: None,
+        });
+        events
+    };
+    let (_, state) = persistent(
+        &root,
+        vec![completed("tu_1", &batch), completed("tu_2", &fixture), completed("tu_3", "Updated.\n[[BAUDET_DONE]]")],
+    );
+    let mut project = Project::new("p-1".into(), "Fixture", 0);
+    project.folder_path = Some(root.to_string_lossy().into_owned());
+    project.permissions = Permissions::encode([FolderPermission::Read, FolderPermission::Write]);
+    project.agent_instructions = true;
+    state
+        .run_tools(
+            "Read and edit",
+            None,
+            ToolTurn {
+                project: Some(&project),
+                settings: &baudet_settings::Settings {
+                    tool_mode: baudet_settings::config::ToolMode::Auto,
+                    ..Default::default()
+                },
+                servers: &mut McpServers::default(),
+                approval: Arc::new(|_| ApprovalDecision::Decline),
+                cancelled: Arc::new(AtomicBool::new(false)),
+            },
+        )
+        .unwrap();
+
+    let rows = state.rows();
+    assert!(rows.iter().any(|item| matches!(item, Item::ToolCall(call)
+        if call.output.contains("use approved replacement") && !call.output.contains("fallback instruction"))));
+    assert!(rows.iter().any(|item| matches!(item, Item::FileChange(change)
+        if change.status == ItemStatus::Failed)));
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "updated");
+}
+
+#[test]
 fn plain_git_calls_reach_approval_before_staging_and_committing() {
     use baudet_app::session::tool_turn::ToolTurn;
     use baudet_projects::{FolderPermission, Permissions, Project};

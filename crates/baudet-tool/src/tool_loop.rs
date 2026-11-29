@@ -171,7 +171,7 @@ fn observation(call: &ToolCall, result: &ToolResult) -> String {
     text.push('`');
     text.push_str(if result.ok { " succeeded (ok=true): " } else { " failed (ok=false): " });
     text.push_str(&result.output);
-    if !result.ok {
+    if !result.ok && !result.retry_after_guidance {
         text.push_str(" Do not send the same call again unchanged; correct it or answer.");
     }
     if let Some(diff) = &result.diff {
@@ -390,6 +390,8 @@ struct SharedContext<'a>(&'a ToolContext);
 unsafe impl Send for SharedContext<'_> {}
 unsafe impl Sync for SharedContext<'_> {}
 
+type CallGuidance<'a> = dyn Fn(&[ToolCall]) -> Vec<Option<String>> + 'a;
+
 pub struct ToolLoop<'a> {
     turn_source: &'a dyn TurnSource,
     registry: &'a ToolRegistry,
@@ -400,6 +402,7 @@ pub struct ToolLoop<'a> {
     pub context_ceiling: u64,
     require_completion: bool,
     steering: Option<&'a Mutex<VecDeque<String>>>,
+    call_guidance: Option<&'a CallGuidance<'a>>,
 }
 
 impl<'a> ToolLoop<'a> {
@@ -423,6 +426,7 @@ impl<'a> ToolLoop<'a> {
             context_ceiling: 0,
             require_completion: false,
             steering: None,
+            call_guidance: None,
         }
     }
 
@@ -443,6 +447,11 @@ impl<'a> ToolLoop<'a> {
 
     pub fn with_steering(mut self, steering: Option<&'a Mutex<VecDeque<String>>>) -> Self {
         self.steering = steering;
+        self
+    }
+
+    pub fn with_call_guidance(mut self, guidance: &'a CallGuidance<'a>) -> Self {
+        self.call_guidance = Some(guidance);
         self
     }
 
@@ -575,6 +584,9 @@ impl<'a> ToolLoop<'a> {
             calls.truncate(allowed);
             if !calls.is_empty() {
                 let results = self.run_calls(run, &calls, &mut msgs, &mut added, &mut undos).await;
+                if results.iter().any(|result| result.retry_after_guidance) {
+                    repeated_calls = RepeatedCallPolicy::default();
+                }
                 steps.push(ToolStep { assistant_text: turn.text, calls, results });
             }
             if let Some(tool) = blocked_tool {
@@ -682,7 +694,9 @@ impl<'a> ToolLoop<'a> {
         added: &mut Vec<Msg>,
         undos: &mut Vec<Undo>,
     ) -> Vec<ToolResult> {
-        let parallel = calls.len() > 1
+        let guidance = self.call_guidance.map(|prepare| prepare(calls));
+        let parallel = !guidance.as_ref().is_some_and(|entries| entries.iter().any(Option::is_some))
+            && calls.len() > 1
             && calls.iter().all(|call| {
                 self.registry.get(&call.tool).is_some_and(|tool| tool.can_run_parallel(&call.arguments, run.ctx))
             });
@@ -690,9 +704,23 @@ impl<'a> ToolLoop<'a> {
             return self.run_calls_in_parallel(run, calls, msgs, added, undos).await;
         }
         let mut results = Vec::with_capacity(calls.len());
-        for call in calls {
+        for (index, call) in calls.iter().enumerate() {
             let item_id = self.announce(run, call);
-            let mut result = self.runner.run(call, run.ctx);
+            let note = guidance.as_ref().and_then(|entries| entries.get(index)).and_then(Option::as_deref);
+            let mut result = if let Some(note) = note.filter(|_| call.tool == "edit_file") {
+                ToolResult {
+                    retry_after_guidance: true,
+                    ..ToolResult::fail(format!(
+                        "Edit paused. Read these project instructions, then submit the edit again.\n{note}"
+                    ))
+                }
+            } else {
+                let mut result = self.runner.run(call, run.ctx);
+                if let Some(note) = note {
+                    result.output = format!("{note}\n\n{}", result.output);
+                }
+                result
+            };
             self.report(run, call, &result, item_id);
             if let Some(undo) = result.undo.take() {
                 undos.push(undo);

@@ -1,12 +1,62 @@
-pub(crate) fn forbidden_reason(command: &str) -> Option<&'static str> {
-    let (segments, _) = shell_segments(command, false);
-    segments
-        .into_iter()
-        .any(removes_root_recursively)
-        .then_some("command policy forbids recursive removal of the filesystem root")
+use crate::{command_signature, safe_commands, tool::ToolContext};
+
+struct HardRule {
+    program: &'static str,
+    short_options: &'static [char],
+    long_option: &'static str,
+    reason: &'static str,
 }
 
-fn removes_root_recursively(segment: &str) -> bool {
+const HARD_RULES: &[HardRule] = &[HardRule {
+    program: "rm",
+    short_options: &['r', 'R'],
+    long_option: "--recursive",
+    reason: "command policy forbids recursive removal of the filesystem root",
+}];
+
+pub(crate) fn forbidden_reason(command: &str) -> Option<&'static str> {
+    let (segments, _) = shell_segments(command, false);
+    HARD_RULES
+        .iter()
+        .find(|rule| segments.iter().any(|segment| matches_root_rule(segment, rule)))
+        .map(|rule| rule.reason)
+}
+
+pub(crate) enum ShellDecision<'a> {
+    Allow,
+    Ask { reason: &'static str, pin: Option<&'a str> },
+}
+
+pub(crate) fn shell_decision<'a>(command: &str, pin: &'a str, ctx: &ToolContext, workspace: bool) -> ShellDecision<'a> {
+    let (_, literal) = shell_segments(command, true);
+    let safe = safe_commands::is_safe(command);
+    let family = command_signature::trusted_entry(command);
+    if cfg!(windows) || !literal || (!safe && family.is_none()) {
+        return ShellDecision::Ask {
+            reason: "Command policy requires one-time approval for shell syntax it cannot verify.",
+            pin: None,
+        };
+    }
+    let allowed = ctx.auto_allow();
+    if (safe && ctx.auto_approve_safe)
+        || allowed.iter().any(|entry| entry == pin)
+        || (!workspace && allowed.contains(&command_signature::pinned(command)))
+        || family.as_deref().is_some_and(|key| ctx.trusted_commands().iter().any(|entry| entry == key))
+    {
+        ShellDecision::Allow
+    } else {
+        ShellDecision::Ask {
+            reason: if safe {
+                "Automatic approval for read-only commands is disabled."
+            } else {
+                "No saved approval or trusted command rule matches this command."
+            },
+            pin: Some(pin),
+        }
+    }
+}
+
+fn matches_root_rule(segment: &str, rule: &HardRule) -> bool {
     let Some(words) = shlex::split(segment) else {
         return false;
     };
@@ -17,7 +67,7 @@ fn removes_root_recursively(segment: &str) -> bool {
     let Some(program) = words.next() else {
         return false;
     };
-    if program.rsplit('/').next() != Some("rm") {
+    if program.rsplit('/').next() != Some(rule.program) {
         return false;
     }
 
@@ -27,9 +77,9 @@ fn removes_root_recursively(segment: &str) -> bool {
     for word in words {
         match word {
             "--" if options => options = false,
-            "--recursive" if options => recursive = true,
+            flag if options && flag == rule.long_option => recursive = true,
             flag if options && flag.starts_with('-') => {
-                recursive |= !flag.starts_with("--") && flag[1..].contains(['r', 'R']);
+                recursive |= !flag.starts_with("--") && flag[1..].contains(rule.short_options);
             }
             operand => {
                 root |= operand.starts_with('/') && operand.split('/').all(|part| matches!(part, "" | "." | ".."));

@@ -38,6 +38,7 @@ fn asked(item_id: &str) -> ThreadEvent {
         turn_id: "tu".to_string(),
         item_id: item_id.to_string(),
         request: ApprovalRequest::RunCommand {
+            reason: None,
             command: "cargo test".to_string(),
             cwd: None,
             timeout_seconds: None,

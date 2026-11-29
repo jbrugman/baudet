@@ -89,9 +89,13 @@ impl Tool for EditFileTool {
             Err(_) => return fail(format!("{rel} could not be read.{}", folder_listing::hint(root))),
         };
 
-        match PatchApplier::apply(&original, &edits) {
+        let (outcome, tolerant) = PatchApplier::apply_with_match(&original, &edits);
+        match outcome {
+            PatchOutcome::Rejected { reason } if reason.ends_with("old_text was not found") => {
+                fail(format!("{reason}; read the relevant lines and retry with exact text"))
+            }
             PatchOutcome::Rejected { reason } => fail(reason),
-            PatchOutcome::Applied { content } => write_if_approved(ctx, target, rel, &original, &content),
+            PatchOutcome::Applied { content } => write_if_approved(ctx, target, rel, &original, &content, tolerant),
         }
     }
 }
@@ -150,12 +154,20 @@ fn replace_contents(handle: &mut Handle, text: &str) -> io::Result<()> {
     file.set_len(text.len() as u64)
 }
 
-fn write_if_approved(ctx: &ToolContext, target: EditTarget, rel: &str, original: &str, updated: &str) -> ToolResult {
+fn write_if_approved(
+    ctx: &ToolContext,
+    target: EditTarget,
+    rel: &str,
+    original: &str,
+    updated: &str,
+    tolerant: bool,
+) -> ToolResult {
     if original == updated {
         return ToolResult::ok(format!("no change: new_text equals old_text for {rel}"));
     }
     let diff = UnifiedDiff::render(&format!("a/{rel}"), &format!("b/{rel}"), &LineDiff::diff(original, updated));
-    if !(ctx.approve)(rel, &diff) {
+    let preview = tolerant.then(|| format!("Whitespace-tolerant match\n\n{diff}"));
+    if !(ctx.approve)(rel, preview.as_deref().unwrap_or(&diff)) {
         return ToolResult {
             ok: false,
             output: format!("the user declined the change to {rel}; do not retry it, tell the user instead"),
@@ -189,7 +201,17 @@ fn write_if_approved(ctx: &ToolContext, target: EditTarget, rel: &str, original:
             let _ = replace_contents(&mut file, &restore);
         }
     });
-    ToolResult { ok: true, output: format!("wrote {rel}"), diff: Some(diff), undo: Some(undo), ..Default::default() }
+    ToolResult {
+        ok: true,
+        output: if tolerant {
+            format!("wrote {rel} using a whitespace-tolerant match")
+        } else {
+            format!("wrote {rel}")
+        },
+        diff: Some(diff),
+        undo: Some(undo),
+        ..Default::default()
+    }
 }
 
 fn parse_edits(value: Option<&Value>) -> Vec<Edit> {
@@ -252,6 +274,21 @@ mod tests {
         let recorder = Recorder::new(answer);
         let result = edit(root, args, &recorder);
         (result, recorder)
+    }
+
+    #[test]
+    fn given_a_whitespace_tolerant_edit_when_the_user_reviews_it_then_the_preview_identifies_the_match() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file.txt");
+        fs::write(&file, b"first  \r\nsecond\r\n").unwrap();
+        let (result, recorder) = edit_with(
+            true,
+            dir.path(),
+            json!({"file":"file.txt", "edits":[{"old_text":"first\nsecond\n", "new_text":"changed\nsecond\n"}]}),
+        );
+        assert!(result.ok, "{}", result.output);
+        assert!(recorder.asked.lock().unwrap()[0].1.starts_with("Whitespace-tolerant match"));
+        assert_eq!(fs::read(file).unwrap(), b"changed\r\nsecond\r\n");
     }
 
     #[test]

@@ -52,7 +52,7 @@ Project permissions give the model a defined workspace for reading, editing, and
 - The diff viewer supports inspection. Source edits are made through the file tool or an external editor.
 - Model-driven file reads and edits, Git operations, shell commands, and MCP servers over stdio.
 - Project shell commands use Seatbelt on macOS, Bubblewrap on Linux, and AppContainer on Windows.
-  With Execute permission, workspace shell commands run inside the sandbox without a per-command approval prompt.
+  With Execute permission, workspace shell commands run inside the sandbox. Commands without a matching approval rule prompt before execution.
   MCP uses its own approval rules.
 
 See [TODO.md](TODO.md) for the remaining work and verification steps.
@@ -61,7 +61,7 @@ See [TODO.md](TODO.md) for the remaining work and verification steps.
 
 Microsoft Research calls this risk **Lazarus**. Someone who tampers with a model’s files can make it behave normally until a hidden trigger causes it to request a harmful action. An ordinary chat can look fine even when the model has been tampered with. [Microsoft Research](https://www.microsoft.com/en-us/research/blog/lazare-veni-foras-reprogramming-dormant-neurons-to-backdoor-ai-agents/)
 
-Baudet limits what the model can do through its tools. **Execute** gives the model access to the project shell, where commands run inside an operating-system sandbox. The model can still ask your permission in chat. Baudet’s own approval dialogs are separate. File edits, Git operations, and MCP tools follow their own approval rules. Ordinary project shell commands can run inside the sandbox without an extra dialog for each command.
+Baudet limits what the model can do through its tools. **Execute** gives the model access to the project shell, where commands run inside an operating-system sandbox. The model can still ask your permission in chat. Baudet’s own approval dialogs are separate. File edits, Git operations, and MCP tools follow their own approval rules. Recognized read-only shell commands can run without a prompt when automatic approval is enabled. Other commands require a matching trust rule, a saved approval, or approval for the current run. Shell syntax Baudet cannot verify requires approval for each run.
 
 A tampered model can still use the access you give it. It may read secrets stored in the project, change files it can write to, or ask you to approve a harmful action that looks routine. Baudet does not verify the model’s files, and its shell sandbox does not control the model server. Use a model from a source you trust, verify its files when the publisher provides a checksum or signature, and grant only the access you need.
 
@@ -142,6 +142,10 @@ in the project details. Baudet sends the project guidance to the configured mode
 on each new turn. It reads root-level `AGENTS.md` (or `AGENTS.override.md` when
 present), `CLAUDE.md`, and a root-level `SKILL.md` with or without YAML
 frontmatter. A root-level skill applies automatically to each new turn.
+
+Baudet also reads an optional `AGENTS.md` beside its settings file before project guidance.
+File tools discover additional `AGENTS.md` or `AGENTS.override.md` files along the path to the target.
+More specific instructions take precedence. A first edit in a newly discovered scope pauses so the model can review those instructions.
 
 Baudet also loads skills under `.agents/skills/<name>/SKILL.md` and
 `.claude/skills/<name>/SKILL.md` automatically. These skills need YAML
