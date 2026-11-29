@@ -551,7 +551,11 @@ fn given_the_windows_git_sandbox_when_its_writable_paths_are_probed_then_the_ref
     probe("LOCALAPPDATA is writable", "echo probe>%LOCALAPPDATA%\\baudet-diagnostic.txt");
     probe("NUL redirect exit code", "echo probe>NUL");
     probe("device-name redirect exit code", "echo probe>\\\\.\\NUL");
-    probe("effective configuration", r#""%ProgramFiles%\Git\cmd\git.exe" config --list"#);
+    // De gate voor shell-git splitsi de padwoorden op `/` en `\`, dus deze geciteerde
+    // absolute weg bereikt cmd.exe niet: hij wordt naar de git-tool gestuurd. Laat die route
+    // hier een toegestaan commando met een extra argument zien, dan is de interceptie geen
+    // raadsel meer. VERWIJDEREN samen met deze diagnose.
+    probe("quoted path routing", r#""%ProgramFiles%\Git\cmd\git.exe" rev-parse --version"#);
 }
 
 fn strings(element: Option<&Value>) -> Vec<String> {
