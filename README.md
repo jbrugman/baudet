@@ -261,5 +261,5 @@ I used the frontier version of Codex (Sol GPT-6.2) to fine-tune the code and che
 
 ## License
 
-Baudet is open source under the [MIT License](LICENSE).
-The packages include the [licenses for the bundled fonts](packaging/FONT-LICENSES.txt).
+- Baudet is open source under the [MIT License](LICENSE).
+- The packages include the [licenses for the bundled fonts](packaging/FONT-LICENSES.txt).
