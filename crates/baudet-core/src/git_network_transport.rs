@@ -262,20 +262,27 @@ pub fn push_branch(
     Ok(actual)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum PushTracking {
+    UpstreamSet,
+    UpstreamPreserved,
+    SeparateDestinations,
+}
+
 pub fn record_verified_push(
     root: &Path,
     remote: &str,
     branch: &str,
     destination: &GitNetworkDestination,
     commit: git2::Oid,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<PushTracking, Box<dyn std::error::Error>> {
     use crate::context::git_network_destination;
     if git_network_destination(root, remote, true)? != *destination {
         return Err("the configured push destination changed".into());
     }
     if git_network_destination(root, remote, false)? != *destination {
         // The tracking ref represents the fetch destination, which may differ.
-        return Ok(());
+        return Ok(PushTracking::SeparateDestinations);
     }
     let repository = Repository::open(root)?;
     let reference = format!("refs/remotes/{remote}/{branch}");
@@ -284,7 +291,24 @@ pub fn record_verified_push(
     }
     repository.find_commit(commit)?;
     repository.reference(&reference, commit, true, "baudet: verified push")?;
-    Ok(())
+    let config = repository.config()?;
+    for field in ["remote", "merge"] {
+        match config.get_entry(&format!("branch.{branch}.{field}")) {
+            Ok(_) => return Ok(PushTracking::UpstreamPreserved),
+            Err(error) if error.code() == git2::ErrorCode::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let upstream = format!("{remote}/{branch}");
+    // libgit2 resolves an identically named local branch before a remote branch.
+    match repository.find_branch(&upstream, git2::BranchType::Local) {
+        Ok(_) => return Err(format!("a local branch named {upstream} makes the upstream ambiguous").into()),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    let mut local = repository.find_branch(branch, git2::BranchType::Local)?;
+    local.set_upstream(Some(&upstream))?;
+    Ok(PushTracking::UpstreamSet)
 }
 
 fn branch_ref(branch: &str) -> Result<String, Error> {
@@ -386,6 +410,63 @@ fn callbacks<'a>(
 mod tests {
     use super::*;
     use crate::context::git_network_destination;
+
+    fn project_with_branch() -> (tempfile::TempDir, Repository, git2::Oid) {
+        let dir = tempfile::tempdir().unwrap();
+        let repository = Repository::init(dir.path()).unwrap();
+        repository.remote("origin", "https://example.invalid/team/project.git").unwrap();
+        let commit = {
+            let tree_id = repository.index().unwrap().write_tree().unwrap();
+            let tree = repository.find_tree(tree_id).unwrap();
+            let author = git2::Signature::now("Baudet fixture", "fixture@example.invalid").unwrap();
+            repository.commit(Some("refs/heads/feature/topic"), &author, &author, "Fixture", &tree, &[]).unwrap()
+        };
+        (dir, repository, commit)
+    }
+
+    #[test]
+    fn given_a_branch_without_upstream_when_its_push_is_verified_then_it_tracks_the_remote_branch() {
+        let (dir, repo, commit) = project_with_branch();
+        let destination = git_network_destination(dir.path(), "origin", true).unwrap();
+
+        let tracking = record_verified_push(dir.path(), "origin", "feature/topic", &destination, commit).unwrap();
+
+        assert_eq!(tracking, PushTracking::UpstreamSet);
+        let branch = repo.find_branch("feature/topic", git2::BranchType::Local).unwrap();
+        let upstream = branch.upstream().unwrap();
+        assert_eq!(upstream.name().unwrap(), Some("origin/feature/topic"));
+        assert_eq!(upstream.get().target(), Some(commit));
+    }
+
+    #[test]
+    fn given_an_existing_upstream_when_a_different_push_is_verified_then_the_existing_upstream_is_kept() {
+        let (dir, repo, commit) = project_with_branch();
+        let destination = git_network_destination(dir.path(), "origin", true).unwrap();
+        let mut config = repo.config().unwrap();
+        config.set_str("branch.feature/topic.remote", "other").unwrap();
+        config.set_str("branch.feature/topic.merge", "refs/heads/integration").unwrap();
+
+        let tracking = record_verified_push(dir.path(), "origin", "feature/topic", &destination, commit).unwrap();
+
+        assert_eq!(tracking, PushTracking::UpstreamPreserved);
+        assert_eq!(config.get_string("branch.feature/topic.remote").unwrap(), "other");
+        assert_eq!(config.get_string("branch.feature/topic.merge").unwrap(), "refs/heads/integration");
+        assert_eq!(repo.refname_to_id("refs/remotes/origin/feature/topic").unwrap(), commit);
+    }
+
+    #[test]
+    fn given_separate_fetch_and_push_destinations_when_a_push_is_verified_then_fetch_tracking_is_not_changed() {
+        let (dir, repo, commit) = project_with_branch();
+        repo.remote_set_pushurl("origin", Some("https://push.example.invalid/team/project.git")).unwrap();
+        let destination = git_network_destination(dir.path(), "origin", true).unwrap();
+
+        let tracking = record_verified_push(dir.path(), "origin", "feature/topic", &destination, commit).unwrap();
+
+        assert_eq!(tracking, PushTracking::SeparateDestinations);
+        let branch = repo.find_branch("feature/topic", git2::BranchType::Local).unwrap();
+        assert!(branch.upstream().is_err());
+        assert!(repo.find_reference("refs/remotes/origin/feature/topic").is_err());
+    }
 
     #[test]
     fn given_an_approved_https_remote_when_staging_config_rewrites_it_then_network_access_is_refused() {

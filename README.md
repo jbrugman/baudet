@@ -71,7 +71,7 @@ A tampered model can still use the access you give it. It may read secrets store
 
 The project shell has no general network access. Baudet handles Git network operations through its dedicated Git tool.
 
-For `git pull` and `git push`, link a repository folder with Read, Write, and Execute permissions. Supply the configured remote name and the checked-out branch, for example `git pull origin main`. Baudet asks for approval for the resolved HTTPS or SSH destination each time. Pull requires a clean working tree and a fast-forward. Push updates one branch without force.
+For `git pull` and `git push`, link a repository folder with Read, Write, and Execute permissions. Supply the configured remote name and the checked-out branch, for example `git pull origin main`. Baudet asks for approval for the resolved HTTPS or SSH destination each time. Pull requires a clean working tree and a fast-forward. Push updates one branch without force. After verifying the commit on the server, Baudet sets the local branch's upstream if none is configured and the remote uses the same destination for fetch and push. Existing upstream settings are preserved.
 
 Baudet uses your Git credential helper for HTTPS. For SSH, include the username in the remote URL. Baudet uses OpenSSH to resolve host aliases, ports, `IdentityFile` paths, and `IdentitiesOnly` from your SSH configuration. It tries the listed key files in order and can fall back to the SSH agent when `IdentitiesOnly` allows it. The approval prompt shows the resolved destination. SSH proxy routes require separate support. Use an `ssh://` remote for a custom port.
 

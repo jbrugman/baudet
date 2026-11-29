@@ -32,6 +32,41 @@
                 </ul>
             </section>
 
+            <section id="architecture">
+                <h2>Architecture diagrams</h2>
+                <p>Select a diagram to open the full-size SVG.</p>
+
+                <figure class="card diagram">
+                    <figcaption>
+                        <h3>System architecture</h3>
+                        <p>The desktop app, its main Rust components, and its connections to the model server and MCP servers.</p>
+                    </figcaption>
+                    <a href="architecture.svg" aria-label="Open the full-size system architecture diagram">
+                        <img src="architecture.svg" width="1240" height="775" loading="lazy" alt="Diagram of the app's UI, application, project, tool, and backend layers and their external connections">
+                    </a>
+                </figure>
+
+                <figure class="card diagram">
+                    <figcaption>
+                        <h3>Chat flow</h3>
+                        <p>Follow a chat turn from the composer through the model request, streamed response, and any tool calls.</p>
+                    </figcaption>
+                    <a href="chat-flow.svg" aria-label="Open the full-size chat flow diagram">
+                        <img src="chat-flow.svg" width="1240" height="680" loading="lazy" alt="Diagram of requests, streamed events, and tool results passing between Baudet and the model server">
+                    </a>
+                </figure>
+
+                <figure class="card diagram">
+                    <figcaption>
+                        <h3>Codebase map</h3>
+                        <p>A map of the Rust crates, with the main data flows and dependencies for storage, settings, and project permissions.</p>
+                    </figcaption>
+                    <a href="codebase-map.svg" aria-label="Open the full-size codebase map">
+                        <img src="codebase-map.svg" width="1240" height="770" loading="lazy" alt="Map of Baudet's nine Rust crates and their main connections">
+                    </a>
+                </figure>
+            </section>
+
             <section id="help">
                 <h2>Quickstart</h2>
                 <ol>
@@ -164,6 +199,7 @@ After applying changes:
             <ul>
                 <li><a href="#about">What is Baudet?</a></li>
                 <li><a href="#why">Why Baudet?</a></li>
+                <li><a href="#architecture">Architecture diagrams</a></li>
                 <li><a href="#help">Quickstart</a></li>
                 <li><a href="#project-sidebar">Project sidebar</a></li>
                 <li><a href="#config">Project configuration</a></li>

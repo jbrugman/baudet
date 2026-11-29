@@ -322,7 +322,7 @@ impl Tool for GitTool {
 fn execute_network(command: &str, arguments: &[String], writes: GitWrites, ctx: &ToolContext) -> ToolResult {
     use baudet_core::context::git_network_destination;
     use baudet_core::git_network_transport::{
-        record_verified_push, resolve_ssh_config, run_staged, validate_branch, CredentialConfig,
+        record_verified_push, resolve_ssh_config, run_staged, validate_branch, CredentialConfig, PushTracking,
     };
 
     if !ctx.read_granted || !ctx.write_granted || !ctx.exec_granted {
@@ -394,19 +394,31 @@ fn execute_network(command: &str, arguments: &[String], writes: GitWrites, ctx: 
             *private_key = resolved;
         }
         let commit = run_staged(staging_path, resolved, credentials, ssh_config.as_ref(), remote, branch, push)?;
-        if let Some(workspace) = pull_workspace {
+        let output = if let Some(workspace) = pull_workspace {
             workspace.commit()?;
+            format!("git pull completed for {branch} at {commit} via {}", resolved.address)
         } else {
-            if same_file::Handle::from_path(&root)? != identity {
-                return Err(format!("remote verified at {commit}, but the project folder changed").into());
-            }
-            record_verified_push(&root, remote, branch, &destination, commit).map_err(|error| {
-                format!("remote verified at {commit}, but the local tracking ref could not be updated: {error}")
-            })?;
-        }
+            let tracking = if same_file::Handle::from_path(&root).is_ok_and(|handle| handle == identity) {
+                match record_verified_push(&root, remote, branch, &destination, commit) {
+                    Ok(PushTracking::UpstreamSet) => format!("Upstream set to {remote}/{branch}."),
+                    Ok(PushTracking::UpstreamPreserved) => "Existing upstream kept.".to_owned(),
+                    Ok(PushTracking::SeparateDestinations) => {
+                        "Local tracking and upstream were left as configured because fetch and push destinations differ."
+                            .to_owned()
+                    }
+                    Err(error) => format!("Local tracking or upstream setup was incomplete: {error}."),
+                }
+            } else {
+                "Local tracking was skipped because the project folder changed after approval.".to_owned()
+            };
+            format!(
+                "git push verified {remote}/{branch} (refs/heads/{branch}) at {commit} via {}. {tracking}",
+                resolved.address
+            )
+        };
         Ok(ToolResult {
             ok: true,
-            output: format!("git {command} completed for {branch} at {commit} via {}", resolved.address),
+            output,
             exit_code: Some(0),
             cwd: Some(root_label.into_owned()),
             ..Default::default()
