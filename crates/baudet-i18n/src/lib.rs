@@ -71,7 +71,6 @@ pub enum Key {
     ProjectNotFound,
     ConversationNotFound,
     FolderDiskCapability,
-    ProjectSkillLoadFailed,
 
     SettingsRecovery,
     ModelsFromEndpoint,
@@ -93,11 +92,6 @@ pub enum Key {
 
     ProjectInstructionsSkills,
     TipProjectInstructionsSkills,
-    SkillsMenu,
-    ProjectInstructionsUnavailable,
-    ProjectInstructionSources,
-    NoProjectSkills,
-    EnableProjectSkills,
     ComposerPlaceholder,
     ScanEndpoint,
     ScanningEndpoint,
@@ -445,7 +439,6 @@ fn en(k: Key) -> &'static str {
         Key::ProjectNotFound => r"Project not found.",
         Key::ConversationNotFound => r"Conversation not found.",
         Key::FolderDiskCapability => r"On disk: readable={0}  writable={1}  executable={2}",
-        Key::ProjectSkillLoadFailed => r"Could not load the project skill: {0}",
         Key::SettingsRecovery => r"{0} — edit that file to recover it",
         Key::ModelsFromEndpoint => r"{0} models from {1}",
         Key::NoEndpointDialect => r"no dialect identified: {0}",
@@ -467,11 +460,6 @@ fn en(k: Key) -> &'static str {
         Key::TipProjectInstructionsSkills => {
             r"Trust this project's agent instructions. They are sent to the configured model."
         }
-        Key::SkillsMenu => r"Skills",
-        Key::ProjectInstructionsUnavailable => r"Project instructions are unavailable.",
-        Key::ProjectInstructionSources => r"Project instructions: {0}",
-        Key::NoProjectSkills => r"No project skills found.",
-        Key::EnableProjectSkills => r"Enable project instructions and skills before invoking a project skill.",
         Key::ComposerPlaceholder => r"Ask something…  (Ctrl+Enter sends)",
         Key::ScanEndpoint => r"Scan endpoint",
         Key::ScanningEndpoint => r"Scanning…",
@@ -912,7 +900,6 @@ fn nl(k: Key) -> &'static str {
         Key::ProjectNotFound => r"Project niet gevonden.",
         Key::ConversationNotFound => r"Gesprek niet gevonden.",
         Key::FolderDiskCapability => r"op schijf: leesbaar={0}  schrijfbaar={1}  uitvoerbaar={2}",
-        Key::ProjectSkillLoadFailed => r"Kon de projectskill niet laden: {0}",
         Key::SettingsRecovery => r"{0} — bewerk het bestand om het te herstellen",
         Key::ModelsFromEndpoint => r"{0} modellen van {1}",
         Key::NoEndpointDialect => r"geen API-protocol gevonden: {0}",
@@ -934,11 +921,6 @@ fn nl(k: Key) -> &'static str {
         Key::TipProjectInstructionsSkills => {
             r"Vertrouw de agentinstructies van dit project. Ze worden naar het ingestelde model gestuurd."
         }
-        Key::SkillsMenu => r"Skills",
-        Key::ProjectInstructionsUnavailable => r"Projectinstructies zijn niet beschikbaar.",
-        Key::ProjectInstructionSources => r"Projectinstructies: {0}",
-        Key::NoProjectSkills => r"Geen projectskills gevonden.",
-        Key::EnableProjectSkills => r"Schakel projectinstructies en skills in vóór je een projectskill gebruikt.",
         Key::ComposerPlaceholder => r"Stel een vraag…  (Ctrl+Enter verstuurt)",
         Key::ScanEndpoint => r"Endpoint scannen",
         Key::ScanningEndpoint => r"Scannen…",
@@ -1389,7 +1371,6 @@ fn fr(k: Key) -> &'static str {
         Key::ProjectNotFound => r"Projet introuvable.",
         Key::ConversationNotFound => r"Conversation introuvable.",
         Key::FolderDiskCapability => r"Sur le disque : lecture={0}  écriture={1}  exécution={2}",
-        Key::ProjectSkillLoadFailed => r"Impossible de charger le skill du projet : {0}",
         Key::SettingsRecovery => r"{0} — modifiez ce fichier pour le restaurer",
         Key::ModelsFromEndpoint => r"{0} modèles depuis {1}",
         Key::NoEndpointDialect => r"aucun protocole détecté : {0}",
@@ -1411,11 +1392,6 @@ fn fr(k: Key) -> &'static str {
         Key::TipProjectInstructionsSkills => {
             r"Faire confiance aux instructions du projet. Elles sont envoyées au modèle configuré."
         }
-        Key::SkillsMenu => r"Skills",
-        Key::ProjectInstructionsUnavailable => r"Les instructions du projet sont indisponibles.",
-        Key::ProjectInstructionSources => r"Instructions du projet : {0}",
-        Key::NoProjectSkills => r"Aucun skill de projet trouvé.",
-        Key::EnableProjectSkills => r"Activez les instructions et skills du projet avant d’utiliser un skill.",
         Key::ComposerPlaceholder => r"Posez une question…  (Ctrl+Entrée envoie)",
         Key::ScanEndpoint => r"Analyser le point d’accès",
         Key::ScanningEndpoint => r"Analyse en cours…",
@@ -1876,7 +1852,6 @@ fn de(k: Key) -> &'static str {
         Key::ProjectNotFound => r"Projekt nicht gefunden.",
         Key::ConversationNotFound => r"Unterhaltung nicht gefunden.",
         Key::FolderDiskCapability => r"Auf dem Datenträger: lesbar={0}  schreibbar={1}  ausführbar={2}",
-        Key::ProjectSkillLoadFailed => r"Projekt-Skill konnte nicht geladen werden: {0}",
         Key::SettingsRecovery => r"{0} — bearbeiten Sie die Datei zur Wiederherstellung",
         Key::ModelsFromEndpoint => r"{0} Modelle von {1}",
         Key::NoEndpointDialect => r"kein API-Protokoll erkannt: {0}",
@@ -1897,13 +1872,6 @@ fn de(k: Key) -> &'static str {
         Key::ProjectInstructionsSkills => r"Projektanweisungen und Skills",
         Key::TipProjectInstructionsSkills => {
             r"Den Agentenanweisungen dieses Projekts vertrauen. Sie werden an das konfigurierte Modell gesendet."
-        }
-        Key::SkillsMenu => r"Skills",
-        Key::ProjectInstructionsUnavailable => r"Projektanweisungen sind nicht verfügbar.",
-        Key::ProjectInstructionSources => r"Projektanweisungen: {0}",
-        Key::NoProjectSkills => r"Keine Projekt-Skills gefunden.",
-        Key::EnableProjectSkills => {
-            r"Aktivieren Sie Projektanweisungen und Skills, bevor Sie einen Projekt-Skill aufrufen."
         }
         Key::ComposerPlaceholder => r"Frage eingeben…  (Strg+Enter sendet)",
         Key::ScanEndpoint => r"Endpunkt prüfen",

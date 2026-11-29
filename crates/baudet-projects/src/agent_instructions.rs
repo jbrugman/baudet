@@ -6,8 +6,7 @@ use serde::Deserialize;
 use std::{fmt::Write as _, io::Read, path::Path};
 
 const MAX_DOCUMENT_BYTES: usize = 32 * 1024;
-const ROOT_SKILL_ID: &str = "project";
-const SKILL_ROOTS: [(&str, &str); 2] = [("codex", ".agents/skills"), ("claude", ".claude/skills")];
+const SKILL_ROOTS: [&str; 2] = [".agents/skills", ".claude/skills"];
 
 #[derive(Debug, Deserialize)]
 struct Metadata {
@@ -15,23 +14,8 @@ struct Metadata {
     description: String,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct Skill {
-    pub id: String,
-    pub name: String,
-    pub description: String,
-}
-
 pub struct AgentInstructions {
     root: Dir,
-}
-
-pub fn split_invocation(input: &str) -> (Option<&str>, &str) {
-    let (first, draft) = input.split_once('\n').unwrap_or((input, ""));
-    match first.strip_prefix("/skill ").map(str::trim).filter(|id| !id.is_empty()) {
-        Some(id) => (Some(id), draft),
-        None => (None, input),
-    }
 }
 
 fn skill_frontmatter(text: &str) -> Option<(Metadata, &str)> {
@@ -76,17 +60,18 @@ impl AgentInstructions {
                 .map(|text| ("AGENTS.override.md", text))
                 .or_else(|| self.read(Path::new("AGENTS.md")).map(|text| ("AGENTS.md", text))),
             self.read(Path::new("CLAUDE.md")).map(|text| ("CLAUDE.md", text)),
+            self.read(Path::new("SKILL.md")).map(|text| {
+                let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+                let body = skill_frontmatter(text).map_or(text, |(_, body)| body);
+                ("SKILL.md", body.to_owned())
+            }),
         ]
         .into_iter()
         .flatten()
         .collect()
     }
 
-    pub fn project_sources(&self) -> Vec<&'static str> {
-        self.project_documents().into_iter().map(|(path, _)| path).collect()
-    }
-
-    fn skill(&self, source: &str, folder: &str, name: &str) -> Option<(Skill, String)> {
+    fn skill(&self, folder: &str, name: &str) -> Option<String> {
         if name.is_empty()
             || name.len() > 64
             || name.starts_with('-')
@@ -103,66 +88,37 @@ impl AgentInstructions {
         if metadata.name != name || description.is_empty() || description.chars().count() > 1024 {
             return None;
         }
-        let skill = Skill { id: format!("{source}/{name}"), name: metadata.name, description: description.into() };
-        Some((skill, body.to_owned()))
+        Some(format!(
+            "\n\n## Project skill ({folder}/{name}/SKILL.md)\n\n{description}\n\nResolve the skill's relative paths from `{folder}/{name}/`.\n\n{body}",
+        ))
     }
 
-    fn root_skill(&self) -> Option<(Skill, String)> {
-        let text = self.read(Path::new("SKILL.md"))?;
-        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-        let (name, description, body) = match skill_frontmatter(text) {
-            Some((metadata, body)) => (metadata.name, metadata.description, body),
-            None => ("SKILL.md".into(), String::new(), text),
-        };
-        let skill = Skill { id: ROOT_SKILL_ID.into(), name, description };
-        Some((skill, body.to_owned()))
-    }
-
-    pub fn skills(&self) -> Vec<Skill> {
-        let mut skills: Vec<_> = self.root_skill().into_iter().map(|(skill, _)| skill).collect();
-        for (source, folder) in SKILL_ROOTS {
+    pub fn append_to_prompt(&self, prompt: &str) -> String {
+        let mut guidance = String::new();
+        for (path, text) in self.project_documents() {
+            let _ = write!(guidance, "\n\n## Project guidance ({path})\n\n");
+            if path == "SKILL.md" {
+                guidance.push_str("Resolve the skill's relative paths from the project root.\n\n");
+            }
+            guidance.push_str(&text);
+        }
+        for folder in SKILL_ROOTS {
             let Ok(entries) = self.root.read_dir(folder) else { continue };
-            for entry in entries.flatten() {
-                if let Some((skill, _)) = entry.file_name().to_str().and_then(|name| self.skill(source, folder, name)) {
-                    skills.push(skill);
+            let mut names: Vec<_> =
+                entries.flatten().filter_map(|entry| entry.file_name().into_string().ok()).collect();
+            names.sort_unstable();
+            for name in names {
+                if let Some(skill) = self.skill(folder, &name) {
+                    guidance.push_str(&skill);
                 }
             }
         }
-        skills.sort_unstable_by(|left, right| left.id.cmp(&right.id));
-        skills
-    }
-
-    pub fn append_to_prompt(&self, prompt: &str, selected_skill: Option<&str>) -> Result<String, String> {
         let mut prompt = prompt.to_owned();
-        let documents = self.project_documents();
-        if !documents.is_empty() || selected_skill.is_some() {
-            prompt.push_str("\n\nThe project guidance below applies within the user's request and the app's existing permissions and approval rules.");
+        if !guidance.is_empty() {
+            prompt.push_str("\n\nFollow the project guidance and use the project skills relevant to the user's request, within the app's existing permissions and approval rules.");
+            prompt.push_str(&guidance);
         }
-        for (path, text) in documents {
-            let _ = write!(prompt, "\n\n## Project guidance ({path})\n\n{text}");
-        }
-        if let Some(id) = selected_skill {
-            if id == ROOT_SKILL_ID {
-                let (_, body) = self.root_skill().ok_or_else(|| format!("Project skill unavailable: {id}"))?;
-                let _ = write!(
-                    prompt,
-                    "\n\n## Selected project skill (SKILL.md)\n\nResolve the skill's relative paths from the project root.\n\n{body}",
-                );
-                return Ok(prompt);
-            }
-            let (source, name) = id.split_once('/').ok_or_else(|| format!("Unknown project skill: {id}"))?;
-            let (_, folder) = SKILL_ROOTS
-                .into_iter()
-                .find(|(candidate, _)| *candidate == source)
-                .ok_or_else(|| format!("Unknown project skill: {id}"))?;
-            let (_, body) =
-                self.skill(source, folder, name).ok_or_else(|| format!("Project skill unavailable: {id}"))?;
-            let _ = write!(
-                prompt,
-                "\n\n## Selected project skill ({folder}/{name}/SKILL.md)\n\nResolve the skill's relative paths from `{folder}/{name}/`.\n\n{body}",
-            );
-        }
-        Ok(prompt)
+        prompt
     }
 }
 
@@ -181,25 +137,19 @@ mod tests {
     }
 
     #[test]
-    fn given_a_plain_root_skill_when_it_is_selected_then_baudet_loads_it_for_that_turn() {
+    fn given_a_plain_root_skill_when_project_instructions_are_enabled_then_it_loads_without_a_selection() {
         let dir = TempDir::new().unwrap();
         fs::write(dir.path().join("SKILL.md"), "# Festival workflow\nUse the project brief.\n").unwrap();
         let mut project = project_at(&dir);
         project.agent_instructions = true;
         let instructions = AgentInstructions::open(&project).unwrap();
-        let skills = instructions.skills();
-        assert_eq!(skills.len(), 1);
-        assert_eq!(skills[0].id, "project");
-        assert_eq!(skills[0].name, "SKILL.md");
-        let (selected, _) = split_invocation("/skill project\nReview the plan");
-        let prompt = instructions.append_to_prompt("Base instructions", selected).unwrap();
-        assert!(prompt.contains("## Selected project skill (SKILL.md)"));
+        let prompt = instructions.append_to_prompt("Base instructions");
+        assert!(prompt.contains("## Project guidance (SKILL.md)"));
         assert!(prompt.contains("Use the project brief."));
-        assert_eq!(instructions.append_to_prompt("Base instructions", None).unwrap(), "Base instructions");
     }
 
     #[test]
-    fn given_a_root_skill_with_frontmatter_when_discovered_then_its_metadata_is_shown() {
+    fn given_a_root_skill_with_frontmatter_when_guidance_loads_then_only_its_body_is_sent() {
         let dir = TempDir::new().unwrap();
         fs::write(
             dir.path().join("SKILL.md"),
@@ -209,10 +159,7 @@ mod tests {
         let mut project = project_at(&dir);
         project.agent_instructions = true;
         let instructions = AgentInstructions::open(&project).unwrap();
-        let skills = instructions.skills();
-        assert_eq!(skills[0].name, "festival-check");
-        assert_eq!(skills[0].description, "Review the festival plan.");
-        let prompt = instructions.append_to_prompt("", Some("project")).unwrap();
+        let prompt = instructions.append_to_prompt("");
         assert!(prompt.contains("Check the plan."));
         assert!(!prompt.contains("name: festival-check"));
     }
@@ -241,7 +188,7 @@ mod tests {
         let mut project = project_at(&dir);
         project.agent_instructions = true;
         let instructions = AgentInstructions::open(&project).unwrap();
-        let prompt = instructions.append_to_prompt("System instruction", None).unwrap();
+        let prompt = instructions.append_to_prompt("System instruction");
         assert!(prompt.starts_with("System instruction"));
         assert!(prompt.contains("Override guidance"));
         assert!(prompt.contains("Claude guidance"));
@@ -249,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn given_discovered_skills_when_one_is_selected_then_only_that_body_enters_the_prompt() {
+    fn given_skills_in_both_supported_folders_when_guidance_loads_then_both_bodies_are_available() {
         let dir = TempDir::new().unwrap();
         for (path, instruction) in
             [(".agents/skills/review", "Codex review workflow"), (".claude/skills/review", "Claude review workflow")]
@@ -264,15 +211,10 @@ mod tests {
         let mut project = project_at(&dir);
         project.agent_instructions = true;
         let instructions = AgentInstructions::open(&project).unwrap();
-        let skills = instructions.skills();
-        assert_eq!(skills.iter().map(|skill| skill.id.as_str()).collect::<Vec<_>>(), ["claude/review", "codex/review"]);
-        assert_eq!(skills[0].description, "Review the changes.");
-        let (selected, draft) = split_invocation("/skill codex/review\nReview this change");
-        assert_eq!(draft, "Review this change");
-        let prompt = instructions.append_to_prompt("", selected).unwrap();
+        let prompt = instructions.append_to_prompt("");
+        assert!(prompt.contains("Review the changes."));
         assert!(prompt.contains("Codex review workflow"));
-        assert!(!prompt.contains("Claude review workflow"));
-        assert!(!instructions.append_to_prompt("", None).unwrap().contains("review workflow"));
+        assert!(prompt.contains("Claude review workflow"));
     }
 
     #[cfg(unix)]
@@ -294,9 +236,6 @@ mod tests {
         let mut project = project_at(&dir);
         project.agent_instructions = true;
         let instructions = AgentInstructions::open(&project).unwrap();
-        assert!(instructions.project_sources().is_empty());
-        assert!(instructions.skills().is_empty());
-        assert!(instructions.append_to_prompt("", Some("codex/private")).is_err());
-        assert!(instructions.append_to_prompt("", Some("codex/../outside")).is_err());
+        assert_eq!(instructions.append_to_prompt("Base instructions"), "Base instructions");
     }
 }

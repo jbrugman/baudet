@@ -1047,42 +1047,6 @@ impl TranscriptApp {
                                     .add_enabled(can_start, egui::Button::new(Texts::get(Key::CompactButton)))
                                     .clicked();
                                 self.reasoning_toggle(ui);
-                                if can_start
-                                    && self.sidebar.selected_project().is_some_and(|project| project.agent_instructions)
-                                {
-                                    ui.menu_button(Texts::get(Key::SkillsMenu), |ui| {
-                                        use baudet_projects::agent_instructions::AgentInstructions;
-                                        let Some(instructions) =
-                                            self.sidebar.selected_project().as_ref().and_then(AgentInstructions::open)
-                                        else {
-                                            ui.label(Texts::get(Key::ProjectInstructionsUnavailable));
-                                            return;
-                                        };
-                                        let sources = instructions.project_sources();
-                                        if !sources.is_empty() {
-                                            ui.label(Texts::fmt(
-                                                Key::ProjectInstructionSources,
-                                                &[&sources.join(", ")],
-                                            ));
-                                            ui.separator();
-                                        }
-                                        let skills = instructions.skills();
-                                        if skills.is_empty() {
-                                            ui.label(Texts::get(Key::NoProjectSkills));
-                                        }
-                                        for skill in skills {
-                                            let button = ui
-                                                .button(format!("{} ({})", skill.name, skill.id))
-                                                .on_hover_text(skill.description);
-                                            if button.clicked() {
-                                                let (_, draft) =
-                                                    baudet_projects::agent_instructions::split_invocation(&self.input);
-                                                self.input = format!("/skill {}\n{draft}", skill.id);
-                                                ui.close();
-                                            }
-                                        }
-                                    });
-                                }
                                 (send, compact)
                             })
                             .inner
@@ -2396,7 +2360,7 @@ fn the_worker_learns_from_the_endpoint_and_model_that_received_the_turn() {
 
 #[cfg(test)]
 #[test]
-fn given_an_enabled_project_when_a_skill_is_invoked_then_the_model_receives_project_and_skill_guidance() {
+fn given_an_enabled_project_when_an_ordinary_question_is_sent_then_the_model_receives_project_and_skill_guidance() {
     use baudet_backend::{BackendError, SendRequest, TurnHandle};
     use baudet_projects::{Catalog, FolderPermission};
 
@@ -2414,6 +2378,7 @@ fn given_an_enabled_project_when_a_skill_is_invoked_then_the_model_receives_proj
     let skill = workspace.path().join(".agents/skills/review");
     std::fs::create_dir_all(&skill).unwrap();
     std::fs::write(workspace.path().join("AGENTS.md"), "Project convention").unwrap();
+    std::fs::write(workspace.path().join("SKILL.md"), "Root project workflow").unwrap();
     std::fs::write(
         skill.join("SKILL.md"),
         "---\nname: review\ndescription: Review a change.\n---\nSelected review workflow",
@@ -2442,13 +2407,15 @@ fn given_an_enabled_project_when_a_skill_is_invoked_then_the_model_receives_proj
         worker_loop(state, Some(root), worker_intents, snapshots, Arc::default(), catalog, settings);
     });
 
-    intents.send(Intent::Submit("/skill codex/review\nReview the change".into(), None)).unwrap();
+    intents.send(Intent::Submit("Review the change".into(), None)).unwrap();
     let request = received.recv_timeout(std::time::Duration::from_secs(3));
     intents.send(Intent::Quit).unwrap();
     worker.join().unwrap();
     let request = request.unwrap();
     assert!(request.system.contains("Project convention"));
+    assert!(request.system.contains("Root project workflow"));
     assert!(request.system.contains("Selected review workflow"));
+    assert_eq!(request.user_text, "Review the change");
     assert!(request.tools.is_none());
 }
 
@@ -2568,24 +2535,10 @@ fn worker_loop(
                     }
                 }
                 let project = state.project().and_then(|id| catalog.as_ref()?.project(&id));
-                let (selected_skill, _) = baudet_projects::agent_instructions::split_invocation(&text);
-                let instructions =
-                    project.as_ref().and_then(baudet_projects::agent_instructions::AgentInstructions::open);
-                let instruction_error = match instructions {
-                    Some(instructions) => {
-                        match instructions.append_to_prompt(settings.resolved_system_prompt(), selected_skill) {
-                            Ok(prompt) => {
-                                settings.system_prompt = prompt;
-                                None
-                            }
-                            Err(error) => Some(Texts::fmt(Key::ProjectSkillLoadFailed, &[&error])),
-                        }
-                    }
-                    None => selected_skill.map(|_| Texts::get(Key::EnableProjectSkills).to_owned()),
-                };
-                if let Some(error) = instruction_error {
-                    publish(&state, false, &catalog, Some(error), Some((text, image)));
-                    continue;
+                if let Some(instructions) =
+                    project.as_ref().and_then(baudet_projects::agent_instructions::AgentInstructions::open)
+                {
+                    settings.system_prompt = instructions.append_to_prompt(settings.resolved_system_prompt());
                 }
                 let tools_active = AppState::tools_active(&settings, project.as_ref());
                 let auto_compact = settings.context_strategy == baudet_settings::config::ContextStrategy::AutoCompact;
