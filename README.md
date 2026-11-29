@@ -28,23 +28,25 @@ Project permissions give the model a defined workspace for reading, editing, and
 - Projects with folder-level read, write, and execute permissions.
 - The file tree and Git changes refresh when files change on disk.
   Double-click a file to open its diff or preview.
+- The diff viewer supports inspection. Source edits are made through the file tool or an external editor.
 - Model-driven file reads and edits, Git operations, shell commands, and MCP servers over stdio.
-
 - Project shell commands use Seatbelt on macOS, Bubblewrap on Linux, and AppContainer on Windows.
   With Execute permission, workspace shell commands run inside the sandbox without a per-command approval prompt.
   MCP uses its own approval rules.
 
-**What's still open**
-
-- Reasoning controls, server-side sessions, and tool calls depend on support from the model server.
-- The packaged apps still need a launch check on all three platforms.
-  Approval for extra folders or general network access from the shell is still open.
-- The diff viewer supports inspection.
-  Source edits are made through the file tool or an external editor.
-
 See [TODO.md](TODO.md) for the remaining work and verification steps.
 
+### If the AI model itself has a backdoor
+
+Microsoft Research calls this risk **Lazarus**. Someone who tampers with a model’s files can make it behave normally until a hidden trigger causes it to request a harmful action. An ordinary chat can look fine even when the model has been tampered with. [Microsoft Research](https://www.microsoft.com/en-us/research/blog/lazare-veni-foras-reprogramming-dormant-neurons-to-backdoor-ai-agents/)
+
+Baudet limits what the model can do through its tools. **Execute** gives the model access to the project shell, where commands run inside an operating-system sandbox. The model can still ask your permission in chat. Baudet’s own approval dialogs are separate. File edits, Git operations, and MCP tools follow their own approval rules. Ordinary project shell commands can run inside the sandbox without an extra dialog for each command.
+
+A tampered model can still use the access you give it. It may read secrets stored in the project, change files it can write to, or ask you to approve a harmful action that looks routine. Baudet does not verify the model’s files, and its shell sandbox does not control the model server. Use a model from a source you trust, verify its files when the publisher provides a checksum or signature, and grant only the access you need.
+
 ### Git network access
+
+The project shell has no general network access. Baudet handles Git network operations through its dedicated Git tool.
 
 For `git pull` and `git push`, link a repository folder with Read, Write, and Execute permissions. Supply the configured remote name and the checked-out branch, for example `git pull origin main`. Baudet asks for approval for the resolved HTTPS or SSH destination each time. Pull requires a clean working tree and a fast-forward. Push updates one branch without force.
 
@@ -111,6 +113,24 @@ Launching from Finder does not inherit your terminal's environment.
 
 Under **reasoning-effort**, **Default** uses the server setting, **Off** asks the server to disable reasoning, and an effort level requests that level.
 For compatible servers such as oMLX, **Use the server's thinking switch** also sends an explicit on or off setting when you choose one.
+
+### Project instructions and skills
+
+In a linked project with Read permission, enable **Project instructions and skills**
+in the project details. Baudet sends the project guidance to the configured model
+on each new turn. It reads root-level `AGENTS.md` (or `AGENTS.override.md` when
+present), `CLAUDE.md`, and a root-level `SKILL.md` with or without YAML
+frontmatter. A root-level skill applies automatically to each new turn.
+
+Baudet also loads skills under `.agents/skills/<name>/SKILL.md` and
+`.claude/skills/<name>/SKILL.md` automatically. These skills need YAML
+frontmatter with a `name` matching their directory and a `description`.
+The model uses the skills relevant to the question. Ask normally once the
+project option is enabled.
+
+Enable this option only for projects whose instructions you trust. Baudet's
+folder permissions and tool approvals apply to any action the model requests.
+Claude and Codex runtime settings, hooks, and plugins are outside this feature.
 
 ### Data directory
 

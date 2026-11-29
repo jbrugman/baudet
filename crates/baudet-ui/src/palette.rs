@@ -1,4 +1,3 @@
-
 #![allow(dead_code, reason = "measured values whose consumers arrive with a later phase")]
 
 use egui::{Color32, Context, CornerRadius, Stroke, Visuals};

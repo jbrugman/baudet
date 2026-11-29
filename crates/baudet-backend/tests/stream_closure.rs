@@ -1,4 +1,3 @@
-
 use baudet_backend::protocol::Protocol;
 use baudet_backend::transport::{Credential, Endpoint, ResponsesBackend};
 use baudet_backend::{Backend, SendRequest};

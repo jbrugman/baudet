@@ -1,4 +1,3 @@
-
 use crate::sse::frame;
 use crate::{Backend, BackendError, SendRequest, TurnHandle};
 use baudet_core::ThreadEvent;

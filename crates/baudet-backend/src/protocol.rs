@@ -1,4 +1,3 @@
-
 use crate::openai::REASONING_NONE;
 use baudet_core::Msg;
 use serde_json::{Map, Value};
@@ -37,8 +36,7 @@ impl Protocol {
 
     pub fn preferred(confirmed: &[Self], use_responses: bool) -> Option<Self> {
         let preferred = if use_responses { Self::Responses } else { Self::ChatCompletions };
-        confirmed.iter().copied().find(|protocol| *protocol == preferred)
-            .or_else(|| confirmed.first().copied())
+        confirmed.iter().copied().find(|protocol| *protocol == preferred).or_else(|| confirmed.first().copied())
     }
 
     pub fn label(&self) -> &'static str {
@@ -206,10 +204,9 @@ pub fn scan(
         return ScanOutcome { endpoint, protocols: Vec::new(), models, notes };
     };
     let mut protocols = Vec::new();
-    for (dialect, body) in [
-        (Protocol::Responses, responses_probe_body(&model)),
-        (Protocol::ChatCompletions, chat_probe_body(&model)),
-    ] {
+    for (dialect, body) in
+        [(Protocol::Responses, responses_probe_body(&model)), (Protocol::ChatCompletions, chat_probe_body(&model))]
+    {
         let (found, note) = probe(dialect, &model, &body);
         notes.push(format!("{}: {note}", dialect.label()));
         if found == Some(dialect) {
@@ -294,9 +291,11 @@ pub fn judge_probe(dialect: Protocol, status: u16, body: &Value) -> (Option<Prot
             .and_then(Value::as_object)
             .and_then(|choice| choice.get("message"))
             .is_some(),
-        Protocol::Responses => body.get("output").and_then(Value::as_array).is_some()
-            || (body.get("object").and_then(Value::as_str) == Some("response")
-                && body.get("id").and_then(Value::as_str).is_some()),
+        Protocol::Responses => {
+            body.get("output").and_then(Value::as_array).is_some()
+                || (body.get("object").and_then(Value::as_str) == Some("response")
+                    && body.get("id").and_then(Value::as_str).is_some())
+        }
     };
     if (200..300).contains(&status) && identified {
         return (Some(dialect), format!("answered {status} with a {} body", dialect.label()));

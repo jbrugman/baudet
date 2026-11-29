@@ -1,4 +1,3 @@
-
 use baudet_backend::protocol::{discover, judge_probe, likely_chat_model, scan, Discovery, Protocol, ScanOutcome};
 
 fn outcome(endpoint: &str, protocol: Option<Protocol>) -> ScanOutcome {

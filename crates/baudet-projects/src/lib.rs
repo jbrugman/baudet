@@ -1,5 +1,6 @@
 //! Project catalog, session index, and folder permissions.
 
+pub mod agent_instructions;
 pub mod catalog;
 pub mod ids;
 pub mod permissions;

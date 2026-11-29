@@ -1,4 +1,3 @@
-
 use baudet_ui::{palette, settings_body, SettingsView, GROUP_GAP, ROW_GAP};
 use eframe::egui;
 
@@ -116,8 +115,7 @@ fn twee_groepsbanden_plakken_niet_tegen_elkaar() {
 #[test]
 fn geen_enkel_veld_vlakt_tegen_zijn_onderbuur() {
     let geschilderd = settings();
-    let vlakken: Vec<egui::Rect> =
-        vlakken(&geschilderd.vormen).into_iter().filter(|r| van_de_formulierkolom(r)).collect();
+    let vlakken: Vec<egui::Rect> = vlakken(&geschilderd.vormen).into_iter().filter(van_de_formulierkolom).collect();
     assert!(vlakken.len() >= 6, "het formulier tekent maar {aantal} veldvlakken", aantal = vlakken.len());
     let mut buren = 0;
     for (i, boven) in vlakken.iter().enumerate() {
@@ -151,7 +149,7 @@ fn geen_enkel_veld_vlakt_tegen_zijn_onderbuur() {
 fn de_twee_genoemde_buren_ademen() {
     let geschilderd = settings();
     let vlakken = vlakken(&geschilderd.vormen);
-    let veldkolom: Vec<egui::Rect> = vlakken.iter().copied().filter(|r| van_de_formulierkolom(r)).collect();
+    let veldkolom: Vec<egui::Rect> = vlakken.iter().copied().filter(van_de_formulierkolom).collect();
     assert!(veldkolom.len() >= 6, "te weinig velden in de kolom om de klachten te vinden: {veldkolom:?}");
     let adres =
         *veldkolom.iter().find(|r| r.min.y < 150.0 && r.min.x < 700.0).expect("het adres-veld van het endpoint");
@@ -184,11 +182,5 @@ fn de_twee_genoemde_buren_ademen() {
 }
 #[test]
 fn de_marges_zijn_de_gematen_waarden_en_geen_smaak() {
-    assert!(
-        ROW_GAP >= 8.0 && GROUP_GAP > ROW_GAP,
-        "de marges van het formulier zijn {rij:.0}/{groep:.0} pt: de rijlucht staat onder de 8 pt \
-         van de origineler",
-        rij = ROW_GAP,
-        groep = GROUP_GAP
-    );
+    const { assert!(ROW_GAP >= 8.0 && GROUP_GAP > ROW_GAP) }
 }

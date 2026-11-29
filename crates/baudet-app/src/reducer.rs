@@ -1,6 +1,5 @@
-
 use baudet_core::{ApprovalDecision, CommandExecutionItem, Item, ItemKind, ItemStatus, ThreadEvent};
-use std::collections::{HashMap, hash_map::Entry};
+use std::collections::{hash_map::Entry, HashMap};
 
 #[derive(Debug, Default)]
 pub struct Rows {
@@ -37,8 +36,10 @@ impl Rows {
             if matches!(item.kind(), ItemKind::UserMessage | ItemKind::AgentMessage)
                 && item.message_timestamp().is_none()
             {
-                let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-                    .ok().and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok());
+                let timestamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok());
                 item.set_message_timestamp(timestamp);
             }
             self.order.push(id.clone());
@@ -84,7 +85,6 @@ impl Rows {
             })
             .unwrap_or_default()
     }
-
 }
 
 #[derive(Debug)]
@@ -153,11 +153,7 @@ impl<'a> Emitter<'a> {
     pub fn started(&mut self, item: Item) -> bool {
         reduce(
             self.rows,
-            &ThreadEvent::ItemStarted {
-                thread_id: self.thread_id.clone(),
-                turn_id: self.turn_id.clone(),
-                item,
-            },
+            &ThreadEvent::ItemStarted { thread_id: self.thread_id.clone(), turn_id: self.turn_id.clone(), item },
         )
     }
 
@@ -179,26 +175,18 @@ impl<'a> Emitter<'a> {
         let store = item.kind() != ItemKind::Reasoning;
         let kept = reduce(
             self.rows,
-            &ThreadEvent::ItemCompleted {
-                thread_id: self.thread_id.clone(),
-                turn_id: self.turn_id.clone(),
-                item,
-            },
+            &ThreadEvent::ItemCompleted { thread_id: self.thread_id.clone(), turn_id: self.turn_id.clone(), item },
         );
         if !store {
             return kept;
         }
         let Some(items) = self.items.as_deref_mut() else { return kept };
         let Some(closed) = self.rows.get(&item_id).cloned() else { return kept };
-        debug_assert!(
-            items.iter().all(|stored| stored.item_id() != item_id),
-            "{item_id} state twee keer opgeslaan"
-        );
+        debug_assert!(items.iter().all(|stored| stored.item_id() != item_id), "{item_id} state twee keer opgeslaan");
         items.push(closed);
         kept
     }
 }
-
 
 pub fn reduce(rows: &mut Rows, event: &ThreadEvent) -> bool {
     match event {
@@ -226,8 +214,8 @@ pub fn reduce(rows: &mut Rows, event: &ThreadEvent) -> bool {
             None => false,
         },
         ThreadEvent::TurnCompleted { turn_id, incomplete_reason, .. } => {
-            if let Some(reason) = incomplete_reason.as_deref()
-                .filter(|reason| *reason != baudet_tool::tool_loop::MISSING_COMPLETION)
+            if let Some(reason) =
+                incomplete_reason.as_deref().filter(|reason| *reason != baudet_tool::tool_loop::MISSING_COMPLETION)
             {
                 rows.open(Item::Error(ErrorRow::build(turn_id, reason)));
             }
@@ -241,23 +229,21 @@ pub fn reduce(rows: &mut Rows, event: &ThreadEvent) -> bool {
                 true
             }
         }
-        ThreadEvent::ApprovalResolved { item_id, decision, .. } => {
-            match rows.items.get_mut(item_id) {
-                Some(Item::CommandExecution(card)) => {
-                    card.approval = Some(*decision);
-                    true
-                }
-                Some(Item::FileChange(change)) => {
-                    change.status = match decision {
-                        ApprovalDecision::Accept | ApprovalDecision::AcceptForSession => ItemStatus::Completed,
-                        ApprovalDecision::Decline | ApprovalDecision::Cancel => ItemStatus::Failed,
-                    };
-                    true
-                }
-                Some(_) => true,
-                None => false,
+        ThreadEvent::ApprovalResolved { item_id, decision, .. } => match rows.items.get_mut(item_id) {
+            Some(Item::CommandExecution(card)) => {
+                card.approval = Some(*decision);
+                true
             }
-        }
+            Some(Item::FileChange(change)) => {
+                change.status = match decision {
+                    ApprovalDecision::Accept | ApprovalDecision::AcceptForSession => ItemStatus::Completed,
+                    ApprovalDecision::Decline | ApprovalDecision::Cancel => ItemStatus::Failed,
+                };
+                true
+            }
+            Some(_) => true,
+            None => false,
+        },
         _ => true,
     }
 }

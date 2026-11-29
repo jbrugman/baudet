@@ -1,4 +1,3 @@
-
 use baudet_backend::openai::{events_for_payload, request_body, Delta, StreamState, TurnAccumulator, REASONING_NONE};
 use baudet_backend::protocol::Protocol;
 use baudet_core::{ItemKind, ThreadEvent};
@@ -323,7 +322,10 @@ fn a_stream_that_closed_is_reported_as_such_rather_than_as_a_completion() {
 #[test]
 fn chat_finish_reason_stop_marks_a_complete_summary() {
     let mut turn = TurnAccumulator::new();
-    turn.feed(None, r#"{"object":"chat.completion.chunk","choices":[{"delta":{"content":"Summary"},"finish_reason":null}]}"#);
+    turn.feed(
+        None,
+        r#"{"object":"chat.completion.chunk","choices":[{"delta":{"content":"Summary"},"finish_reason":null}]}"#,
+    );
     turn.feed(None, r#"{"object":"chat.completion.chunk","choices":[{"delta":{},"finish_reason":"stop"}]}"#);
     let finished = turn.finish();
     assert_eq!(finished.text, "Summary");

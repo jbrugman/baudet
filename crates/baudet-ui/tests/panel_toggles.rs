@@ -1,4 +1,3 @@
-
 use baudet_ui::{root_ui_id, TranscriptApp, PANEL_TOGGLES};
 use eframe::egui;
 use egui::containers::PanelState;

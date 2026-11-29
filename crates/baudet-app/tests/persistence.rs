@@ -1,4 +1,3 @@
-
 use baudet_app::session::pump;
 use baudet_app::AppState;
 use baudet_backend::scripted::{Script, ScriptedBackend};
@@ -70,7 +69,6 @@ fn run_turn(state: &Arc<AppState>, text: &str) {
     }
 }
 
-
 fn mentions_exact(state: &AppState, tekst: &str) -> usize {
     state.rows().iter().filter(|row| baudet_app::reducer::streamed_text(row) == tekst).count()
 }
@@ -84,8 +82,12 @@ fn given_chat_messages_when_an_answer_streams_and_is_reloaded_then_both_timestam
 
     let events = answer("tu_1", "Answer");
     state.apply(&events[0]);
-    let start_at = state.rows().iter().find(|item| item.kind() == ItemKind::AgentMessage)
-        .and_then(Item::message_timestamp).expect("new answer gets a timestamp");
+    let start_at = state
+        .rows()
+        .iter()
+        .find(|item| item.kind() == ItemKind::AgentMessage)
+        .and_then(Item::message_timestamp)
+        .expect("new answer gets a timestamp");
     for event in &events[1..] {
         state.apply(event);
     }
@@ -96,8 +98,7 @@ fn given_chat_messages_when_an_answer_streams_and_is_reloaded_then_both_timestam
     assert_eq!(state.persist(), None);
 
     let reopened = state.build_session().unwrap();
-    assert_eq!(reopened.items.iter().map(Item::message_timestamp).collect::<Vec<_>>(),
-        [Some(user_at), Some(start_at)]);
+    assert_eq!(reopened.items.iter().map(Item::message_timestamp).collect::<Vec<_>>(), [Some(user_at), Some(start_at)]);
 }
 
 #[test]
@@ -129,7 +130,6 @@ fn een_herstart_leest_niet_het_hele_verleden() {
     }
     let total = (turns * 2) as u64;
 
-
     let id = state.session_id();
     let reopened = AppState::new(Arc::new(ScriptedBackend::new(vec![])) as Arc<dyn Backend>, "systeem")
         .on_session(&root, &id, "model-van-hier", None)
@@ -154,7 +154,12 @@ fn een_herstart_leest_niet_het_hele_verleden() {
     }
     let (has_more_older, _, _) = reopened.paging();
     assert!(!has_more_older, "scrollen eindigt bij de allereerste rij, niet halverwege");
-    assert_eq!(reopened.rows().len() as u64, total, "elke rij één keer en de volledige lading: {} van {total}", reopened.rows().len());
+    assert_eq!(
+        reopened.rows().len() as u64,
+        total,
+        "elke rij één keer en de volledige lading: {} van {total}",
+        reopened.rows().len()
+    );
     let actual: Vec<_> = reopened.rows().iter().map(baudet_app::reducer::streamed_text).collect();
     let expected: Vec<_> =
         (1..=turns).flat_map(|index| [format!("vraag {index}"), format!("antwoord {index}")]).collect();
@@ -235,9 +240,7 @@ fn een_herstart_nummert_door_waar_het_gesprek_ophield() {
     run_turn(&state, "vraag een");
     let id = state.session_id();
 
-    let script = answer("tu_2", "het tweede antwoord")
-        .into_iter()
-        .fold(Script::new(), |s, event| s.event(event));
+    let script = answer("tu_2", "het tweede antwoord").into_iter().fold(Script::new(), |s, event| s.event(event));
     let reopened_backend = ScriptedBackend::new(vec![script]);
     let reopened = Arc::new(
         AppState::new(Arc::new(reopened_backend) as Arc<dyn Backend>, "systeem")
@@ -252,7 +255,10 @@ fn een_herstart_nummert_door_waar_het_gesprek_ophield() {
     let bodies: Vec<String> = rows.iter().map(baudet_app::reducer::streamed_text).collect();
     assert_eq!(bodies.len(), 4, "vraag een + antwoord een + vraag twee + antwoord twee: {bodies:?}");
     assert!(bodies.iter().any(|body| body == "vraag twee"), "de nieuwe vraag staat er: {bodies:?}");
-    assert!(bodies.iter().any(|body| body == "het tweede antwoord"), "het antwoord van de tweede beurt staat er: {bodies:?}");
+    assert!(
+        bodies.iter().any(|body| body == "het tweede antwoord"),
+        "het antwoord van de tweede beurt staat er: {bodies:?}"
+    );
     assert_eq!(mentions_exact(&reopened, "vraag een"), 1, "de oude vraag blijft één keer: {bodies:?}");
 }
 
@@ -269,15 +275,26 @@ fn count_lines_in(root: &std::path::Path, session_id: &str) -> usize {
 #[test]
 fn de_handvat_telling_is_de_schrijftelling() {
     let root = scratch("telling");
-    let (_, state) = persistent(&root, vec![answer("tu_1", "het eerste antwoord"), answer("tu_2", "het tweede antwoord")]);
+    let (_, state) =
+        persistent(&root, vec![answer("tu_1", "het eerste antwoord"), answer("tu_2", "het tweede antwoord")]);
     assert_eq!(state.disk_items(), Some(0), "een gesprek dat nog niets zei, staat met nul regels op schijf");
     run_turn(&state, "vraag een");
     let na_een = count_lines(&root);
-    assert_eq!(state.disk_items(), Some(na_een), "na één beurt: handvat {:#?} tegen schijf {na_een}", state.disk_items());
+    assert_eq!(
+        state.disk_items(),
+        Some(na_een),
+        "na één beurt: handvat {:#?} tegen schijf {na_een}",
+        state.disk_items()
+    );
     assert!(na_een > 0, "er moet iets op schijf staan, anders meet deze test niets");
     run_turn(&state, "vraag twee");
     let na_twee = count_lines(&root);
-    assert_eq!(state.disk_items(), Some(na_twee), "na twee beurten: handvat {:?} tegen schijf {na_twee}", state.disk_items());
+    assert_eq!(
+        state.disk_items(),
+        Some(na_twee),
+        "na twee beurten: handvat {:?} tegen schijf {na_twee}",
+        state.disk_items()
+    );
     assert!(na_twee > na_een, "de tweede beurt moet meer regels hebben achtergelaten");
 
     let (_, leads) = ledig_handvat();
@@ -331,13 +348,17 @@ fn compaction_commits_summary_with_retained_context_and_keeps_the_display_trail(
     run_turn(&state, "recent question");
     let id = state.session_id();
     let backend = Arc::new(ScriptedBackend::new(vec![answer("summary", "retained facts")
-        .into_iter().fold(Script::new(), |script, event| script.event(event))
+        .into_iter()
+        .fold(Script::new(), |script, event| script.event(event))
         .event(summary_terminal(Some("response.completed"), None))]));
     let state = AppState::new(backend.clone(), "system").on_session(&root, &id, "model", None).unwrap();
     state.set_request_choices(Some("chosen-model".into()), None, None);
     let before = state.rows();
     let plan = CompactionPlan { keep_recent: 2, max_chars: 4000, max_tokens: 1024 };
-    assert_eq!(state.compact(&plan).unwrap(), CompactionOutcome::Compacted { summary: "retained facts".into(), folded: 2 });
+    assert_eq!(
+        state.compact(&plan).unwrap(),
+        CompactionOutcome::Compacted { summary: "retained facts".into(), folded: 2 }
+    );
     let (request, _) = backend.last_request().unwrap();
     assert!(request.user_text.contains("old question"));
     assert!(!request.user_text.contains("recent question"));
@@ -346,7 +367,10 @@ fn compaction_commits_summary_with_retained_context_and_keeps_the_display_trail(
     assert_eq!(state.rows(), before);
     let reopened = state.build_session().unwrap();
     assert_eq!(reopened.summary.as_deref(), Some("retained facts"));
-    assert_eq!(reopened.messages.iter().map(|msg| msg.content.as_str()).collect::<Vec<_>>(), ["recent question", "recent answer"]);
+    assert_eq!(
+        reopened.messages.iter().map(|msg| msg.content.as_str()).collect::<Vec<_>>(),
+        ["recent question", "recent answer"]
+    );
     assert_eq!(reopened.items, before);
 
     let backend = Arc::new(ScriptedBackend::new(vec![]));
@@ -403,7 +427,8 @@ fn tool_turns_replay_long_history_or_stop_without_losing_the_request() {
     use std::sync::atomic::AtomicBool;
 
     let root = scratch("tool-context");
-    let (backend, state) = persistent(&root, vec![answer("tu_1", "Started"), answer("tu_2", "Reviewed\n[[BAUDET_DONE]]")]);
+    let (backend, state) =
+        persistent(&root, vec![answer("tu_1", "Started"), answer("tu_2", "Reviewed\n[[BAUDET_DONE]]")]);
     let original = format!("Review the project and report findings.\n{}", "original context ".repeat(3_500));
     run_turn(&state, &original);
     let mut project = Project::new("p-1".into(), "Fixture", 0);
@@ -417,13 +442,19 @@ fn tool_turns_replay_long_history_or_stop_without_losing_the_request() {
         ..Default::default()
     };
     let submit = |text, settings: &baudet_settings::Settings| {
-        state.run_tools(text, None, ToolTurn {
-            project: Some(&project),
-            settings,
-            servers: &mut McpServers::default(),
-            approval: Arc::new(|_| ApprovalDecision::Decline),
-            cancelled: Arc::new(AtomicBool::new(false)),
-        }).unwrap()
+        state
+            .run_tools(
+                text,
+                None,
+                ToolTurn {
+                    project: Some(&project),
+                    settings,
+                    servers: &mut McpServers::default(),
+                    approval: Arc::new(|_| ApprovalDecision::Decline),
+                    cancelled: Arc::new(AtomicBool::new(false)),
+                },
+            )
+            .unwrap()
     };
 
     submit("Continue the review", &settings);
@@ -452,25 +483,36 @@ fn given_an_unfinished_model_reply_when_the_retry_stalls_then_status_reports_it_
     let completed_reply = |turn, text| {
         let mut events = answer(turn, text);
         events.push(ThreadEvent::TurnCompleted {
-            thread_id: "th_1".into(), turn_id: turn.into(), response_id: None,
-            usage: None, final_event: Some("response.completed".into()), incomplete_reason: None,
+            thread_id: "th_1".into(),
+            turn_id: turn.into(),
+            response_id: None,
+            usage: None,
+            final_event: Some("response.completed".into()),
+            incomplete_reason: None,
         });
         events
     };
-    let (_, state) = persistent(&root, vec![
-        completed_reply("tu_1", "Ik lees het bestand."),
-        completed_reply("tu_2", "Ik ga het bestand zo lezen."),
-    ]);
+    let (_, state) = persistent(
+        &root,
+        vec![completed_reply("tu_1", "Ik lees het bestand."), completed_reply("tu_2", "Ik ga het bestand zo lezen.")],
+    );
     let mut project = Project::new("p-1".into(), "Fixture", 0);
     project.folder_path = Some(root.to_string_lossy().into_owned());
     project.permissions = Permissions::encode([FolderPermission::Read]);
 
-    let status = state.run_tools("Lees het bestand", None, ToolTurn {
-        project: Some(&project), settings: &baudet_settings::Settings::default(),
-        servers: &mut McpServers::default(),
-        approval: Arc::new(|_| ApprovalDecision::Decline),
-        cancelled: Arc::default(),
-    }).unwrap();
+    let status = state
+        .run_tools(
+            "Lees het bestand",
+            None,
+            ToolTurn {
+                project: Some(&project),
+                settings: &baudet_settings::Settings::default(),
+                servers: &mut McpServers::default(),
+                approval: Arc::new(|_| ApprovalDecision::Decline),
+                cancelled: Arc::default(),
+            },
+        )
+        .unwrap();
 
     assert_eq!(status.as_deref(), Some(baudet_tool::tool_loop::MISSING_COMPLETION));
     assert_eq!(mentions_exact(&state, "Ik lees het bestand."), 1);
@@ -490,18 +532,25 @@ fn auto_compact_keeps_a_running_tool_turn_and_persists_the_checkpoint() {
     let completed = |id: &str, text: &str| {
         let mut events = answer(id, text);
         events.push(ThreadEvent::TurnCompleted {
-            thread_id: "th_1".into(), turn_id: id.into(), response_id: None,
-            usage: None, final_event: Some("response.completed".into()), incomplete_reason: None,
+            thread_id: "th_1".into(),
+            turn_id: id.into(),
+            response_id: None,
+            usage: None,
+            final_event: Some("response.completed".into()),
+            incomplete_reason: None,
         });
         events
     };
     let root = scratch("automatic-compact");
-    let (backend, state) = persistent(&root, vec![
-        completed("tu_1", "Ready"),
-        completed("tu_2", r#"{"tool":"read_file","arguments":{"file":"example.txt"}}"#),
-        completed("tu_3", "Continue the review and report the findings from the file."),
-        completed("tu_4", "Review complete\n[[BAUDET_DONE]]"),
-    ]);
+    let (backend, state) = persistent(
+        &root,
+        vec![
+            completed("tu_1", "Ready"),
+            completed("tu_2", r#"{"tool":"read_file","arguments":{"file":"example.txt"}}"#),
+            completed("tu_3", "Continue the review and report the findings from the file."),
+            completed("tu_4", "Review complete\n[[BAUDET_DONE]]"),
+        ],
+    );
     run_turn(&state, &"previous research ".repeat(600));
     std::fs::write(root.join("example.txt"), "file observation ".repeat(600)).unwrap();
     let mut project = Project::new("p-1".into(), "Fixture", 0);
@@ -514,18 +563,30 @@ fn auto_compact_keeps_a_running_tool_turn_and_persists_the_checkpoint() {
         model: Some("unknown-fixture-model".into()),
         ..Default::default()
     };
-    assert_eq!(state.run_tools("Review the file", None, ToolTurn {
-        project: Some(&project), settings: &settings,
-        servers: &mut McpServers::default(),
-        approval: Arc::new(|_| ApprovalDecision::Decline),
-        cancelled: Arc::new(AtomicBool::new(false)),
-    }).unwrap(), None);
+    assert_eq!(
+        state
+            .run_tools(
+                "Review the file",
+                None,
+                ToolTurn {
+                    project: Some(&project),
+                    settings: &settings,
+                    servers: &mut McpServers::default(),
+                    approval: Arc::new(|_| ApprovalDecision::Decline),
+                    cancelled: Arc::new(AtomicBool::new(false)),
+                }
+            )
+            .unwrap(),
+        None
+    );
 
     assert_eq!(backend.turns_started(), 4);
     let (request, _) = backend.last_request().unwrap();
     assert!(request.system.contains("Continue the review and report the findings"));
     assert!(request.user_text.contains("file observation"));
-    assert!(baudet_backend::protocol::wire_history(&request.history).iter().any(|msg| msg.content == "Review the file"));
+    assert!(baudet_backend::protocol::wire_history(&request.history)
+        .iter()
+        .any(|msg| msg.content == "Review the file"));
     assert!(request.previous_response_id.is_none());
     let rows = state.rows();
     assert_eq!(rows.iter().filter(|item| matches!(item, Item::ToolCall(_))).count(), 1);
@@ -545,7 +606,10 @@ fn auto_compact_retries_plain_chat_after_an_unknown_window_rejects_the_request()
     use std::sync::atomic::AtomicBool;
 
     let terminal = |turn_id: &str, failure: Option<&str>| ThreadEvent::TurnCompleted {
-        thread_id: "th_1".into(), turn_id: turn_id.into(), response_id: None, usage: None,
+        thread_id: "th_1".into(),
+        turn_id: turn_id.into(),
+        response_id: None,
+        usage: None,
         final_event: Some(if failure.is_some() { "response.failed" } else { "response.completed" }.into()),
         incomplete_reason: failure.map(str::to_owned),
     };
@@ -554,23 +618,29 @@ fn auto_compact_retries_plain_chat_after_an_unknown_window_rejects_the_request()
     summary.push(terminal("tu_3", None));
     let mut resumed = answer("tu_4", "Continuing the review.");
     resumed.push(terminal("tu_4", None));
-    let (backend, state) = persistent(&root, vec![
-        answer("tu_1", "Ready"),
-        vec![terminal("tu_2", Some("context_length_exceeded"))],
-        summary,
-        resumed,
-    ]);
+    let (backend, state) = persistent(
+        &root,
+        vec![answer("tu_1", "Ready"), vec![terminal("tu_2", Some("context_length_exceeded"))], summary, resumed],
+    );
     run_turn(&state, "Start a project review.");
     let settings = baudet_settings::Settings {
         context_strategy: ContextStrategy::AutoCompact,
         model: Some("unknown-fixture-model".into()),
         ..Default::default()
     };
-    let result = state.run_auto_chat("Continue", None, ToolTurn {
-        project: None, settings: &settings, servers: &mut McpServers::default(),
-        approval: Arc::new(|_| ApprovalDecision::Decline),
-        cancelled: Arc::new(AtomicBool::new(false)),
-    }).unwrap();
+    let result = state
+        .run_auto_chat(
+            "Continue",
+            None,
+            ToolTurn {
+                project: None,
+                settings: &settings,
+                servers: &mut McpServers::default(),
+                approval: Arc::new(|_| ApprovalDecision::Decline),
+                cancelled: Arc::new(AtomicBool::new(false)),
+            },
+        )
+        .unwrap();
     let (request, _) = backend.last_request().unwrap();
     assert_eq!(backend.turns_started(), 4);
     assert_eq!(request.user_text, "Continue");
@@ -600,10 +670,15 @@ fn stopping_during_auto_compaction_cancels_the_summary_and_keeps_history() {
             let (tx, rx) = mpsc::unbounded_channel();
             self.started.send(()).unwrap();
             let cancelled = self.cancelled.clone();
-            Ok(TurnHandle::new("summary", rx, |_| {}, move || {
-                let _keep_open = &tx;
-                cancelled.store(true, Ordering::Relaxed);
-            }))
+            Ok(TurnHandle::new(
+                "summary",
+                rx,
+                |_| {},
+                move || {
+                    let _keep_open = &tx;
+                    cancelled.store(true, Ordering::Relaxed);
+                },
+            ))
         }
     }
 
@@ -625,10 +700,19 @@ fn stopping_during_auto_compaction_cancels_the_summary_and_keeps_history() {
         let thread_stop = stop.clone();
         let settings = &settings;
         let state = &state;
-        let runner = scope.spawn(move || state.run_auto_chat("Continue the review", None, ToolTurn {
-            project: None, settings, servers: &mut McpServers::default(),
-            approval: Arc::new(|_| ApprovalDecision::Decline), cancelled: thread_stop,
-        }));
+        let runner = scope.spawn(move || {
+            state.run_auto_chat(
+                "Continue the review",
+                None,
+                ToolTurn {
+                    project: None,
+                    settings,
+                    servers: &mut McpServers::default(),
+                    approval: Arc::new(|_| ApprovalDecision::Decline),
+                    cancelled: thread_stop,
+                },
+            )
+        });
         let started = started_rx.recv_timeout(std::time::Duration::from_secs(3));
         let showed_progress = state.is_auto_compacting();
         stop.store(true, Ordering::Relaxed);
@@ -658,34 +742,51 @@ fn plain_read_edit_and_command_calls_use_the_existing_tool_checks() {
     let completed = |turn: &str, text: &str| {
         let mut events = answer(turn, text);
         events.push(ThreadEvent::TurnCompleted {
-            thread_id: "th_1".into(), turn_id: turn.into(), response_id: None,
-            usage: None, final_event: Some("response.completed".into()), incomplete_reason: None,
+            thread_id: "th_1".into(),
+            turn_id: turn.into(),
+            response_id: None,
+            usage: None,
+            final_event: Some("response.completed".into()),
+            incomplete_reason: None,
         });
         events
     };
-    let (backend, state) = persistent(&root, vec![
-        completed("tu_1", read), completed("tu_2", edit), completed("tu_3", invalid_command), completed("tu_4", "Read it.\n[[BAUDET_DONE]]"),
-    ]);
+    let (backend, state) = persistent(
+        &root,
+        vec![
+            completed("tu_1", read),
+            completed("tu_2", edit),
+            completed("tu_3", invalid_command),
+            completed("tu_4", "Read it.\n[[BAUDET_DONE]]"),
+        ],
+    );
     std::fs::write(root.join("example.txt"), "known observation").unwrap();
     let mut project = Project::new("p-1".into(), "Fixture", 0);
     project.folder_path = Some(root.to_string_lossy().into_owned());
-    project.permissions = Permissions::encode([FolderPermission::Read, FolderPermission::Write, FolderPermission::Execute]);
+    project.permissions =
+        Permissions::encode([FolderPermission::Read, FolderPermission::Write, FolderPermission::Execute]);
     let settings = baudet_settings::Settings::default();
     let approved = Arc::new(AtomicBool::new(false));
     let seen = Arc::clone(&approved);
-    state.run_tools("Read and update the file", None, ToolTurn {
-        project: Some(&project),
-        settings: &settings,
-        servers: &mut McpServers::default(),
-        approval: Arc::new(move |request| match request {
-            ApprovalRequest::ApplyPatch { .. } => {
-                seen.store(true, Ordering::Relaxed);
-                ApprovalDecision::Accept
-            }
-            _ => ApprovalDecision::Decline,
-        }),
-        cancelled: Arc::new(AtomicBool::new(false)),
-    }).unwrap();
+    state
+        .run_tools(
+            "Read and update the file",
+            None,
+            ToolTurn {
+                project: Some(&project),
+                settings: &settings,
+                servers: &mut McpServers::default(),
+                approval: Arc::new(move |request| match request {
+                    ApprovalRequest::ApplyPatch { .. } => {
+                        seen.store(true, Ordering::Relaxed);
+                        ApprovalDecision::Accept
+                    }
+                    _ => ApprovalDecision::Decline,
+                }),
+                cancelled: Arc::new(AtomicBool::new(false)),
+            },
+        )
+        .unwrap();
     let (request, _) = backend.last_request().unwrap();
     let tools: serde_json::Value = serde_json::from_str(&request.tools.unwrap()).unwrap();
     let git = tools.as_array().unwrap().iter().find(|tool| tool["name"] == "git").unwrap();
@@ -696,7 +797,10 @@ fn plain_read_edit_and_command_calls_use_the_existing_tool_checks() {
     assert!(state.rows().iter().any(|item| matches!(item, Item::CommandExecution(command)
         if command.status == ItemStatus::Failed && command.output.contains("needs a command argument"))));
     assert_eq!(state.live_turns(), 0);
-    assert!(state.rows().iter().any(|item| matches!(item, Item::ToolCall(call) if call.output.contains("known observation"))));
+    assert!(state
+        .rows()
+        .iter()
+        .any(|item| matches!(item, Item::ToolCall(call) if call.output.contains("known observation"))));
     assert_eq!(mentions_exact(&state, "Read it."), 1);
     assert_eq!(state.persist(), None);
     let reopened = state.build_session().unwrap();
@@ -729,20 +833,40 @@ fn plain_git_calls_reach_approval_before_staging_and_committing() {
     git(&["commit", "-qm", "Baseline"]);
     std::fs::write(repo.join("README.md"), "Updated README\n").unwrap();
 
-    let add = concat!("Ik ga de README.md toevoegen aan de staging area met de interne git tool.\n\n",
-        r#"{"tool": "git", "arguments": {"command": "add", "args": ["README.md"]}}"#);
-    let commit = concat!("Ik ga de wijzigingen committen met de interne git tool.\n\n",
-        r#"{"tool": "git", "arguments": {"command": "commit", "message": "docs: update README.md"}}"#);
-    let scripts = [add, "Git result\n[[BAUDET_DONE]]", add, "Git result\n[[BAUDET_DONE]]", commit, "Git result\n[[BAUDET_DONE]]", commit, "Git result\n[[BAUDET_DONE]]"]
-        .into_iter().enumerate().map(|(index, text)| {
-            let id = format!("tu_{index}");
-            let mut events = answer(&id, text);
-            events.push(ThreadEvent::TurnCompleted {
-                thread_id: "th_1".into(), turn_id: id, response_id: None, usage: None,
-                final_event: Some("response.completed".into()), incomplete_reason: None,
-            });
-            events
-        }).collect();
+    let add = concat!(
+        "Ik ga de README.md toevoegen aan de staging area met de interne git tool.\n\n",
+        r#"{"tool": "git", "arguments": {"command": "add", "args": ["README.md"]}}"#
+    );
+    let commit = concat!(
+        "Ik ga de wijzigingen committen met de interne git tool.\n\n",
+        r#"{"tool": "git", "arguments": {"command": "commit", "message": "docs: update README.md"}}"#
+    );
+    let scripts = [
+        add,
+        "Git result\n[[BAUDET_DONE]]",
+        add,
+        "Git result\n[[BAUDET_DONE]]",
+        commit,
+        "Git result\n[[BAUDET_DONE]]",
+        commit,
+        "Git result\n[[BAUDET_DONE]]",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, text)| {
+        let id = format!("tu_{index}");
+        let mut events = answer(&id, text);
+        events.push(ThreadEvent::TurnCompleted {
+            thread_id: "th_1".into(),
+            turn_id: id,
+            response_id: None,
+            usage: None,
+            final_event: Some("response.completed".into()),
+            incomplete_reason: None,
+        });
+        events
+    })
+    .collect();
     let (_, state) = persistent(&root, scripts);
     let mut project = Project::new("p-1".into(), "Fixture", 0);
     project.folder_path = Some(repo.to_string_lossy().into_owned());
@@ -757,16 +881,22 @@ fn plain_git_calls_reach_approval_before_staging_and_committing() {
     ] {
         let approvals = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&approvals);
-        state.run_tools(prompt, None, ToolTurn {
-            project: Some(&project),
-            settings: &settings,
-            servers: &mut McpServers::default(),
-            approval: Arc::new(move |request| {
-                seen.lock().unwrap().push(request);
-                decision.clone()
-            }),
-            cancelled: Arc::new(AtomicBool::new(false)),
-        }).unwrap();
+        state
+            .run_tools(
+                prompt,
+                None,
+                ToolTurn {
+                    project: Some(&project),
+                    settings: &settings,
+                    servers: &mut McpServers::default(),
+                    approval: Arc::new(move |request| {
+                        seen.lock().unwrap().push(request);
+                        decision
+                    }),
+                    cancelled: Arc::new(AtomicBool::new(false)),
+                },
+            )
+            .unwrap();
         assert!(matches!(&approvals.lock().unwrap()[..], [ApprovalRequest::RunCommand {
             command, cwd: Some(cwd), always_key: Some(_), ..
         }] if command.starts_with(&format!("git {verb} ")) && cwd == &repo.to_string_lossy()));
@@ -834,25 +964,37 @@ fn mcp_is_advertised_and_approved_without_project_write_access() {
         events
     };
     for (name, project) in [("read-only", Some(&project)), ("unassigned", None)] {
-        let (backend, state) = persistent(&root.join(name), vec![completed("tu_1", call), completed("tu_2", "Done.\n[[BAUDET_DONE]]")]);
+        let (backend, state) =
+            persistent(&root.join(name), vec![completed("tu_1", call), completed("tu_2", "Done.\n[[BAUDET_DONE]]")]);
         let approved = Arc::new(AtomicBool::new(false));
         let seen = Arc::clone(&approved);
         assert!(AppState::tools_active(&settings, project));
-        state.run_tools("Call echo", None, ToolTurn {
-            project,
-            settings: &settings,
-            servers: &mut McpServers::default(),
-            approval: Arc::new(move |request| match request {
-                ApprovalRequest::McpTool { server_id, tool, .. } if server_id == "fixture" && tool == "echo" => {
-                    seen.store(true, Ordering::Relaxed);
-                    ApprovalDecision::Accept
-                }
-                _ => ApprovalDecision::Decline,
-            }),
-            cancelled: Arc::new(AtomicBool::new(false)),
-        }).unwrap();
+        state
+            .run_tools(
+                "Call echo",
+                None,
+                ToolTurn {
+                    project,
+                    settings: &settings,
+                    servers: &mut McpServers::default(),
+                    approval: Arc::new(move |request| match request {
+                        ApprovalRequest::McpTool { server_id, tool, .. }
+                            if server_id == "fixture" && tool == "echo" =>
+                        {
+                            seen.store(true, Ordering::Relaxed);
+                            ApprovalDecision::Accept
+                        }
+                        _ => ApprovalDecision::Decline,
+                    }),
+                    cancelled: Arc::new(AtomicBool::new(false)),
+                },
+            )
+            .unwrap();
         assert!(approved.load(Ordering::Relaxed));
-        assert!(state.rows().iter().any(|item| matches!(item, Item::ToolCall(call) if call.output.contains("fixture observation"))));
+        assert!(state
+            .rows()
+            .iter()
+            .any(|item| matches!(item, Item::ToolCall(call) if call.output.contains("fixture observation"))));
         let (request, _) = backend.last_request().unwrap();
         let tools: serde_json::Value = serde_json::from_str(&request.tools.unwrap()).unwrap();
         let names: Vec<_> = tools.as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();

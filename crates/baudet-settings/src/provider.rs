@@ -1,4 +1,3 @@
-
 use crate::config::Settings;
 use serde::Deserialize;
 use std::time::Duration;

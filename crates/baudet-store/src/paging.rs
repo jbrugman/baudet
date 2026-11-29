@@ -1,4 +1,3 @@
-
 use baudet_core::Item;
 
 pub type Stored<T> = (u64, T);

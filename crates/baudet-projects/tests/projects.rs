@@ -1,4 +1,3 @@
-
 use baudet_core::Msg;
 use baudet_projects::{Catalog, FolderPermission, Permissions};
 use std::fs;

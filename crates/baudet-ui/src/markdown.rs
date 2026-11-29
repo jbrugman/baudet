@@ -16,13 +16,21 @@ pub fn show(ui: &mut Ui, text: &str, wrap: bool) {
             match event {
                 Event::Start(Tag::Table(columns)) => {
                     show_prose(ui, &text[remaining..range.start], &format, &code, strong, wrap);
-                    show_table(ui, columns.len(), &format, &code, events.by_ref()
-                        .map(|(event, _)| event)
-                        .take_while(|event| !matches!(event, Event::End(TagEnd::Table))));
+                    show_table(
+                        ui,
+                        columns.len(),
+                        &format,
+                        &code,
+                        events
+                            .by_ref()
+                            .map(|(event, _)| event)
+                            .take_while(|event| !matches!(event, Event::End(TagEnd::Table))),
+                    );
                     remaining = range.end;
                 }
                 Event::Start(Tag::CodeBlock(_)) if crate::svg_preview::block(&text[range.clone()]).is_some() => {
-                    let code_text: String = events.by_ref()
+                    let code_text: String = events
+                        .by_ref()
                         .take_while(|(event, _)| !matches!(event, Event::End(TagEnd::CodeBlock)))
                         .fold(String::new(), |mut code, (event, _)| {
                             if let Event::Text(text) = event {
@@ -39,8 +47,9 @@ pub fn show(ui: &mut Ui, text: &str, wrap: bool) {
                     show_code(ui, &text[range.clone()], wrap);
                     remaining = range.end;
                 }
-                Event::InlineHtml(html) if html.starts_with("<svg")
-                    && text[..range.start].rsplit('\n').next().is_some_and(|line| line.trim().is_empty()) =>
+                Event::InlineHtml(html)
+                    if html.starts_with("<svg")
+                        && text[..range.start].rsplit('\n').next().is_some_and(|line| line.trim().is_empty()) =>
                 {
                     if let Some(("", svg, _)) = crate::svg_preview::block(&text[range.start..]) {
                         show_prose(ui, &text[remaining..range.start], &format, &code, strong, wrap);
@@ -89,8 +98,12 @@ fn show_table<'a>(
     let spacing = ui.spacing().item_spacing;
     let cell_width = ((ui.available_width() + spacing.x) / columns as f32 - spacing.x).max(1.0);
     let strong = ui.visuals().strong_text_color();
-    egui::Grid::new(ui.next_auto_id()).num_columns(columns)
-        .min_col_width(cell_width).max_col_width(cell_width).striped(true).show(ui, |ui| {
+    egui::Grid::new(ui.next_auto_id())
+        .num_columns(columns)
+        .min_col_width(cell_width)
+        .max_col_width(cell_width)
+        .striped(true)
+        .show(ui, |ui| {
             let mut cell = LayoutJob::default();
             let mut header = false;
             let mut bold = false;
@@ -222,10 +235,14 @@ mod tests {
         };
         paint();
         let output = paint();
-        let labels: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) => Some(text),
-            _ => None,
-        }).collect();
+        let labels: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text),
+                _ => None,
+            })
+            .collect();
         for expected in ["Aspect", "First", "Second", "Structure", "tool_gate and events", "app | model"] {
             assert!(labels.iter().any(|text| text.galley.text() == expected), "missing table cell {expected}");
         }
@@ -242,9 +259,11 @@ mod tests {
         let message = format!("```text\n{source}\n```");
         let ctx = egui::Context::default();
         let output = ctx.run_ui(egui::RawInput::default(), |ui| show(ui, &message, true));
-        let literal = output.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::Shape::Text(text) if text.galley.text().trim() == source
-        ));
+        let literal = output.shapes.iter().any(|shape| {
+            matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.text().trim() == source
+            )
+        });
         output.drop_without_applying_deltas();
         assert!(literal);
     }
@@ -254,10 +273,14 @@ mod tests {
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg"><svg><rect width="5" height="5"/></svg></svg>"#;
         let ctx = egui::Context::default();
         let output = ctx.run_ui(egui::RawInput::default(), |ui| show(ui, svg, true));
-        let labels: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) => Some(text.galley.text()),
-            _ => None,
-        }).collect();
+        let labels: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .collect();
         assert!(labels.contains(&"Image"));
         assert!(labels.contains(&svg));
         output.drop_without_applying_deltas();
@@ -274,27 +297,43 @@ mod tests {
             output
         };
         let initial = paint(Vec::new());
-        let shows_source = |output: &egui::FullOutput| output.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::Shape::Text(text) if text.galley.text() == svg
-        ));
+        let shows_source = |output: &egui::FullOutput| {
+            output.shapes.iter().any(|shape| {
+                matches!(&shape.shape,
+                    egui::Shape::Text(text) if text.galley.text() == svg
+                )
+            })
+        };
         assert!(shows_source(&initial));
-        let image = initial.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == "Image" => Some(text.visual_bounding_rect().center()),
-            _ => None,
-        }).expect("Image control above the SVG");
+        let image = initial
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Image" => Some(text.visual_bounding_rect().center()),
+                _ => None,
+            })
+            .expect("Image control above the SVG");
         for pressed in [true, false] {
-            paint(vec![egui::Event::PointerMoved(image), egui::Event::PointerButton {
-                pos: image, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
-            }]);
+            paint(vec![
+                egui::Event::PointerMoved(image),
+                egui::Event::PointerButton {
+                    pos: image,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
         }
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
         loop {
             let preview = paint(Vec::new());
             assert!(!shows_source(&preview));
             let primitives = ctx.tessellate(preview.shapes, preview.pixels_per_point);
-            if primitives.iter().any(|primitive| matches!(&primitive.primitive,
-                egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id != egui::TextureId::default()
-            )) {
+            if primitives.iter().any(|primitive| {
+                matches!(&primitive.primitive,
+                    egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id != egui::TextureId::default()
+                )
+            }) {
                 break;
             }
             assert!(std::time::Instant::now() < deadline, "the SVG preview finished rendering");

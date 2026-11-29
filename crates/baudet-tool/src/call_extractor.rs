@@ -1,4 +1,3 @@
-
 use crate::tool::{ToolCall, ToolRegistry};
 use crate::turn_source::{CallExtractor, FENCE_TAG};
 use baudet_core::protocol::Turn;
@@ -105,16 +104,22 @@ pub fn protocol_for(enabled: &[&str], extra: &[ExtraTool], git_writes: bool) -> 
         }
     }
     let mut out = String::new();
-    out.push_str("You can act on the project only through the tools below, and only with the exact format shown. The only tools available to you are: ");
-    let named: Vec<String> = advertised.iter().map(|name| format!("\"{name}\"")).chain(extra.iter().map(|tool| format!("\"{}\"", tool.name))).collect();
+    out.push_str("You can act on the project only through the tools below. The only tools available to you are: ");
+    let named: Vec<String> = advertised
+        .iter()
+        .map(|name| format!("\"{name}\""))
+        .chain(extra.iter().map(|tool| format!("\"{}\"", tool.name)))
+        .collect();
     out.push_str(&named.join(", "));
-    out.push_str(". Do not describe a tool call or a patch in prose, and never invent another tool name or markup. To act, emit one fenced block tagged ");
+    out.push_str(". Do not describe a tool call or a patch in prose, and never invent another tool name or markup. Call tools using the API's native function calling when available. Use the examples below for tool names and arguments. If native function calling is unavailable, emit one fenced block tagged ");
     out.push_str(FENCE_TAG);
     out.push_str(" that contains a single JSON object, one object per call.\n\n");
 
     if can_read {
         out.push_str("Read a file before you change it or reason about it, so you work from the current text:\n");
-        out.push_str("```baudet-tool\n{\"tool\": \"read_file\", \"arguments\": {\"file\": \"relative/path\"}}\n```\n\n");
+        out.push_str(
+            "```baudet-tool\n{\"tool\": \"read_file\", \"arguments\": {\"file\": \"relative/path\"}}\n```\n\n",
+        );
     }
 
     if can_edit {
@@ -122,20 +127,28 @@ pub fn protocol_for(enabled: &[&str], extra: &[ExtraTool], git_writes: bool) -> 
         out.push_str("```baudet-tool\n{\"tool\": \"edit_file\", \"arguments\": {\"file\": \"relative/path\", \"edits\": [{\"old_text\": \"...\", \"new_text\": \"...\"}]}}\n```\n\n");
     }
     if can_run {
-        out.push_str("Run a shell command in the project folder. The project settings determine whether approval is required.\n");
-        out.push_str("```baudet-tool\n{\"tool\": \"run_command\", \"arguments\": {\"command\": \"mvn -B test\"}}\n```\n\n");
+        out.push_str(
+            "Run a shell command in the project folder. The project settings determine whether approval is required.\n",
+        );
+        out.push_str(
+            "```baudet-tool\n{\"tool\": \"run_command\", \"arguments\": {\"command\": \"mvn -B test\"}}\n```\n\n",
+        );
     }
     if can_git {
         out.push_str("Use the git tool for repository operations. Inspect with status, diff or log:\n");
         out.push_str("```baudet-tool\n{\"tool\": \"git\", \"arguments\": {\"command\": \"status\"}}\n```\n");
         if git_writes {
-            out.push_str("Git writes require approval. Stage and commit with separate calls, waiting for each result:\n");
+            out.push_str(
+                "Git writes require approval. Stage and commit with separate calls, waiting for each result:\n",
+            );
             out.push_str("```baudet-tool\n{\"tool\": \"git\", \"arguments\": {\"command\": \"add\", \"args\": [\"relative/path\"]}}\n```\n");
             out.push_str("```baudet-tool\n{\"tool\": \"git\", \"arguments\": {\"command\": \"commit\", \"message\": \"Commit message\"}}\n```\n");
         } else {
             out.push_str("Git writes are disabled without Read and Write permissions for this project folder.\n");
         }
-        out.push_str("Use the git tool for its supported operations, and do not perform Git writes through the shell.\n\n");
+        out.push_str(
+            "Use the git tool for its supported operations, and do not perform Git writes through the shell.\n\n",
+        );
     }
 
     for tool in extra {
@@ -389,8 +402,12 @@ mod tests {
         let edit_without_read = protocol_for(&["edit_file"], &[], false);
         assert!(edit_without_read.contains("\"edit_file\""), "aanwezig blijft aangeboden: {edit_without_read}");
         assert!(!edit_without_read.contains("\"read_file\""), "afwezig blijft verzwegen: {edit_without_read}");
-        assert!(!edit_without_read.contains("old_text from the text it returned"), "geen advies over een afwezige tool");
-        assert!(edit_without_read.contains("On ok true from edit_file, either answer or make the next call you still need."));
+        assert!(
+            !edit_without_read.contains("old_text from the text it returned"),
+            "geen advies over een afwezige tool"
+        );
+        assert!(edit_without_read
+            .contains("On ok true from edit_file, either answer or make the next call you still need."));
 
         let empty = protocol_for(&[], &[], false);
         for tool in ["read_file", "edit_file", "run_command", "git"] {

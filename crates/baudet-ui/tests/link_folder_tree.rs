@@ -1,4 +1,3 @@
-
 use baudet_i18n::{Language, Texts};
 use baudet_ui::sidebar::{Selection, SidebarModel};
 use baudet_ui::{root_ui_id, TranscriptApp, SIDEBAR_ADD};

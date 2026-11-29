@@ -1,4 +1,3 @@
-
 use baudet_core::{Item, ItemKind, ItemStatus, PlanEntry, PlanEntryStatus, PlanItem};
 use baudet_ui::Row;
 

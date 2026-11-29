@@ -1,4 +1,3 @@
-
 fn main() -> eframe::Result {
     match Startup::from_env() {
         Ok(startup) => baudet_ui::run_from(startup),

@@ -1,4 +1,3 @@
-
 use baudet_i18n::{Key, Language, Texts};
 
 static TAAL_SLOT: std::sync::Mutex<()> = std::sync::Mutex::new(());

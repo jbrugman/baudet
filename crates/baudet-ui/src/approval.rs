@@ -48,9 +48,11 @@ impl Approvals {
     pub fn show(&self, ui: &mut egui::Ui) -> Option<SavedGrant> {
         let request = self.0.lock().unwrap().as_ref()?.0.clone();
         let (title, detail, grant) = match request.as_ref() {
-            ApprovalRequest::McpTool { server_id, tool, arguments } => {
-                (Texts::fmt(Key::ApprovalMcpHeading, &[server_id, tool]), arguments.clone(), Some(SavedGrant::Mcp(server_id.clone())))
-            }
+            ApprovalRequest::McpTool { server_id, tool, arguments } => (
+                Texts::fmt(Key::ApprovalMcpHeading, &[server_id, tool]),
+                arguments.clone(),
+                Some(SavedGrant::Mcp(server_id.clone())),
+            ),
             ApprovalRequest::RunCommand { command, cwd, timeout_seconds, always_key } => (
                 Texts::get(Key::RunReviewTitle).to_owned(),
                 format!(
@@ -67,30 +69,33 @@ impl Approvals {
                 None,
             ),
         };
-        let decision = egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.strong(title);
-            egui::ScrollArea::both().max_height(42.0).min_scrolled_height(0.0).show(ui, |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(detail).monospace()).selectable(true));
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
-                let allow = if matches!(request.as_ref(), ApprovalRequest::ApplyPatch { .. }) {
-                    Key::ApplyPatch
-                } else {
-                    Key::AllowOnce
-                };
-                let once = ui.button(Texts::get(allow)).clicked();
-                let always = grant.is_some() && ui.button(Texts::get(Key::AlwaysAllow)).clicked();
-                let deny = ui.button(Texts::get(Key::DenyButton)).clicked();
-                if once {
-                    Some(ApprovalDecision::Accept)
-                } else if always {
-                    Some(ApprovalDecision::AcceptForSession)
-                } else {
-                    deny.then_some(ApprovalDecision::Decline)
-                }
-            }).inner
-        }).inner?;
+        let decision = egui::Frame::group(ui.style())
+            .show(ui, |ui| {
+                ui.strong(title);
+                egui::ScrollArea::both().max_height(42.0).min_scrolled_height(0.0).show(ui, |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(detail).monospace()).selectable(true));
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
+                    let allow = if matches!(request.as_ref(), ApprovalRequest::ApplyPatch { .. }) {
+                        Key::ApplyPatch
+                    } else {
+                        Key::AllowOnce
+                    };
+                    let once = ui.button(Texts::get(allow)).clicked();
+                    let always = grant.is_some() && ui.button(Texts::get(Key::AlwaysAllow)).clicked();
+                    let deny = ui.button(Texts::get(Key::DenyButton)).clicked();
+                    if once {
+                        Some(ApprovalDecision::Accept)
+                    } else if always {
+                        Some(ApprovalDecision::AcceptForSession)
+                    } else {
+                        deny.then_some(ApprovalDecision::Decline)
+                    }
+                })
+                .inner
+            })
+            .inner?;
         self.take_if_current(&request)?.send(decision).ok()?;
         (decision == ApprovalDecision::AcceptForSession).then_some(grant).flatten()
     }

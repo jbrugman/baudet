@@ -1,4 +1,3 @@
-
 use crate::command_signature;
 use crate::git_command::{self, GitWrites};
 #[cfg(target_os = "macos")]
@@ -36,9 +35,9 @@ impl GitTool {
             Err(reason) => return Some(fail(reason)),
         };
         for call in &calls {
-            if let Some(reason) = git_command::check_allowed(
-                &call.command, &call.args, self.writes, call.message.as_deref(),
-            ) {
+            if let Some(reason) =
+                git_command::check_allowed(&call.command, &call.args, self.writes, call.message.as_deref())
+            {
                 return Some(ToolResult::fail(reason));
             }
         }
@@ -85,11 +84,10 @@ pub(crate) fn shell_git_calls(command: &str) -> Option<Result<Vec<ShellGitCall>,
         match (quote, ch) {
             (Some('\''), '\'') | (Some('"'), '"') => quote = None,
             (Some('\''), _) => {}
-            (_, '\\') => {
-                if chars.next().is_none_or(|(_, next)| next == '\n' || next == '\r') {
-                    literal = false;
-                }
+            (_, '\\') if chars.next().is_none_or(|(_, next)| next == '\n' || next == '\r') => {
+                literal = false;
             }
+            (_, '\\') => {}
             (_, '$' | '`') => literal = false,
             (Some(_), _) => {}
             (None, '\'' | '"') => quote = Some(ch),
@@ -116,30 +114,35 @@ pub(crate) fn shell_git_calls(command: &str) -> Option<Result<Vec<ShellGitCall>,
     if !literal || quote.is_some() {
         return Some(Err(UNSUPPORTED));
     }
-    Some(parts.into_iter().map(|part| {
-        let words = shlex::split(part).ok_or(UNSUPPORTED)?;
-        let [program, verb, args @ ..] = words.as_slice() else { return Err(UNSUPPORTED) };
-        if !git_program(program) {
-            return Err(UNSUPPORTED);
-        }
-        let (verb, args, message) = match (verb.as_str(), args) {
-            ("commit", [flag, message]) if matches!(flag.as_str(), "-m" | "--message") => {
-                ("commit", &[][..], Some(message.clone()))
-            }
-            ("commit", [message]) if message.starts_with("--message=") => {
-                ("commit", &[][..], Some(message["--message=".len()..].to_owned()))
-            }
-            ("commit", _) => return Err("use git commit -m with one literal message, or call the git tool."),
-            ("diff", [flag, rest @ ..]) if matches!(flag.as_str(), "--staged" | "--cached") => {
-                ("diff_staged", rest, None)
-            }
-            ("add", [flag, rest @ ..]) if flag == "--" => ("add", rest, None),
-            ("ls-files", args) => ("ls_files", args, None),
-            ("rev-parse", args) => ("rev_parse", args, None),
-            (verb, args) => (verb, args, None),
-        };
-        Ok(ShellGitCall { command: verb.into(), args: args.to_vec(), message })
-    }).collect())
+    Some(
+        parts
+            .into_iter()
+            .map(|part| {
+                let words = shlex::split(part).ok_or(UNSUPPORTED)?;
+                let [program, verb, args @ ..] = words.as_slice() else { return Err(UNSUPPORTED) };
+                if !git_program(program) {
+                    return Err(UNSUPPORTED);
+                }
+                let (verb, args, message) = match (verb.as_str(), args) {
+                    ("commit", [flag, message]) if matches!(flag.as_str(), "-m" | "--message") => {
+                        ("commit", &[][..], Some(message.clone()))
+                    }
+                    ("commit", [message]) if message.starts_with("--message=") => {
+                        ("commit", &[][..], Some(message["--message=".len()..].to_owned()))
+                    }
+                    ("commit", _) => return Err("use git commit -m with one literal message, or call the git tool."),
+                    ("diff", [flag, rest @ ..]) if matches!(flag.as_str(), "--staged" | "--cached") => {
+                        ("diff_staged", rest, None)
+                    }
+                    ("add", [flag, rest @ ..]) if flag == "--" => ("add", rest, None),
+                    ("ls-files", args) => ("ls_files", args, None),
+                    ("rev-parse", args) => ("rev_parse", args, None),
+                    (verb, args) => (verb, args, None),
+                };
+                Ok(ShellGitCall { command: verb.into(), args: args.to_vec(), message })
+            })
+            .collect(),
+    )
 }
 
 impl Tool for GitTool {
@@ -275,29 +278,31 @@ impl Tool for GitTool {
             return fail("could not create a private Git workspace temp folder");
         };
         #[cfg(target_os = "macos")]
-        let program = match ProcessRunner::run(&["/usr/bin/xcrun", "--find", "git"], temp.path(), Duration::from_secs(5)) {
-            Ok(result) if result.exit_code == Some(0) && std::path::Path::new(result.stdout.text.trim()).is_absolute() => {
-                result.stdout.text.trim().to_owned()
-            }
-            _ => return fail("could not locate the macOS Git executable"),
-        };
+        let program =
+            match ProcessRunner::run(&["/usr/bin/xcrun", "--find", "git"], temp.path(), Duration::from_secs(5)) {
+                Ok(result)
+                    if result.exit_code == Some(0) && std::path::Path::new(result.stdout.text.trim()).is_absolute() =>
+                {
+                    result.stdout.text.trim().to_owned()
+                }
+                _ => return fail("could not locate the macOS Git executable"),
+            };
+        #[cfg(target_os = "macos")]
+        let program = program.as_str();
         #[cfg(not(any(target_os = "macos", windows)))]
         let program = "/usr/bin/git";
         #[cfg(windows)]
         let Some(program) = windows_git_program() else {
             return fail("could not locate Git for Windows in Program Files");
         };
-        let identity = if command == "commit" {
-            baudet_core::context::git_commit_identity(&root_for_run)
-        } else {
-            Vec::new()
-        };
+        let identity =
+            if command == "commit" { baudet_core::context::git_commit_identity(&root_for_run) } else { Vec::new() };
         #[cfg(windows)]
         let program_string = program.to_string_lossy();
         #[cfg(windows)]
         let mut sandbox_argv = vec![program_string.as_ref(), "-c", "core.hooksPath=NUL"];
         #[cfg(not(windows))]
-        let mut sandbox_argv = vec![program.as_ref()];
+        let mut sandbox_argv = vec![program];
         for field in &identity {
             sandbox_argv.extend(["-c", field.as_str()]);
         }
@@ -305,13 +310,21 @@ impl Tool for GitTool {
         sandbox_argv.extend(argv[3..].iter().map(String::as_str));
         #[cfg(not(windows))]
         let run = crate::execute_tool::run_sandboxed(
-            &sandbox_argv, &root_for_run, temp.path(), TIMEOUT_SECONDS, true, writable, |command| {
+            &sandbox_argv,
+            &root_for_run,
+            temp.path(),
+            TIMEOUT_SECONDS,
+            true,
+            writable,
+            |command| {
                 command.env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_OPTIONAL_LOCKS", "0");
             },
         );
         #[cfg(windows)]
         let run = crate::windows_appcontainer::run_project(
-            &root_for_run, writable, &program,
+            &root_for_run,
+            writable,
+            &program,
             &sandbox_argv.iter().map(|argument| windows_quote(argument)).collect::<Vec<_>>().join(" "),
             (TIMEOUT_SECONDS * 1000) as u32,
         );
@@ -338,7 +351,9 @@ impl Tool for GitTool {
 
 fn execute_network(command: &str, arguments: &[String], writes: GitWrites, ctx: &ToolContext) -> ToolResult {
     use baudet_core::context::git_network_destination;
-    use baudet_core::git_network_transport::{CredentialConfig, resolve_ssh_config, run_staged, validate_branch};
+    use baudet_core::git_network_transport::{
+        record_verified_push, resolve_ssh_config, run_staged, validate_branch, CredentialConfig,
+    };
 
     if !ctx.read_granted || !ctx.write_granted || !ctx.exec_granted {
         return fail("pull and push require project Read, Write and Execute rights");
@@ -358,8 +373,8 @@ fn execute_network(command: &str, arguments: &[String], writes: GitWrites, ctx: 
         validate_branch(branch)?;
         let push = command == "push";
         let destination = git_network_destination(&root, remote, push)?;
-        let ssh_config = (destination.url.scheme() == "ssh")
-            .then(|| resolve_ssh_config(&destination, &root)).transpose()?;
+        let ssh_config =
+            (destination.url.scheme() == "ssh").then(|| resolve_ssh_config(&destination, &root)).transpose()?;
         let resolved = ssh_config.as_ref().map_or(&destination, |config| &config.destination);
         let summary = format!("git {command} {branch} via {}", resolved.address);
         let root_label = root.to_string_lossy();
@@ -375,7 +390,9 @@ fn execute_network(command: &str, arguments: &[String], writes: GitWrites, ctx: 
         } else {
             (None, Some(crate::windows_workspace::Workspace::stage(&root)?))
         };
-        let staging_path = push_copy.as_ref().map(tempfile::TempDir::path)
+        let staging_path = push_copy
+            .as_ref()
+            .map(tempfile::TempDir::path)
             .or_else(|| pull_workspace.as_ref().map(crate::windows_workspace::Workspace::path))
             .ok_or("missing Git staging directory")?;
         if git_network_destination(staging_path, remote, push)? != destination {
@@ -385,11 +402,13 @@ fn execute_network(command: &str, arguments: &[String], writes: GitWrites, ctx: 
             Some(file) => {
                 let file = std::path::PathBuf::from(file);
                 if !file.is_absolute() || file.canonicalize()?.starts_with(&root) {
-                    return Err("the Git authentication file must be outside the project and use an absolute path".into());
+                    return Err(
+                        "the Git authentication file must be outside the project and use an absolute path".into()
+                    );
                 }
                 let data = std::fs::read(file)?;
-                let mut entries: std::collections::BTreeMap<String, CredentialConfig> = serde_json::from_slice(&data)
-                    .map_err(|_| "invalid Git authentication file")?;
+                let mut entries: std::collections::BTreeMap<String, CredentialConfig> =
+                    serde_json::from_slice(&data).map_err(|_| "invalid Git authentication file")?;
                 entries.remove(destination.url.as_str())
             }
             None => None,
@@ -404,13 +423,20 @@ fn execute_network(command: &str, arguments: &[String], writes: GitWrites, ctx: 
             }
             *private_key = resolved;
         }
-        run_staged(staging_path, resolved, credentials, ssh_config.as_ref(), remote, branch, push)?;
+        let commit = run_staged(staging_path, resolved, credentials, ssh_config.as_ref(), remote, branch, push)?;
         if let Some(workspace) = pull_workspace {
             workspace.commit()?;
+        } else {
+            if same_file::Handle::from_path(&root)? != identity {
+                return Err(format!("remote verified at {commit}, but the project folder changed").into());
+            }
+            record_verified_push(&root, remote, branch, &destination, commit).map_err(|error| {
+                format!("remote verified at {commit}, but the local tracking ref could not be updated: {error}")
+            })?;
         }
         Ok(ToolResult {
             ok: true,
-            output: format!("git {command} completed for {branch} via {}", resolved.address),
+            output: format!("git {command} completed for {branch} at {commit} via {}", resolved.address),
             exit_code: Some(0),
             cwd: Some(root_label.into_owned()),
             ..Default::default()
@@ -456,8 +482,7 @@ fn given_windows_git_write_rights_when_add_and_commit_run_then_the_original_repo
     let repository = tempfile::tempdir().unwrap();
     let program = windows_git_program().expect("Git for Windows in Program Files");
     let git = |args: &[&str]| {
-        let output = std::process::Command::new(&program)
-            .current_dir(repository.path()).args(args).output().unwrap();
+        let output = std::process::Command::new(&program).current_dir(repository.path()).args(args).output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         String::from_utf8(output.stdout).unwrap()
     };
@@ -671,9 +696,8 @@ mod tests {
         let folder = repo();
         let approvals = recorder(true);
         let context = ctx(folder.path(), true, true, &approvals);
-        let result = ExecuteTool::for_project(GitTool::with_writes()).execute(
-            &json!({"command": "git add -- a.txt"}), &context,
-        );
+        let result =
+            ExecuteTool::for_project(GitTool::with_writes()).execute(&json!({"command": "git add -- a.txt"}), &context);
         assert!(!result.ok);
         assert!(result.output.contains("Execute right"));
         assert!(approvals.asked.lock().unwrap().is_empty());
@@ -727,16 +751,19 @@ mod tests {
         let result = invoke(&tool, chain, &context);
         assert!(result.ok, "{}", result.output);
         assert_eq!(git(&["log", "-1", "--format=%s"]), "Update README.md");
-        assert_eq!(allowed.asked.lock().unwrap().as_slice(), [
-            "git add -- README.md", "git commit -m \"Update README.md\"",
-        ]);
+        assert_eq!(
+            allowed.asked.lock().unwrap().as_slice(),
+            ["git add -- README.md", "git commit -m \"Update README.md\"",]
+        );
     }
 
     #[test]
     fn shell_git_parsing_preserves_literals_and_refuses_shell_expansions() {
         let calls = shell_git_calls("git diff --staged && git rev-parse HEAD && git ls-files").unwrap().unwrap();
-        assert_eq!(calls.iter().map(|call| call.command.as_str()).collect::<Vec<_>>(),
-            ["diff_staged", "rev_parse", "ls_files"]);
+        assert_eq!(
+            calls.iter().map(|call| call.command.as_str()).collect::<Vec<_>>(),
+            ["diff_staged", "rev_parse", "ls_files"]
+        );
         let calls = shell_git_calls("git add -- 'a && b.md' && git commit -m 'Keep $literal'").unwrap().unwrap();
         assert_eq!(calls[0].args, ["a && b.md"]);
         assert_eq!(calls[1].message.as_deref(), Some("Keep $literal"));
@@ -781,8 +808,12 @@ mod tests {
         std::fs::write(&hook, format!("#!/bin/sh\n! printf 'outside' > {quoted_marker}\n")).unwrap();
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o700)).unwrap();
         for (key, value) in [("user.name", "Test"), ("user.email", "test@example.invalid")] {
-            assert!(Command::new("git").args(["config", key, value])
-                .current_dir(project.path()).status().unwrap().success());
+            assert!(Command::new("git")
+                .args(["config", key, value])
+                .current_dir(project.path())
+                .status()
+                .unwrap()
+                .success());
         }
 
         let context = ctx(project.path(), true, true, &recorder(true));
@@ -810,8 +841,12 @@ mod tests {
     fn given_execute_rights_when_network_approval_is_declined_then_no_remote_action_runs() {
         let project = repo();
         let tool = GitTool::with_writes();
-        assert!(Command::new("git").args(["remote", "add", "origin", "https://example.invalid/project.git"])
-            .current_dir(project.path()).status().unwrap().success());
+        assert!(Command::new("git")
+            .args(["remote", "add", "origin", "https://example.invalid/project.git"])
+            .current_dir(project.path())
+            .status()
+            .unwrap()
+            .success());
         let approvals = recorder(false);
         let mut context = ctx(project.path(), true, true, &approvals);
         context.exec_granted = true;
@@ -827,8 +862,12 @@ mod tests {
     fn an_approved_commit_records_the_staged_change() {
         let folder = repo();
         for (key, value) in [("user.name", "Test"), ("user.email", "test@example.invalid")] {
-            assert!(Command::new("git").args(["config", key, value])
-                .current_dir(folder.path()).status().unwrap().success());
+            assert!(Command::new("git")
+                .args(["config", key, value])
+                .current_dir(folder.path())
+                .status()
+                .unwrap()
+                .success());
         }
         let record = recorder(true);
         let context = ctx(folder.path(), true, true, &record);

@@ -1,4 +1,3 @@
-
 use crate::folder_boundary::{FolderBoundary, Resolved};
 use crate::tool::{Tool, ToolContext, ToolResult};
 use serde_json::{json, Value};

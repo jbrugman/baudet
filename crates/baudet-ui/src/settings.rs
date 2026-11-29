@@ -1,4 +1,3 @@
-
 use crate::palette;
 use baudet_backend::protocol::Protocol;
 use baudet_i18n::{Key, Language, Texts};
@@ -11,12 +10,9 @@ pub enum SettingsCommand {
     ClearMcpAllow,
     AllowMcp(String),
     AllowCommand(String),
-    Fetch {
-        endpoint: String,
-        api_key: Option<String>,
-    },
+    Fetch { endpoint: String, api_key: Option<String> },
     Probe { endpoint: String, api_key: Option<String> },
-    Save(Settings),
+    Save(Box<Settings>),
     SaveAppearance(Appearance),
     SaveZoomFactor(f32),
     SaveChatLayout { composer: i32, thinking: i32 },
@@ -39,7 +35,10 @@ pub enum SettingsEvent {
     Probed(Result<Vec<Protocol>, String>, String),
     ConnectionChanged(Option<String>),
     Saved(Result<(), WriteError>),
-    ContextLearned { key: String, tokens: u32 },
+    ContextLearned {
+        key: String,
+        tokens: u32,
+    },
     TrustedApplied {
         trusted: Vec<String>,
         always: Vec<String>,
@@ -122,12 +121,12 @@ impl Reasoning {
 
     fn label(self) -> &'static str {
         match self {
-            Reasoning::Unset => "default",
+            Reasoning::Unset => Texts::get(Key::ReasoningDefault),
             Reasoning::Off => Texts::get(Key::ReasoningOff),
-            Reasoning::Minimal => "minimal",
-            Reasoning::Low => "low",
-            Reasoning::Medium => "medium",
-            Reasoning::High => "high",
+            Reasoning::Minimal => Texts::get(Key::ReasoningMinimal),
+            Reasoning::Low => Texts::get(Key::ReasoningLow),
+            Reasoning::Medium => Texts::get(Key::ReasoningMedium),
+            Reasoning::High => Texts::get(Key::ReasoningHigh),
         }
     }
 
@@ -167,7 +166,7 @@ impl SettingsView {
             ReadOutcome::Ignored { settings, reason, preserved } => {
                 self.blocked = true;
                 self.adopt(&settings);
-                self.status = format!("{reason} — edit that file to recover it");
+                self.status = Texts::fmt(Key::SettingsRecovery, &[&reason]);
                 let _ = preserved;
             }
         }
@@ -367,7 +366,7 @@ impl SettingsView {
                 match result {
                     Ok(models) => {
                         self.models = models;
-                        self.status = format!("{} models from {}", self.models.len(), self.base_url.trim());
+                        self.status = Texts::fmt(Key::ModelsFromEndpoint, &[&self.models.len(), &self.base_url.trim()]);
                         self.fetched_for = Some(endpoint);
                     }
                     Err(error) => {
@@ -386,7 +385,7 @@ impl SettingsView {
                         self.probed = Some((endpoint, protocols));
                         self.status.clear();
                     }
-                    Ok(_) => self.status = format!("no dialect identified: {endpoint}"),
+                    Ok(_) => self.status = Texts::fmt(Key::NoEndpointDialect, &[&endpoint]),
                     Err(problem) => self.status = problem,
                 }
             }
@@ -399,23 +398,24 @@ impl SettingsView {
                 }
                 self.stored_context.record_context_window(key, tokens);
             }
-            SettingsEvent::McpUpdated { servers, allowed, refresh_servers, status, outcome } => {
-                match outcome {
-                    Ok(()) => {
-                        if refresh_servers {
-                            self.mcp_servers_text = mcp_text(&servers);
-                        }
-                        self.mcp_allow_text = allowed.join("\n");
-                        self.stored_context.mcp_servers = servers;
-                        self.stored_context.mcp_allow_servers = allowed;
-                        self.status = status;
+            SettingsEvent::McpUpdated { servers, allowed, refresh_servers, status, outcome } => match outcome {
+                Ok(()) => {
+                    if refresh_servers {
+                        self.mcp_servers_text = mcp_text(&servers);
                     }
-                    Err(error) => self.status = error.to_string(),
+                    self.mcp_allow_text = allowed.join("\n");
+                    self.stored_context.mcp_servers = servers;
+                    self.stored_context.mcp_allow_servers = allowed;
+                    self.status = status;
                 }
-            }
+                Err(error) => self.status = error.to_string(),
+            },
             SettingsEvent::Saved(result) => {
                 self.status = match result {
-                    Ok(()) => format!("saved to {}", self.path.as_deref().map(describe_path).unwrap_or_default()),
+                    Ok(()) => Texts::fmt(
+                        Key::SettingsSavedTo,
+                        &[&self.path.as_deref().map(describe_path).unwrap_or_default()],
+                    ),
                     Err(WriteError::WouldDiscard { reason, .. }) => {
                         self.blocked = true;
                         reason
@@ -473,7 +473,7 @@ impl SettingsView {
 
     fn fetch_command(&mut self) -> SettingsCommand {
         self.fetching = true;
-        self.status = format!("asking {}…", self.base_url.trim());
+        self.status = Texts::fmt(Key::FetchingFromEndpoint, &[&self.base_url.trim()]);
         SettingsCommand::Fetch {
             endpoint: self.base_url.trim().to_string(),
             api_key: Settings::resolve_key(Some(&self.api_key), &self.api_key_env_var),
@@ -482,14 +482,14 @@ impl SettingsView {
 
     pub fn pick_model(&mut self, tx: &std::sync::mpsc::Sender<SettingsCommand>) {
         let Some(chosen) = self.model.clone().filter(|m| !m.trim().is_empty()) else {
-            self.status = "pick a model first".to_string();
+            self.status = Texts::get(Key::SettingsPickModelFirst).to_owned();
             return;
         };
         match self.draft() {
             Ok(mut settings) => {
                 settings.model = Some(chosen);
-                self.status = "saving…".to_string();
-                let _ = tx.send(SettingsCommand::Save(settings));
+                self.status = Texts::get(Key::SettingsSaving).to_owned();
+                let _ = tx.send(SettingsCommand::Save(Box::new(settings)));
             }
             Err(problem) => self.status = problem,
         }
@@ -531,9 +531,9 @@ impl SettingsView {
         if !self.models.is_empty() {
             ""
         } else if self.fetched_for.is_some() {
-            "this endpoint lists none"
+            Texts::get(Key::EndpointListsNoModels)
         } else {
-            "not fetched yet"
+            Texts::get(Key::ModelsNotFetched)
         }
     }
 }
@@ -569,14 +569,10 @@ fn form_row_with_gap(ui: &mut Ui, boven: f32, label: impl Into<String>, build: i
     } else {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = ROW_GAP;
-            ui.allocate_ui_with_layout(
-                egui::vec2(LABEL_COLUMN, 0.0),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.set_width(LABEL_COLUMN);
-                    ui.add(egui::Label::new(text).wrap().selectable(false));
-                },
-            );
+            ui.allocate_ui_with_layout(egui::vec2(LABEL_COLUMN, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_width(LABEL_COLUMN);
+                ui.add(egui::Label::new(text).wrap().selectable(false));
+            });
             ui.vertical(|ui| {
                 ui.set_width(ui.available_width());
                 build(ui);
@@ -604,7 +600,9 @@ pub fn body(ui: &mut Ui, view: &mut SettingsView, tx: &std::sync::mpsc::Sender<S
     scroll.show(ui, |ui| {
         if view.blocked {
             ui.colored_label(palette::DIFF_REMOVED, "Your settings file is unreadable.");
-            ui.label(dim("Saving is disabled until it is fixed, so a save can never replace what is still in that file."));
+            ui.label(dim(
+                "Saving is disabled until it is fixed, so a save can never replace what is still in that file.",
+            ));
             group_break(ui);
         }
         language_row(ui, view, 0.0);
@@ -612,11 +610,14 @@ pub fn body(ui: &mut Ui, view: &mut SettingsView, tx: &std::sync::mpsc::Sender<S
         let endpoint_enter = endpoint_row(ui, view);
         key_row(ui, view, ROW_GAP);
         endpoint_actions(ui, view, &mut commands, endpoint_enter);
-        toggle_rows(ui, [
-            (&mut view.use_responses_api, Key::UseResponsesApi),
-            (&mut view.store_responses, Key::StoreResponses),
-            (&mut view.use_server_session, Key::SendPreviousResponseId),
-        ]);
+        toggle_rows(
+            ui,
+            [
+                (&mut view.use_responses_api, Key::UseResponsesApi),
+                (&mut view.store_responses, Key::StoreResponses),
+                (&mut view.use_server_session, Key::SendPreviousResponseId),
+            ],
+        );
         model_row(ui, view, ROW_GAP);
         group_break(ui);
         reasoning_row(ui, view, 0.0);
@@ -627,18 +628,16 @@ pub fn body(ui: &mut Ui, view: &mut SettingsView, tx: &std::sync::mpsc::Sender<S
         group_break(ui);
         iterations_row(ui, view);
         parallel_row(ui, view);
-        toggle_rows(ui, [
-            (&mut view.auto_approve_safe_commands, Key::AutoApproveSafe),
-        ]);
+        toggle_rows(ui, [(&mut view.auto_approve_safe_commands, Key::AutoApproveSafe)]);
         group_break(ui);
         command_rows(ui, view, &mut commands);
         group_break(ui);
         mcp_rows(ui, view, &mut commands);
         group_break(ui);
-        toggle_rows(ui, [
-            (&mut view.transcript_wrap, Key::TranscriptWrap),
-            (&mut view.honesty_footer, Key::HonestyFooter),
-        ]);
+        toggle_rows(
+            ui,
+            [(&mut view.transcript_wrap, Key::TranscriptWrap), (&mut view.honesty_footer, Key::HonestyFooter)],
+        );
     });
     for command in commands {
         let _ = tx.send(command);
@@ -646,21 +645,32 @@ pub fn body(ui: &mut Ui, view: &mut SettingsView, tx: &std::sync::mpsc::Sender<S
 }
 
 fn mcp_text(servers: &[baudet_core::mcp::McpServerConfig]) -> String {
-    servers.iter().map(|server| serde_json::to_string(server).expect("serializable MCP configuration"))
-        .collect::<Vec<_>>().join("\n")
+    servers
+        .iter()
+        .map(|server| serde_json::to_string(server).expect("serializable MCP configuration"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn mcp_rows(ui: &mut Ui, view: &mut SettingsView, commands: &mut Vec<SettingsCommand>) {
     ui.strong(Texts::get(Key::McpManagerTitle));
     ui.label(Texts::get(Key::McpServersLabel));
-    ui.add(egui::TextEdit::multiline(&mut view.mcp_servers_text).code_editor().desired_rows(4).desired_width(f32::INFINITY))
-        .on_hover_text(Texts::get(Key::McpServersHint));
+    ui.add(
+        egui::TextEdit::multiline(&mut view.mcp_servers_text)
+            .code_editor()
+            .desired_rows(4)
+            .desired_width(f32::INFINITY),
+    )
+    .on_hover_text(Texts::get(Key::McpServersHint));
     ui.label(Texts::get(Key::McpAllowLabel));
     ui.add(egui::TextEdit::multiline(&mut view.mcp_allow_text).desired_rows(2).desired_width(f32::INFINITY))
         .on_hover_text(Texts::get(Key::McpAllowHint));
     ui.horizontal_wrapped(|ui| {
         if ui.add_enabled(!view.blocked, egui::Button::new(Texts::get(Key::ApplyMcpButton))).clicked() {
-            commands.push(SettingsCommand::ApplyMcp { servers: view.mcp_servers_text.clone(), allowed: view.mcp_allow_text.clone() });
+            commands.push(SettingsCommand::ApplyMcp {
+                servers: view.mcp_servers_text.clone(),
+                allowed: view.mcp_allow_text.clone(),
+            });
         }
         if ui.add_enabled(!view.blocked, egui::Button::new(Texts::get(Key::ClearMcpAllowButton))).clicked() {
             commands.push(SettingsCommand::ClearMcpAllow);
@@ -689,11 +699,12 @@ fn language_row(ui: &mut Ui, view: &mut SettingsView, boven: f32) {
 fn endpoint_row(ui: &mut Ui, view: &mut SettingsView) -> bool {
     let mut enter = false;
     form_row_with_gap(ui, 0.0, Texts::get(Key::BaseUrlLabel), |ui| {
+        let field = ui.make_persistent_id(FIELD_ENDPOINT);
         let response = ui
             .add_sized(
                 [ui.available_width(), 20.0],
                 egui::TextEdit::singleline(&mut view.base_url)
-                    .id_salt(FIELD_ENDPOINT)
+                    .id(field)
                     .hint_text("http://127.0.0.1:8000/v1")
                     .desired_width(f32::INFINITY),
             )
@@ -701,29 +712,40 @@ fn endpoint_row(ui: &mut Ui, view: &mut SettingsView) -> bool {
         if response.changed() {
             view.fetched_for = None;
         }
-        enter = response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        enter = response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
     });
     enter
 }
 
-fn endpoint_actions(
-    ui: &mut Ui, view: &mut SettingsView, commands: &mut Vec<SettingsCommand>, enter: bool,
-) {
+fn endpoint_actions(ui: &mut Ui, view: &mut SettingsView, commands: &mut Vec<SettingsCommand>, enter: bool) {
     form_row(ui, "", |ui| {
         ui.horizontal_wrapped(|ui| {
-            let fetch = ui.add_enabled(
-                !view.fetching,
-                egui::Button::new(if view.fetching { Texts::get(Key::Fetching) } else { Texts::get(Key::FetchModels) }),
-            ).clicked();
+            let fetch = ui
+                .add_enabled(
+                    !view.fetching,
+                    egui::Button::new(if view.fetching {
+                        Texts::get(Key::Fetching)
+                    } else {
+                        Texts::get(Key::FetchModels)
+                    }),
+                )
+                .clicked();
             if (fetch || enter) && !view.fetching {
                 commands.push(view.fetch_command());
             }
             let scan = ui
-                .add_enabled(!view.probing, egui::Button::new(if view.probing { "scanning…" } else { "Scan endpoint" }))
+                .add_enabled(
+                    !view.probing,
+                    egui::Button::new(if view.probing {
+                        Texts::get(Key::ScanningEndpoint)
+                    } else {
+                        Texts::get(Key::ScanEndpoint)
+                    }),
+                )
                 .clicked();
             if scan {
                 view.probing = true;
-                view.status = format!("scanning {}…", view.base_url.trim());
+                view.status = Texts::fmt(Key::ScanningEndpointAt, &[&view.base_url.trim()]);
                 commands.push(SettingsCommand::Probe {
                     endpoint: view.base_url.trim().to_string(),
                     api_key: Settings::resolve_key(Some(&view.api_key), &view.api_key_env_var),
@@ -753,7 +775,11 @@ fn model_row(ui: &mut Ui, view: &mut SettingsView, boven: f32) {
             return;
         }
         form_row_with_gap(ui, boven, Texts::get(Key::ModelLabel), |ui| {
-            let note = if view.fetched_for.is_some() { "this endpoint lists none" } else { "not fetched yet" };
+            let note = if view.fetched_for.is_some() {
+                Texts::get(Key::EndpointListsNoModels)
+            } else {
+                Texts::get(Key::ModelsNotFetched)
+            };
             ui.label(dim(note));
         });
         return;
@@ -811,7 +837,7 @@ fn saved_model_label(saved: &str, window: Option<u32>, listed: bool) -> String {
         Some(tokens) => tokens.to_string(),
         None => String::new(),
     };
-    let bevestiging = if listed { "not listed" } else { "not fetched yet" };
+    let bevestiging = if listed { Texts::get(Key::ModelNotListed) } else { Texts::get(Key::ModelsNotFetched) };
     if venster.is_empty() {
         return format!("{saved}  ({bevestiging})");
     }
@@ -914,7 +940,7 @@ fn system_prompt_row(ui: &mut Ui, view: &mut SettingsView) {
         ui.add_sized(
             [ui.available_width(), 0.0],
             egui::TextEdit::multiline(&mut view.system_prompt)
-                .hint_text("blank = built-in prompt")
+                .hint_text(Texts::get(Key::BuiltInPromptPlaceholder))
                 .desired_rows(5)
                 .desired_width(f32::INFINITY),
         )
@@ -926,14 +952,18 @@ fn sampling_rows(ui: &mut Ui, view: &mut SettingsView) {
     form_row(ui, Texts::get(Key::TemperatureLabel), |ui| {
         ui.add_sized(
             [ui.available_width(), 20.0],
-            egui::TextEdit::singleline(&mut view.temperature).hint_text("e.g. 0.7").desired_width(f32::INFINITY),
+            egui::TextEdit::singleline(&mut view.temperature)
+                .hint_text(Texts::fmt(Key::ExamplePlaceholder, &[&"0.7"]))
+                .desired_width(f32::INFINITY),
         )
         .on_hover_text(Texts::get(Key::TipTemperature));
     });
     form_row(ui, Texts::get(Key::TopPLabel), |ui| {
         ui.add_sized(
             [ui.available_width(), 20.0],
-            egui::TextEdit::singleline(&mut view.top_p).hint_text("blank = do not send").desired_width(f32::INFINITY),
+            egui::TextEdit::singleline(&mut view.top_p)
+                .hint_text(Texts::get(Key::OmittedSettingPlaceholder))
+                .desired_width(f32::INFINITY),
         )
         .on_hover_text(Texts::get(Key::TipTopP));
     });
@@ -953,18 +983,22 @@ fn tokens_row(ui: &mut Ui, view: &mut SettingsView) {
     form_row(ui, Texts::get(Key::MaxTokensLabel), |ui| {
         ui.add_sized(
             [ui.available_width(), 20.0],
-            egui::TextEdit::singleline(&mut view.max_output_tokens).hint_text("e.g. 4096").desired_width(f32::INFINITY),
+            egui::TextEdit::singleline(&mut view.max_output_tokens)
+                .hint_text(Texts::fmt(Key::ExamplePlaceholder, &[&"4096"]))
+                .desired_width(f32::INFINITY),
         )
         .on_hover_text(Texts::get(Key::TipMaxTokens));
     });
 }
 
 fn iterations_row(ui: &mut Ui, view: &mut SettingsView) {
-    let label = |mode| Texts::get(match mode {
-        ToolMode::Off => Key::ToolModeOff,
-        ToolMode::Ask => Key::ToolModeAsk,
-        ToolMode::Auto => Key::ToolModeAuto,
-    });
+    let label = |mode| {
+        Texts::get(match mode {
+            ToolMode::Off => Key::ToolModeOff,
+            ToolMode::Ask => Key::ToolModeAsk,
+            ToolMode::Auto => Key::ToolModeAuto,
+        })
+    };
     form_row(ui, Texts::get(Key::ToolModeLabel), |ui| {
         egui::ComboBox::from_id_salt("settings-tool-mode")
             .width(ui.available_width())
@@ -982,7 +1016,7 @@ fn iterations_row(ui: &mut Ui, view: &mut SettingsView) {
         ui.add_enabled(
             view.tool_mode != ToolMode::Off,
             egui::TextEdit::singleline(&mut view.max_tool_iterations)
-                .hint_text("e.g. 8")
+                .hint_text(Texts::fmt(Key::ExamplePlaceholder, &[&"8"]))
                 .desired_width(ui.available_width()),
         )
         .on_hover_text(Texts::get(Key::TipMaxIterations));
@@ -1008,7 +1042,9 @@ fn context_rows(ui: &mut Ui, view: &mut SettingsView) {
     form_row(ui, Texts::get(Key::ContextBudgetLabel), |ui| {
         ui.add_sized(
             [ui.available_width(), 20.0],
-            egui::TextEdit::singleline(&mut view.context_budget).hint_text("0 = auto").desired_width(f32::INFINITY),
+            egui::TextEdit::singleline(&mut view.context_budget)
+                .hint_text(Texts::get(Key::AutoBudgetPlaceholder))
+                .desired_width(f32::INFINITY),
         )
         .on_hover_text(Texts::get(Key::TipContextBudget));
     });
@@ -1016,7 +1052,7 @@ fn context_rows(ui: &mut Ui, view: &mut SettingsView) {
         ui.add_enabled(
             view.context_strategy.trims_by_turn_count(),
             egui::TextEdit::singleline(&mut view.context_keep_recent)
-                .hint_text("e.g. 6")
+                .hint_text(Texts::fmt(Key::ExamplePlaceholder, &[&"6"]))
                 .desired_width(ui.available_width()),
         )
         .on_hover_text(Texts::get(Key::TipKeepRecent));
@@ -1037,7 +1073,7 @@ fn parse_context_budget(text: &str) -> Result<u32, String> {
     if trimmed.is_empty() {
         return Ok(0);
     }
-    trimmed.parse::<u32>().map_err(|_| format!("context budget is not a token count: {trimmed}"))
+    trimmed.parse::<u32>().map_err(|_| Texts::get(Key::ErrContextBudget).to_owned())
 }
 
 fn parse_keep_recent(text: &str) -> Result<u32, String> {
@@ -1045,18 +1081,16 @@ fn parse_keep_recent(text: &str) -> Result<u32, String> {
     if trimmed.is_empty() {
         return Ok(1);
     }
-    trimmed.parse::<u32>().map(|n| n.max(1)).map_err(|_| format!("keep last turns is not a whole number: {trimmed}"))
+    trimmed.parse::<u32>().map(|n| n.max(1)).map_err(|_| Texts::get(Key::ErrKeepRecent).to_owned())
 }
 
 fn parse_temperature(text: &str) -> Result<f64, String> {
     let trimmed = text.trim();
-    let value = trimmed.parse::<f64>().map_err(|_| {
-        format!("{} is not a number between 0 and 2", if trimmed.is_empty() { "temperature" } else { trimmed })
-    })?;
+    let value = trimmed.parse::<f64>().map_err(|_| Texts::get(Key::ErrTemperature).to_owned())?;
     if (0.0..=2.0).contains(&value) {
         Ok(value)
     } else {
-        Err(format!("temperature must be between 0 and 2, not {trimmed}"))
+        Err(Texts::get(Key::ErrTemperature).to_owned())
     }
 }
 
@@ -1065,11 +1099,11 @@ fn parse_top_p(text: &str) -> Result<Option<f64>, String> {
     if trimmed.is_empty() {
         return Ok(None);
     }
-    let value = trimmed.parse::<f64>().map_err(|_| format!("top_p is not a number between 0 and 1: {trimmed}"))?;
+    let value = trimmed.parse::<f64>().map_err(|_| Texts::get(Key::ErrTopP).to_owned())?;
     if (0.0..=1.0).contains(&value) {
         Ok(Some(value))
     } else {
-        Err(format!("top_p must be between 0 and 1, not {trimmed}"))
+        Err(Texts::get(Key::ErrTopP).to_owned())
     }
 }
 
@@ -1089,7 +1123,7 @@ fn key_row(ui: &mut Ui, view: &mut SettingsView, boven: f32) {
             egui::vec2(ui.available_width(), 20.0),
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
-                let toggle = if view.reveal_key { "hide" } else { "show" };
+                let toggle = Texts::get(if view.reveal_key { Key::HideApiKey } else { Key::ShowApiKey });
                 if ui.small_button(toggle).clicked() {
                     view.reveal_key = !view.reveal_key;
                 }
@@ -1123,8 +1157,8 @@ fn save_row(ui: &mut Ui, view: &mut SettingsView, commands: &mut Vec<SettingsCom
         match view.draft() {
             Ok(settings) => {
                 Texts::set_language(settings.language);
-                view.status = "saving…".to_string();
-                commands.push(SettingsCommand::Save(settings));
+                view.status = Texts::get(Key::SettingsSaving).to_owned();
+                commands.push(SettingsCommand::Save(Box::new(settings)));
             }
             Err(problem) => view.status = problem,
         }
@@ -1150,6 +1184,45 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    fn given_the_endpoint_field_has_focus_when_enter_is_pressed_then_models_are_requested() {
+        use super::{endpoint_actions, endpoint_row, FIELD_ENDPOINT};
+
+        let ctx = egui::Context::default();
+        let mut view = SettingsView::new();
+        view.base_url = "http://127.0.0.1:8000/v1".into();
+        let mut commands = Vec::new();
+        for pressed in [false, true] {
+            let events = pressed
+                .then_some(egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::default(),
+                })
+                .into_iter()
+                .collect();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(280.0, 300.0))),
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| {
+                let enter = endpoint_row(ui, &mut view);
+                if !pressed {
+                    let id = ui.make_persistent_id(FIELD_ENDPOINT);
+                    ui.memory_mut(|memory| memory.request_focus(id));
+                }
+                endpoint_actions(ui, &mut view, &mut commands, enter);
+            })
+            .drop_without_applying_deltas();
+        }
+        assert!(
+            matches!(commands.as_slice(), [SettingsCommand::Fetch { endpoint, .. }] if endpoint == "http://127.0.0.1:8000/v1")
+        );
+    }
+
+    #[test]
     fn connection_fields_fill_the_form_and_save_stays_visible() {
         use super::{body, palette};
         use baudet_i18n::{Key, Texts};
@@ -1167,10 +1240,14 @@ mod tests {
             let input = || egui::RawInput { screen_rect: Some(screen), ..Default::default() };
             let output = ctx.run_ui(input(), |ui| body(ui, &mut view, &tx));
             let text_rect = |label: &str| {
-                output.shapes.iter().find_map(|shape| match &shape.shape {
-                    egui::Shape::Text(text) if text.galley.text() == label => Some(text.visual_bounding_rect()),
-                    _ => None,
-                }).unwrap_or_else(|| panic!("Missing settings label: {label}"))
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text() == label => Some(text.visual_bounding_rect()),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("Missing settings label: {label}"))
             };
             let endpoint = text_rect(Texts::get(Key::BaseUrlLabel));
             let key = text_rect(Texts::get(Key::ApiKeyLabel));
@@ -1178,19 +1255,32 @@ mod tests {
             let model = text_rect(Texts::get(Key::ModelLabel));
             assert!(endpoint.top() < key.top() && key.top() < env.top() && env.top() < model.top());
             let language = text_rect(view.language.native_name());
-            let (picker, clip) = output.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Rect(rect) if rect.rect.contains(language.center()) && rect.stroke.width > 0.0 => {
-                    Some((rect.rect, shape.clip_rect))
-                }
-                _ => None,
-            }).expect("Language picker border");
+            let (picker, clip) = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) if rect.rect.contains(language.center()) && rect.stroke.width > 0.0 => {
+                        Some((rect.rect, shape.clip_rect))
+                    }
+                    _ => None,
+                })
+                .expect("Language picker border");
             assert!(picker.bottom() <= clip.bottom());
             assert!(picker.top() >= clip.top() + 10.0);
-            let scrollbar = output.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Rect(rect) if rect.rect.width() <= 7.0
-                    && rect.rect.height() > 40.0 && rect.rect.right() > width - 12.0 => Some(rect.rect),
-                _ => None,
-            }).expect("Settings scrollbar");
+            let scrollbar = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect)
+                        if rect.rect.width() <= 7.0
+                            && rect.rect.height() > 40.0
+                            && rect.rect.right() > width - 12.0 =>
+                    {
+                        Some(rect.rect)
+                    }
+                    _ => None,
+                })
+                .expect("Settings scrollbar");
             assert!(scrollbar.left() - picker.right() >= 15.0);
             let url = text_rect(&view.base_url);
             if width < 300.0 {
@@ -1249,9 +1339,11 @@ mod tests {
     #[test]
     fn bewaard_model_staat_er_zonder_listing() {
         use baudet_settings::Settings;
-        let mut bestand = Settings::default();
-        bestand.base_url = "http://127.0.0.1:1234/v1".to_string();
-        bestand.model = Some("google/gemma-4-26b-a4b-qat".to_string());
+        let bestand = Settings {
+            base_url: "http://127.0.0.1:1234/v1".to_string(),
+            model: Some("google/gemma-4-26b-a4b-qat".to_string()),
+            ..Default::default()
+        };
         let mut paneel = SettingsView::new();
         paneel.adopt(&bestand);
         assert!(paneel.models.is_empty(), "dit scenario is zónder listing");
@@ -1296,8 +1388,7 @@ mod tests {
         vreemd.adopt(&elders);
         assert_eq!(vreemd.model_window, None, "een venster voor een ander adres is geen bewijs");
 
-        let mut kaal = Settings::default();
-        kaal.model = Some("gemma-4".to_string());
+        let kaal = Settings { model: Some("gemma-4".to_string()), ..Default::default() };
         let mut blanco = SettingsView::new();
         blanco.adopt(&kaal);
         assert_eq!(blanco.model_window, None);
@@ -1370,7 +1461,6 @@ mod tests {
         assert!(drafted.honesty_footer);
     }
 
-
     #[test]
     fn een_lijst_knop_neemt_het_besluit_en_nooit_de_halve_tekst() {
         let mut view = view();
@@ -1421,7 +1511,8 @@ git com"
         assert_eq!(panel.draft().unwrap().language, Language::Nl);
         panel.adopt(&panel.draft().unwrap());
         assert_eq!(panel.language, Language::Nl);
-        let dividers = crate::layout::Dividers { left: 1, right: 2, right_width: 4, files: 3, composer: 140, thinking: 60 };
+        let dividers =
+            crate::layout::Dividers { left: 1, right: 2, right_width: 4, files: 3, composer: 140, thinking: 60 };
         assert_eq!(panel.geometry_draft(&dividers).unwrap().language, Language::Nl);
     }
 

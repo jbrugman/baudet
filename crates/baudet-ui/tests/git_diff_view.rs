@@ -60,12 +60,7 @@ fn wait_for_patch(ctx: &egui::Context, app: &mut TranscriptApp, time: &mut f64, 
     }
 }
 
-fn wait_for_row(
-    ctx: &egui::Context,
-    app: &mut TranscriptApp,
-    time: &mut f64,
-    id: egui::Id,
-) -> egui::Response {
+fn wait_for_row(ctx: &egui::Context, app: &mut TranscriptApp, time: &mut f64, id: egui::Id) -> egui::Response {
     let start = Instant::now();
     loop {
         *time += 0.02;
@@ -179,10 +174,13 @@ fn external_edits_refresh_both_lists_and_keep_directories_above_files() {
     time += 0.02;
     let out = paint(&ctx, &mut app, time, Vec::new());
     let label = |name| {
-        out.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == name => Some(text.visual_bounding_rect()),
-            _ => None,
-        }).expect("the explorer row is visible")
+        out.shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == name => Some(text.visual_bounding_rect()),
+                _ => None,
+            })
+            .expect("the explorer row is visible")
     };
     let folder = label("zzz-folder");
     assert!(folder.bottom() < label("aaa.txt").top());
@@ -197,12 +195,18 @@ fn external_edits_refresh_both_lists_and_keep_directories_above_files() {
     let output = paint(&ctx, &mut app, time + 0.02, Vec::new());
     let status = |path, glyph| {
         let row = ctx.read_response(egui::Id::new(("change-row", path))).unwrap().rect;
-        output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == glyph && row.contains(text.visual_bounding_rect().center()) => {
-                Some(text.pos.x)
-            }
-            _ => None,
-        }).expect("the Changes row shows a compact status")
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text)
+                    if text.galley.text() == glyph && row.contains(text.visual_bounding_rect().center()) =>
+                {
+                    Some(text.pos.x)
+                }
+                _ => None,
+            })
+            .expect("the Changes row shows a compact status")
     };
     assert_eq!(status("aaa.txt", "M"), status("zzz-folder/external.txt", "?"));
     output.drop_without_applying_deltas();

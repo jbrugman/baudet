@@ -1,13 +1,13 @@
 use super::{failed, history_events, receive_turn, AppState, RequestChoices, TurnBusy};
-use baudet_backend::{Backend, SendRequest};
-use baudet_store::ContextStrategy;
 use crate::compaction::{summarize, CompactionOutcome, CompactionPlan, Compactor};
+use baudet_backend::{Backend, SendRequest};
 use baudet_core::{
     AgentMessageItem, ApprovalDecision, ApprovalRequest, CommandExecutionItem, FileChangeItem, ImageItem, Item,
     ItemKind, ItemStatus, Msg, ReasoningItem, ThreadEvent, ToolCallItem, UserMessageItem,
 };
 use baudet_projects::{tool_gate, FolderPermission, Project};
 use baudet_settings::{config::ToolMode, Settings};
+use baudet_store::ContextStrategy;
 use baudet_tool::{
     call_extractor::{protocol_for, ExtraTool},
     edit_file::EditFileTool,
@@ -46,18 +46,33 @@ impl AppState {
         self.run_context_turn(text, image, None, run, true)
     }
 
-    pub fn run_auto_chat(&self, text: &str, image: Option<&str>, run: ToolTurn<'_>) -> Result<Option<String>, TurnBusy> {
+    pub fn run_auto_chat(
+        &self,
+        text: &str,
+        image: Option<&str>,
+        run: ToolTurn<'_>,
+    ) -> Result<Option<String>, TurnBusy> {
         self.run_context_turn(text, image, None, run, false)
     }
 
     pub fn run_context_turn(
-        &self, text: &str, image: Option<&str>, thumbnail: Option<String>, run: ToolTurn<'_>, use_tools: bool,
+        &self,
+        text: &str,
+        image: Option<&str>,
+        thumbnail: Option<String>,
+        run: ToolTurn<'_>,
+        use_tools: bool,
     ) -> Result<Option<String>, TurnBusy> {
         self.run_steerable_context_turn(text, image, thumbnail, run, use_tools, None)
     }
 
     pub fn run_steerable_context_turn(
-        &self, text: &str, image: Option<&str>, thumbnail: Option<String>, run: ToolTurn<'_>, use_tools: bool,
+        &self,
+        text: &str,
+        image: Option<&str>,
+        thumbnail: Option<String>,
+        run: ToolTurn<'_>,
+        use_tools: bool,
         steering: Option<&Mutex<VecDeque<String>>>,
     ) -> Result<Option<String>, TurnBusy> {
         if use_tools {
@@ -74,7 +89,12 @@ impl AppState {
     }
 
     fn tool_turn(
-        &self, text: &str, image: Option<&str>, thumbnail: Option<String>, run: ToolTurn<'_>, use_tools: bool,
+        &self,
+        text: &str,
+        image: Option<&str>,
+        thumbnail: Option<String>,
+        run: ToolTurn<'_>,
+        use_tools: bool,
         steering: Option<&Mutex<VecDeque<String>>>,
     ) -> Result<Option<String>, TurnBusy> {
         let turn_id = format!("tu_{}", self.turn_counter.fetch_add(1, Ordering::SeqCst) + 1);
@@ -142,11 +162,8 @@ impl AppState {
         let backend = self.backend();
         let limits = Self::context_limits(&*backend, s, &choices);
         let previous = previous.as_deref().filter(|_| Self::server_session_eligible(s, &limits));
-        let context_ceiling = if limits.strategy == ContextStrategy::StopAtLimit {
-            limits.context_ceiling()
-        } else {
-            0
-        };
+        let context_ceiling =
+            if limits.strategy == ContextStrategy::StopAtLimit { limits.context_ceiling() } else { 0 };
         let source = Source {
             backend: &*backend,
             choices,
@@ -174,9 +191,13 @@ impl AppState {
                 }),
         );
         let (messages, response_id, usage, final_event, mut failure) = match outcome {
-            LoopOutcome::Completed { messages, final_turn, .. } => {
-                (messages, final_turn.response_id, final_turn.usage, final_turn.final_event, final_turn.incomplete_reason)
-            }
+            LoopOutcome::Completed { messages, final_turn, .. } => (
+                messages,
+                final_turn.response_id,
+                final_turn.usage,
+                final_turn.final_event,
+                final_turn.incomplete_reason,
+            ),
             LoopOutcome::CapReached { messages, incomplete_reason, .. } => {
                 (messages, None, None, None, Some(incomplete_reason))
             }
@@ -193,9 +214,13 @@ impl AppState {
         if replay.folded > 0 {
             let retained = {
                 let active = self.active.lock().unwrap();
-                active.messages.strip_prefix(replay.prefix.as_slice()).map(|tail| replay.retained(tail, text).into_owned())
+                active
+                    .messages
+                    .strip_prefix(replay.prefix.as_slice())
+                    .map(|tail| replay.retained(tail, text).into_owned())
             };
-            let saved = retained.ok_or_else(|| "the compacted history changed before it could be saved".to_owned())
+            let saved = retained
+                .ok_or_else(|| "the compacted history changed before it could be saved".to_owned())
                 .and_then(|retained| self.commit_compacted_context(&retained, replay.summary.as_deref().unwrap()));
             if let Err(error) = saved {
                 failure = Some(format!("Automatic compaction could not be saved: {error}"));
@@ -215,7 +240,13 @@ impl AppState {
     }
 }
 
-fn tool_context(run: ToolTurn<'_>, root: Option<&str>, read: bool, write: bool, exec: bool) -> (ToolContext, Arc<AtomicBool>) {
+fn tool_context(
+    run: ToolTurn<'_>,
+    root: Option<&str>,
+    read: bool,
+    write: bool,
+    exec: bool,
+) -> (ToolContext, Arc<AtomicBool>) {
     let mut ctx = root.map_or_else(ToolContext::default, |root| ToolContext::for_folder(root, read, write, exec));
     let s = run.settings;
     let approval = Arc::clone(&run.approval);
@@ -338,16 +369,22 @@ impl Source<'_> {
         match outcome? {
             CompactionOutcome::Compacted { summary, folded } => {
                 replay.folded += folded;
-                replay.prefix = history[..replay.folded].iter().enumerate()
-                    .filter(|(index, msg)| *index < replay.initial_len
-                        || (!msg.content.trim().is_empty() && !baudet_tool::tool_loop::is_retry_nudge(msg)))
+                replay.prefix = history[..replay.folded]
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, msg)| {
+                        *index < replay.initial_len
+                            || (!msg.content.trim().is_empty() && !baudet_tool::tool_loop::is_retry_nudge(msg))
+                    })
                     .map(|(_, msg)| msg.clone())
                     .collect();
                 replay.summary = Some(summary);
                 Ok(())
             }
             CompactionOutcome::NothingToFold => Err(baudet_core::error::CONTEXT_LIMIT_REASON.to_owned()),
-            CompactionOutcome::OversizedTurn { .. } => Err("Automatic compaction could not fit the oldest message".into()),
+            CompactionOutcome::OversizedTurn { .. } => {
+                Err("Automatic compaction could not fit the oldest message".into())
+            }
             CompactionOutcome::SummaryRefused(reason) => Err(format!("Automatic compaction failed: {reason}")),
         }
     }
@@ -382,8 +419,10 @@ impl TurnSource for Source<'_> {
                         + tools.as_ref().map_or(0, |tools| tools.chars().count());
                     let tokens = chars.div_ceil(3) as u64;
                     let over = self.limits.over(tokens, self.limits.hard_ceiling());
-                    if auto && (over || (request.history.len() - replay.folded > self.limits.keep_recent_messages.max(1)
-                        && self.limits.over(tokens, self.limits.fold_ceiling())))
+                    if auto
+                        && (over
+                            || (request.history.len() - replay.folded > self.limits.keep_recent_messages.max(1)
+                                && self.limits.over(tokens, self.limits.fold_ceiling())))
                     {
                         match self.compact(&mut replay, request.history) {
                             Ok(()) => continue,
@@ -396,27 +435,39 @@ impl TurnSource for Source<'_> {
                 }
 
                 let emitted = std::cell::Cell::new(false);
-                let turn = receive_turn(self.backend, SendRequest {
-                    turn_id: None,
-                    system,
-                    user_text,
-                    history: history_events(&history),
-                    previous_response_id: previous.map(str::to_owned),
-                    tools: tools.clone(),
-                    image: request.image.map(str::to_owned),
-                    model: self.choices.model.clone(),
-                    reasoning: self.choices.reasoning.clone(),
-                    max_output_tokens: self.choices.max_output_tokens,
-                    store: None,
-                }, || self.cancelled.load(Ordering::Relaxed), &mut |delta| {
-                    emitted.set(true);
-                    (request.on_delta)(delta);
-                }, &mut |delta| {
-                    emitted.set(true);
-                    (request.on_reasoning)(delta);
-                });
+                let turn = receive_turn(
+                    self.backend,
+                    SendRequest {
+                        turn_id: None,
+                        system,
+                        user_text,
+                        history: history_events(&history),
+                        previous_response_id: previous.map(str::to_owned),
+                        tools: tools.clone(),
+                        image: request.image.map(str::to_owned),
+                        model: self.choices.model.clone(),
+                        reasoning: self.choices.reasoning.clone(),
+                        max_output_tokens: self.choices.max_output_tokens,
+                        store: None,
+                    },
+                    || self.cancelled.load(Ordering::Relaxed),
+                    &mut |delta| {
+                        emitted.set(true);
+                        (request.on_delta)(delta);
+                    },
+                    &mut |delta| {
+                        emitted.set(true);
+                        (request.on_reasoning)(delta);
+                    },
+                );
                 let overflow = baudet_core::error::looks_like_context_overflow(turn.incomplete_reason.as_deref());
-                if auto && overflow && !retried && !emitted.get() && turn.text.is_empty() && request.history.len() - replay.folded > 1 {
+                if auto
+                    && overflow
+                    && !retried
+                    && !emitted.get()
+                    && turn.text.is_empty()
+                    && request.history.len() - replay.folded > 1
+                {
                     if let Err(error) = self.compact(&mut replay, request.history) {
                         return failed(error);
                     }
@@ -512,7 +563,12 @@ impl ItemSink for Sink<'_> {
                 self.completed(item.with_status(status));
             }
             if !text.is_empty() {
-                self.completed(Item::AgentMessage(AgentMessageItem { created_at_ms: None, item_id: id, text: text.to_owned(), status }));
+                self.completed(Item::AgentMessage(AgentMessageItem {
+                    created_at_ms: None,
+                    item_id: id,
+                    text: text.to_owned(),
+                    status,
+                }));
             }
         }
     }

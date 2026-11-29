@@ -1,4 +1,3 @@
-
 use baudet_core::*;
 
 #[test]

@@ -102,9 +102,8 @@ impl Workspace {
             let backups = changes
                 .iter()
                 .enumerate()
-                .filter_map(|(index, (path, _))| {
-                    matches!(self.baseline.get(path), Some(Entry::File { .. })).then(|| (format!("old-{index}"), path))
-                })
+                .filter(|(_, (path, _))| matches!(self.baseline.get(path.as_path()), Some(Entry::File { .. })))
+                .map(|(index, (path, _))| (format!("old-{index}"), path))
                 .collect::<BTreeMap<_, _>>();
             let mut manifest = scratch.open_with("backups.json", OpenOptions::new().write(true).create_new(true))?;
             serde_json::to_writer(&mut manifest, &backups)?;
@@ -165,7 +164,7 @@ impl Workspace {
                             use windows_sys::Win32::Storage::FileSystem::WRITE_DAC;
                             let mut options = OpenOptions::new();
                             options.create_new(true).write(true);
-                            let replacing = matches!(self.baseline.get(path), Some(Entry::File { .. }));
+                            let replacing = matches!(self.baseline.get(path.as_path()), Some(Entry::File { .. }));
                             if replacing {
                                 options.access_mode(GENERIC_WRITE | WRITE_DAC);
                             }
@@ -428,7 +427,14 @@ mod tests {
 
         assert_eq!(acl(&original, &[]), before);
         let inherited = acl(&nested.join("new.txt"), &[]);
-        assert!(inherited.lines().any(|line| line.contains("(I)(DENY)") && line.contains("(X)")), "{inherited}");
+        assert!(
+            inherited.lines().any(|line| {
+                line.split_once("(I)(DENY)(")
+                    .and_then(|(_, permissions)| permissions.split_once(')'))
+                    .is_some_and(|(permissions, _)| permissions.split(',').any(|right| right.trim() == "X"))
+            }),
+            "{inherited}"
+        );
         assert_eq!(fs::read(&original).unwrap(), b"after");
     }
 

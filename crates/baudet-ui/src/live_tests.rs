@@ -100,8 +100,16 @@ fn scan_settings_fixture(confirmed: &'static [Protocol], prefer_responses: bool,
         for (expected, supported, data) in [
             ("GET /v1/models ", true, r#"{"data":[{"id":"fixture-model"}]}"#),
             ("GET /v1/models ", true, r#"{"data":[{"id":"fixture-model"}]}"#),
-            ("POST /v1/responses ", confirmed.contains(&Protocol::Responses), r#"{"object":"response","id":"resp_1","output":[]}"#),
-            ("POST /v1/chat/completions ", confirmed.contains(&Protocol::ChatCompletions), r#"{"choices":[{"message":{"content":"ok"}}]}"#),
+            (
+                "POST /v1/responses ",
+                confirmed.contains(&Protocol::Responses),
+                r#"{"object":"response","id":"resp_1","output":[]}"#,
+            ),
+            (
+                "POST /v1/chat/completions ",
+                confirmed.contains(&Protocol::ChatCompletions),
+                r#"{"choices":[{"message":{"content":"ok"}}]}"#,
+            ),
         ] {
             let (mut socket, _) = listener.accept().unwrap();
             let (path, auth, body) = read_request(&socket);
@@ -114,7 +122,8 @@ fn scan_settings_fixture(confirmed: &'static [Protocol], prefer_responses: bool,
                 assert_eq!(body["input"], "ping");
                 assert_eq!(body["store"], false);
             }
-            let (status, data) = if supported { ("200 OK", data) } else { ("404 Not Found", r#"{"error":"unsupported"}"#) };
+            let (status, data) =
+                if supported { ("200 OK", data) } else { ("404 Not Found", r#"{"error":"unsupported"}"#) };
             write!(
                 socket,
                 "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{data}",
@@ -125,8 +134,12 @@ fn scan_settings_fixture(confirmed: &'static [Protocol], prefer_responses: bool,
     let dir = tempfile::tempdir().unwrap();
     let file = SettingsFile::at(dir.path().join("settings.json"));
     file.write(&Settings {
-        base_url, api_key_env_var: ENV_NAME.into(), use_responses_api: prefer_responses, ..Default::default()
-    }).unwrap();
+        base_url,
+        api_key_env_var: ENV_NAME.into(),
+        use_responses_api: prefer_responses,
+        ..Default::default()
+    })
+    .unwrap();
     let mut view = SettingsView::new();
     view.load(&file);
     let (commands, edits) = mpsc::channel();
@@ -149,9 +162,10 @@ fn scan_settings_fixture(confirmed: &'static [Protocol], prefer_responses: bool,
     let protocols = confirmed.iter().map(Protocol::word).collect::<Vec<_>>().join(", ");
     let label = Texts::fmt(Key::EndpointConfirmedProtocols, &[&protocols]);
     let output = ctx.run_ui(egui::RawInput::default(), |ui| settings::body(ui, &mut view, &commands));
-    let shown = output.shapes.iter().any(|shape| {
-        matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == label)
-    });
+    let shown = output
+        .shapes
+        .iter()
+        .any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == label));
     output.drop_without_applying_deltas();
     assert!(shown);
     click_settings_button(&ctx, &mut view, &commands, Texts::get(Key::SaveButton));
@@ -202,9 +216,9 @@ fn deleting_the_active_conversation_waits_for_the_turn_and_keeps_the_next_draft(
     });
 
     intents.send(Intent::Submit("draft before opening a conversation".into(), None)).unwrap();
-    wait_for_snapshot(&mut frames, |frame| frame.rejected_draft.as_ref().is_some_and(|(text, _)| {
-        text == "draft before opening a conversation"
-    }));
+    wait_for_snapshot(&mut frames, |frame| {
+        frame.rejected_draft.as_ref().is_some_and(|(text, _)| text == "draft before opening a conversation")
+    });
     assert!(catalog.sessions_in(None).is_empty());
 
     let mut sidebar = SidebarModel::new(catalog.clone());
@@ -227,7 +241,8 @@ fn deleting_the_active_conversation_waits_for_the_turn_and_keeps_the_next_draft(
 
     intents.send(Intent::Submit("the next conversation".into(), None)).unwrap();
     wait_for_snapshot(&mut frames, |frame| {
-        !frame.busy && frame.reason.as_deref() == Some(Texts::get(Key::ChooseSession))
+        !frame.busy
+            && frame.reason.as_deref() == Some(Texts::get(Key::ChooseSession))
             && frame.rejected_draft.as_ref().is_some_and(|(text, _)| text == "the next conversation")
     });
     assert!(state.session_id().is_empty());
@@ -266,7 +281,10 @@ fn stop_releases_a_silent_stream_and_the_next_turn_uses_the_saved_connection() {
     let second_server = std::thread::spawn(move || {
         let (mut socket, _) = second.accept().unwrap();
         captured.send(read_request(&socket)).unwrap();
-        start_stream(&mut socket, r#"{"object":"chat.completion.chunk","choices":[{"delta":{"content":"second answer"},"finish_reason":"stop"}]}"#);
+        start_stream(
+            &mut socket,
+            r#"{"object":"chat.completion.chunk","choices":[{"delta":{"content":"second answer"},"finish_reason":"stop"}]}"#,
+        );
     });
 
     let directory = tempfile::tempdir().unwrap();
@@ -312,12 +330,12 @@ fn stop_releases_a_silent_stream_and_the_next_turn_uses_the_saved_connection() {
         top_p: Some(0.8),
         ..initial
     };
-    settings.send(SettingsCommand::Save(next.clone())).unwrap();
+    settings.send(SettingsCommand::Save(Box::new(next.clone()))).unwrap();
     assert!(matches!(events.recv_timeout(WAIT).unwrap(), SettingsEvent::ConnectionChanged(None)));
     assert!(matches!(events.recv_timeout(WAIT).unwrap(), SettingsEvent::Saved(Ok(()))));
     next.max_output_tokens = Some(123);
     next.system_prompt = "Use the project glossary.\nKeep identifiers intact.".into();
-    settings.send(SettingsCommand::Save(next)).unwrap();
+    settings.send(SettingsCommand::Save(Box::new(next))).unwrap();
     assert!(matches!(events.recv_timeout(WAIT).unwrap(), SettingsEvent::Saved(Ok(()))));
     assert!(matches!(closure.try_recv(), Err(mpsc::TryRecvError::Empty)));
 
@@ -377,15 +395,21 @@ fn check_plain_stream_steering(while_streaming: bool) {
                     thread_id: "th_1".into(),
                     turn_id: "tu_1".into(),
                     item: baudet_core::Item::AgentMessage(baudet_core::AgentMessageItem {
-                        item_id: "tu_1/response".into(), created_at_ms: None,
-                        text: "first answer".into(), status: baudet_core::ItemStatus::InProgress,
+                        item_id: "tu_1/response".into(),
+                        created_at_ms: None,
+                        text: "first answer".into(),
+                        status: baudet_core::ItemStatus::InProgress,
                     }),
                 })
             } else {
                 finish_stream.lock().unwrap().recv_timeout(WAIT).unwrap();
                 Some(ThreadEvent::TurnCompleted {
-                    thread_id: "th_1".into(), turn_id: "tu_1".into(), response_id: None,
-                    usage: None, final_event: Some("response.completed".into()), incomplete_reason: None,
+                    thread_id: "th_1".into(),
+                    turn_id: "tu_1".into(),
+                    response_id: None,
+                    usage: None,
+                    final_event: Some("response.completed".into()),
+                    incomplete_reason: None,
                 })
             }
         }),
@@ -409,7 +433,9 @@ fn check_plain_stream_steering(while_streaming: bool) {
     let steer = || Intent::Steer { session: Some(session.id.clone()), text: "Be concise".into() };
     if while_streaming {
         intents.send(steer()).unwrap();
-        wait_for_snapshot(&mut frames, |frame| frame.busy && frame.reason.as_deref() == Some(Texts::get(Key::SteerQueued)));
+        wait_for_snapshot(&mut frames, |frame| {
+            frame.busy && frame.reason.as_deref() == Some(Texts::get(Key::SteerQueued))
+        });
         assert_eq!(backend.turns_started(), 1);
         assert!(!backend.cancelled());
     }
@@ -418,9 +444,9 @@ fn check_plain_stream_steering(while_streaming: bool) {
         wait_for_snapshot(&mut frames, |frame| !frame.busy);
         intents.send(steer()).unwrap();
     }
-    wait_for_snapshot(&mut frames, |frame| !frame.busy && frame.rows.iter().any(|row| {
-        row.kind == ItemKind::UserMessage && row.body == "Be concise"
-    }));
+    wait_for_snapshot(&mut frames, |frame| {
+        !frame.busy && frame.rows.iter().any(|row| row.kind == ItemKind::UserMessage && row.body == "Be concise")
+    });
     assert_eq!(backend.turns_started(), 2);
     assert_eq!(backend.last_request().unwrap().0.user_text, "Be concise");
     intents.send(Intent::Quit).unwrap();

@@ -1,4 +1,3 @@
-
 use baudet_core::{FunctionCall, ItemKind, ThreadEvent, Turn, Usage};
 use serde_json::{Map, Value};
 
@@ -262,9 +261,8 @@ impl TurnAccumulator {
         }
         if name.starts_with("response.") {
             self.absorb(name, object);
-            let text = (name == "response.completed" && self.text.is_empty())
-                .then(|| completed_output_text(object))
-                .flatten();
+            let text =
+                (name == "response.completed" && self.text.is_empty()).then(|| completed_output_text(object)).flatten();
             let reasoning = if self.reasoning.is_empty() {
                 if name.ends_with("reasoning_summary_text.done") || name.ends_with("reasoning_text.done") {
                     string_field(object, "text")
@@ -297,20 +295,17 @@ impl TurnAccumulator {
                     .and_then(Value::as_object)
                     .and_then(|d| string_field(d, "reason"))
                     .or_else(|| {
-                        response
-                            .get("error")
-                            .and_then(Value::as_object)
-                            .and_then(|e| {
-                                let code = string_field(e, "code");
-                                let message = string_field(e, "message");
-                                if let (Some(code), Some(message)) = (&code, &message) {
-                                    let detail = format!("{code}: {message}");
-                                    if baudet_core::error::looks_like_context_overflow(Some(&detail)) {
-                                        return Some(detail);
-                                    }
+                        response.get("error").and_then(Value::as_object).and_then(|e| {
+                            let code = string_field(e, "code");
+                            let message = string_field(e, "message");
+                            if let (Some(code), Some(message)) = (&code, &message) {
+                                let detail = format!("{code}: {message}");
+                                if baudet_core::error::looks_like_context_overflow(Some(&detail)) {
+                                    return Some(detail);
                                 }
-                                code.or(message)
-                            })
+                            }
+                            code.or(message)
+                        })
                     })
                     .or_else(|| Some(name.to_string()));
             }
@@ -366,7 +361,10 @@ fn string_field(object: &Map<String, Value>, key: &str) -> Option<String> {
 
 fn completed_output_text(event: &Map<String, Value>) -> Option<String> {
     let response = event.get("response").and_then(Value::as_object).unwrap_or(event);
-    let text: String = response.get("output")?.as_array()?.iter()
+    let text: String = response
+        .get("output")?
+        .as_array()?
+        .iter()
         .filter(|item| item.get("type").and_then(Value::as_str) == Some("message"))
         .filter(|item| item.get("role").and_then(Value::as_str) == Some("assistant"))
         .filter_map(|item| item.get("content").and_then(Value::as_array))
@@ -379,7 +377,10 @@ fn completed_output_text(event: &Map<String, Value>) -> Option<String> {
 
 fn reasoning_summary(event: &Map<String, Value>) -> Option<String> {
     let response = event.get("response").and_then(Value::as_object).unwrap_or(event);
-    let blocks = response.get("output")?.as_array()?.iter()
+    let blocks = response
+        .get("output")?
+        .as_array()?
+        .iter()
         .filter(|item| item.get("type").and_then(Value::as_str) == Some("reasoning"))
         .filter_map(|item| item.get("summary").and_then(Value::as_array))
         .flatten()

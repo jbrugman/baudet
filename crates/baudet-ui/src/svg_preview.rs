@@ -1,7 +1,7 @@
 use eframe::egui::{self, Ui};
 use quick_xml::{events::Event, Reader};
 use resvg::{tiny_skia, usvg};
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 
 const MAX_SOURCE_BYTES: usize = 256 * 1024;
 const MAX_PREVIEW_EDGE: f32 = 2048.0;

@@ -1,4 +1,3 @@
-
 use baudet_ui::{chosen_backend, status_balk, with_chosen_backend, Startup, TranscriptApp};
 use std::sync::Mutex;
 use tempfile::TempDir;
@@ -26,11 +25,7 @@ fn de_backend_keuze_zet_composer_en_kop_op_elkaar() {
     assert!(melding.is_none(), "--demo is geen terugval en draagt dus niets uit `chosen_backend`");
     let demo = with_chosen_backend(TranscriptApp::new(backend), true, melding);
     assert!(!demo.composer_enabled(), "--demo heeft geen model om naar te sturen");
-    assert!(
-        demo.header_status().contains(SCRIPTWOORD),
-        "en de kop noemt het script: {:?}",
-        demo.header_status()
-    );
+    assert!(demo.header_status().contains(SCRIPTWOORD), "en de kop noemt het script: {:?}", demo.header_status());
 
     let kaal = TranscriptApp::new(TranscriptApp::demo_backend());
     assert!(!kaal.composer_enabled(), "zonder gekozen backend kan er niets verstuurd worden");

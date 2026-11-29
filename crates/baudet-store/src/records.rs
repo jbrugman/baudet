@@ -1,4 +1,3 @@
-
 use baudet_core::{context::GitMeta, Item, Msg};
 use serde::Deserialize;
 use serde::Serialize;
@@ -77,15 +76,14 @@ pub struct SessionDetail {
 mod tests {
     #[test]
     fn a_detail_line_omits_what_was_never_said() {
-        let detail =
-            SessionDetail {
-                session_id: "s-x".into(),
-                model: None,
-                prev_response_id: None,
-                seq: 0,
-                summary: None,
-                project_id: None,
-            };
+        let detail = SessionDetail {
+            session_id: "s-x".into(),
+            model: None,
+            prev_response_id: None,
+            seq: 0,
+            summary: None,
+            project_id: None,
+        };
         let json = serde_json::to_string(&Record::SessionDetail(detail)).unwrap();
         assert_eq!(json, r#"{"type":"session_detail","payload":{"session_id":"s-x","seq":0}}"#);
     }

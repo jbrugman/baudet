@@ -1,4 +1,3 @@
-
 use crate::catalog::Catalog;
 use crate::permissions::FolderPermission;
 use crate::project::Project;
@@ -61,6 +60,7 @@ mod tests {
             name: "Project".into(),
             folder_path: folder.map(str::to_owned),
             permissions,
+            agent_instructions: false,
             archived: false,
             created_at: 0,
         }

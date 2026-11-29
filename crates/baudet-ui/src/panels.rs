@@ -1,4 +1,3 @@
-
 use crate::app::root_ui_id;
 use crate::layout::{self};
 use crate::palette;
@@ -26,7 +25,6 @@ pub struct Workspace {
     cwd: String,
     message: Option<&'static str>,
     show_hidden: bool,
-
 }
 
 pub struct DirListing {
@@ -139,26 +137,33 @@ fn file_tree_controls(
 ) -> bool {
     let refresh_clicked = {
         let root = crate::app::root_ui_id(ui.ctx());
-        let refresh_clicked = ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let refresh = ui.scope_builder(
-                egui::UiBuilder::new().id(root.with((TREE_REFRESH, "refresh"))),
-                |ui| ui.button(Texts::get(Key::FileTreeRefreshButton))
-                    .on_hover_text(Texts::get(Key::TipFileTreeRefresh))
-                    .clicked(),
-            ).inner;
-            let mut hidden = workspace.show_hidden();
-            if ui.checkbox(&mut hidden, Texts::get(Key::FileTreeHidden)).changed() {
-                workspace.set_show_hidden(hidden);
-            }
-            refresh
-        }).inner;
+        let refresh_clicked = ui
+            .horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let refresh = ui
+                    .scope_builder(egui::UiBuilder::new().id(root.with((TREE_REFRESH, "refresh"))), |ui| {
+                        ui.button(Texts::get(Key::FileTreeRefreshButton))
+                            .on_hover_text(Texts::get(Key::TipFileTreeRefresh))
+                            .clicked()
+                    })
+                    .inner;
+                let mut hidden = workspace.show_hidden();
+                if ui.checkbox(&mut hidden, Texts::get(Key::FileTreeHidden)).changed() {
+                    workspace.set_show_hidden(hidden);
+                }
+                refresh
+            })
+            .inner;
         ui.separator();
         let chosen = workspace.cwd().map(|s| s.to_string());
         let status = FileStatus::build(chosen.as_deref(), changes);
         match &chosen {
             None => {
-                let text = workspace.message().unwrap_or(NO_FOLDER);
+                let text = match workspace.message() {
+                    Some(NO_READ) => Texts::get(Key::FolderReadDenied),
+                    Some(NO_FOLDER) | None => Texts::get(Key::SelectLinkedFolder),
+                    Some(other) => other,
+                };
                 ui.label(dim(text));
             }
             Some(cwd) => {
@@ -170,7 +175,7 @@ fn file_tree_controls(
                 ui.add(egui::Separator::default().spacing(0.0));
                 ScrollArea::both().min_scrolled_height(0.0).auto_shrink([false, false]).show(ui, |ui| {
                     if !root.is_dir() {
-                        ui.label(dim(NO_READ));
+                        ui.label(dim(Texts::get(Key::FolderReadDenied)));
                         return;
                     }
                     compact_tree(ui);
@@ -186,7 +191,6 @@ fn file_tree_controls(
     };
     refresh_clicked
 }
-
 
 pub const SIDEBAR_ADD: &str = "sidebar-add-project";
 
@@ -238,7 +242,8 @@ pub(crate) fn released_split(ui: &mut Ui, id: &str, range: std::ops::RangeInclus
         }
     }
     let origin = ui.data(|data| data.get_temp::<f32>(origin_id));
-    let delta = origin.zip(grip.interact_pointer_pos())
+    let delta = origin
+        .zip(grip.interact_pointer_pos())
         .map(|(origin, position)| (position.y - origin).clamp(*range.start(), *range.end()));
     if grip.dragged() {
         if let Some(delta) = delta {
@@ -282,10 +287,7 @@ fn side_panel(
     let rect = response.response.rect;
     let inset = (visible * 0.5).min(2.0);
     let edge = if left { rect.right() - inset } else { rect.left() + inset };
-    let strip = egui::Rect::from_center_size(
-        egui::pos2(edge, rect.center().y),
-        egui::vec2(8.0, rect.height()),
-    );
+    let strip = egui::Rect::from_center_size(egui::pos2(edge, rect.center().y), egui::vec2(8.0, rect.height()));
     let delta = split_grip(ui, strip, ui.make_persistent_id((id, "split")), true).drag_delta().x;
     if delta != 0.0 {
         let delta = if left { delta } else { -delta };
@@ -295,7 +297,11 @@ fn side_panel(
 }
 
 pub fn project_sidebar(
-    ui: &mut Ui, model: &mut SidebarModel, width: &mut f32, visible: f32, max: f32,
+    ui: &mut Ui,
+    model: &mut SidebarModel,
+    width: &mut f32,
+    visible: f32,
+    max: f32,
 ) -> Vec<SidebarIntent> {
     let mut intents = Vec::new();
     side_panel(ui, Panel::left("projects"), "projects", width, visible, max, |ui| {
@@ -318,29 +324,44 @@ pub fn project_sidebar(
         // Reserve space for project permissions before allocating the scrolling tree.
         let footer_id = egui::Id::new("project-details");
         let previous = egui::containers::PanelState::load(ui.ctx(), footer_id);
-        let footer = Panel::bottom(footer_id).frame(egui::Frame::NONE).show(ui, |ui| {
-            match model.permission_state() {
-                None => {
-                    ui.horizontal(|ui| {
-                        ui.label(FOLDER_LABEL);
-                        ui.label(dim(FOLDER_NONE));
-                    });
-                }
-                Some(state) => {
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.strong(Texts::get(Key::FolderPermissionsTitle));
-                        ScrollArea::horizontal().id_salt("project-folder").show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(FOLDER_LABEL);
-                                ui.add(egui::Label::new(state.folder.as_deref().unwrap_or(FOLDER_NONE)).extend());
-                            });
+        let footer = Panel::bottom(footer_id).frame(egui::Frame::NONE).show(ui, |ui| match model.permission_state() {
+            None => {
+                ui.horizontal(|ui| {
+                    ui.label(Texts::get(Key::LinkedFolderLabel));
+                    ui.label(dim(Texts::get(Key::NoLinkedFolder)));
+                });
+            }
+            Some(state) => {
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.strong(Texts::get(Key::FolderPermissionsTitle));
+                    ScrollArea::horizontal().id_salt("project-folder").show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(Texts::get(Key::LinkedFolderLabel));
+                            ui.add(
+                                egui::Label::new(
+                                    state.folder.as_deref().unwrap_or_else(|| Texts::get(Key::NoLinkedFolder)),
+                                )
+                                .extend(),
+                            );
                         });
-                        if let Some(capability) = &state.disk_capability {
-                            ui.label(dim(capability.clone()));
-                        }
-                        permission_boxes(ui, &state, model);
                     });
-                }
+                    if let Some(capability) = &state.disk_capability {
+                        ui.label(dim(capability.clone()));
+                    }
+                    permission_boxes(ui, &state, model);
+                    if let Some(project) = model.selected_project() {
+                        let mut enabled = project.agent_instructions;
+                        let toggle = ui
+                            .add_enabled(
+                                project.can_load_agent_instructions(),
+                                egui::Checkbox::new(&mut enabled, Texts::get(Key::ProjectInstructionsSkills)),
+                            )
+                            .on_hover_text(Texts::get(Key::TipProjectInstructionsSkills));
+                        if toggle.changed() {
+                            let _ = model.catalog().set_agent_instructions(&project.id, enabled);
+                        }
+                    }
+                });
             }
         });
         if previous.map(|state| state.size().y) != Some(footer.response.rect.height()) {
@@ -349,37 +370,43 @@ pub fn project_sidebar(
 
         ui.add(egui::Separator::default().spacing(0.0));
 
-        ScrollArea::both().id_salt("project-tree").min_scrolled_height(0.0).auto_shrink([false, false]).show(ui, |ui| {
-            compact_tree(ui);
-            let projects = model.catalog().list_projects();
-            for project in &projects {
-                let sessions = model.catalog().sessions_in(Some(&project.id));
-                let response = egui::CollapsingHeader::new(project_label(&project.name, project.archived))
+        ScrollArea::both().id_salt("project-tree").min_scrolled_height(0.0).auto_shrink([false, false]).show(
+            ui,
+            |ui| {
+                compact_tree(ui);
+                let projects = model.catalog().list_projects();
+                for project in &projects {
+                    let sessions = model.catalog().sessions_in(Some(&project.id));
+                    let response = egui::CollapsingHeader::new(project_label(&project.name, project.archived))
+                        .icon(compact_chevron)
+                        .id_salt(project.id.clone())
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            for session in &sessions {
+                                session_row(ui, model, Some(project.id.clone()), session, &mut intents);
+                            }
+                        });
+                    row_menu(ui, &response.header_response, model, Some(project.id.clone()), None, &mut intents);
+                }
+
+                let inbox = model.catalog().sessions_in(None);
+                let inbox_label = if model.selection() == Some(&Selection::Unassigned) {
+                    egui::RichText::new(Texts::get(Key::InboxNode)).strong()
+                } else {
+                    egui::RichText::new(Texts::get(Key::InboxNode))
+                };
+                let response = egui::CollapsingHeader::new(inbox_label)
                     .icon(compact_chevron)
-                    .id_salt(project.id.clone())
+                    .id_salt(UNASSIGNED)
                     .default_open(true)
                     .show(ui, |ui| {
-                        for session in &sessions {
-                            session_row(ui, model, Some(project.id.clone()), session, &mut intents);
+                        for session in &inbox {
+                            session_row(ui, model, None, session, &mut intents);
                         }
                     });
-                row_menu(ui, &response.header_response, model, Some(project.id.clone()), None, &mut intents);
-            }
-
-            let inbox = model.catalog().sessions_in(None);
-            let inbox_label = if model.selection() == Some(&Selection::Unassigned) {
-                egui::RichText::new(Texts::get(Key::InboxNode)).strong()
-            } else {
-                egui::RichText::new(Texts::get(Key::InboxNode))
-            };
-            let response =
-                egui::CollapsingHeader::new(inbox_label).icon(compact_chevron).id_salt(UNASSIGNED).default_open(true).show(ui, |ui| {
-                    for session in &inbox {
-                        session_row(ui, model, None, session, &mut intents);
-                    }
-                });
-            row_menu(ui, &response.header_response, model, None, None, &mut intents);
-        });
+                row_menu(ui, &response.header_response, model, None, None, &mut intents);
+            },
+        );
     });
     intents
 }
@@ -394,14 +421,13 @@ fn session_row(
     let selected = model.selected_session_id() == Some(session.id.as_str());
     let row = ui
         .push_id(session.id.clone(), |ui| {
-            let button = egui::Button::new(&session.title).truncate().frame(false)
+            let button = egui::Button::new(&session.title)
+                .truncate()
+                .frame(false)
                 .min_size(egui::vec2(ui.available_width(), 0.0));
             let button = if selected {
-                let fill = if ui.visuals().dark_mode {
-                    palette::ACTIVE_SESSION
-                } else {
-                    ui.visuals().selection.bg_fill
-                };
+                let fill =
+                    if ui.visuals().dark_mode { palette::ACTIVE_SESSION } else { ui.visuals().selection.bg_fill };
                 button.frame(true).fill(fill).stroke(egui::Stroke::NONE)
             } else {
                 button
@@ -499,7 +525,9 @@ fn ask_and_confirm(ui: &mut Ui, model: &mut SidebarModel, intents: &mut Vec<Side
         ui.horizontal_wrapped(|ui| {
             ui.label(ask.prompt());
             let field = ui.add(
-                egui::TextEdit::singleline(&mut model.name_entry).hint_text("naam").desired_width(VRAAG_VELD_BREEDTE),
+                egui::TextEdit::singleline(&mut model.name_entry)
+                    .hint_text(Texts::get(Key::NamePlaceholder))
+                    .desired_width(VRAAG_VELD_BREEDTE),
             );
             field.request_focus();
             let submitted = field.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -537,7 +565,9 @@ fn ask_and_confirm(ui: &mut Ui, model: &mut SidebarModel, intents: &mut Vec<Side
                 .clicked();
             if yes {
                 match model.answer_confirm(true) {
-                    Some(crate::sidebar::SidebarOutcome::DeleteSession(id)) => intents.push(SidebarIntent::DeleteSession(id)),
+                    Some(crate::sidebar::SidebarOutcome::DeleteSession(id)) => {
+                        intents.push(SidebarIntent::DeleteSession(id))
+                    }
                     Some(crate::sidebar::SidebarOutcome::DeletedProject) => intents.push(SidebarIntent::ProjectDeleted),
                     None => {}
                 }
@@ -656,9 +686,8 @@ fn menu_item(ui: &mut Ui, model: &SidebarModel, project: Option<&str>, session: 
             if ui.button(archive_label).clicked() {
                 return Some(MenuAction::ToggleArchive);
             }
-            let link = ui
-                .push_id(ROW_MENU_LINK, |ui| ui.add(egui::Button::new(Texts::get(Key::LinkFolderButton))))
-                .inner;
+            let link =
+                ui.push_id(ROW_MENU_LINK, |ui| ui.add(egui::Button::new(Texts::get(Key::LinkFolderButton)))).inner;
             if link.clicked() {
                 return Some(MenuAction::LinkFolder);
             }
@@ -749,8 +778,8 @@ fn compact_tree(ui: &mut Ui) {
 pub(crate) fn compact_chevron(ui: &mut Ui, openness: f32, response: &egui::Response) {
     let rotation = egui::emath::Rot2::from_angle(openness * std::f32::consts::FRAC_PI_2);
     let center = response.rect.center();
-    let points = [egui::vec2(-2.0, -3.0), egui::vec2(1.0, 0.0), egui::vec2(-2.0, 3.0)]
-        .map(|point| center + rotation * point);
+    let points =
+        [egui::vec2(-2.0, -3.0), egui::vec2(1.0, 0.0), egui::vec2(-2.0, 3.0)].map(|point| center + rotation * point);
     ui.painter().line(points.to_vec(), egui::Stroke::new(1.2, palette::TEXT));
 }
 
@@ -766,25 +795,25 @@ fn tree(
     let listing = workspace.tree_at(dir);
     for path in &listing.dirs {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        egui::CollapsingHeader::new(truncate_head(&name, KEEP_TAIL)).icon(compact_chevron).id_salt(path.display().to_string()).show(
-            ui,
-            |ui| {
+        egui::CollapsingHeader::new(truncate_head(&name, KEEP_TAIL))
+            .icon(compact_chevron)
+            .id_salt(path.display().to_string())
+            .show(ui, |ui| {
                 if depth >= MAX_DEPTH {
                     ui.label(dim("…"));
                 } else {
                     tree(ui, workspace, path, depth + 1, status, root, actions);
                 }
-            },
-        );
+            });
     }
     for path in &listing.files {
         file_row(ui, path, status.get(path), root, actions);
     }
     if listing.truncated {
-        ui.label(dim(format!("… cut at {MAX_ENTRIES_PER_DIR} entries")));
+        ui.label(dim(Texts::fmt(Key::FolderListingLimit, &[&MAX_ENTRIES_PER_DIR])));
     }
     if listing.files.is_empty() && listing.dirs.is_empty() {
-        ui.label(dim("empty folder"));
+        ui.label(dim(Texts::get(Key::EmptyFolder)));
     }
 }
 
@@ -816,31 +845,30 @@ fn changes_band(
     let max = (column - 100.0).max(0.0);
     let floor = (layout::CHANGES_MIN + header).min(max);
     let band = stored.clamp(floor, max);
-    Panel::bottom("filetree-changes")
-        .exact_size(band)
-        .frame(egui::Frame::NONE)
-        .show_separator_line(false)
-        .show(ui, |ui| {
+    Panel::bottom("filetree-changes").exact_size(band).frame(egui::Frame::NONE).show_separator_line(false).show(
+        ui,
+        |ui| {
             let delta = horizontal_grip(ui, "files-split-handle").drag_delta().y;
             if delta != 0.0 {
                 dividers.files = (band - delta).clamp(floor, max).round() as i32;
                 ui.request_repaint();
             }
             changes_body(ui, changes, chosen, actions);
-        });
+        },
+    );
 }
 
 fn changes_body(ui: &mut Ui, changes: &Changes, chosen: Option<&str>, actions: &mut FileRowActions) {
     ui.strong(if chosen.is_none() {
         " ".to_string()
     } else if changes.unavailable {
-        "git did not answer".to_string()
+        Texts::get(Key::FileTreeGitUnavailable).to_owned()
     } else if changes.meta.is_none() {
-        "not a git repository".to_string()
+        Texts::get(Key::FileTreeChangesNotGit).to_owned()
     } else if changes.paths.is_empty() {
-        "no changes".to_string()
+        Texts::get(Key::FileTreeChangesClean).to_owned()
     } else {
-        format!("changes ({})", changes.paths.len())
+        Texts::fmt(Key::FileTreeChangesHeader, &[&changes.paths.len()])
     });
     let Some(root) = chosen.map(Path::new) else { return };
     ScrollArea::both().min_scrolled_height(0.0).auto_shrink([false, false]).show(ui, |ui| {
@@ -938,10 +966,10 @@ fn branch_line(ui: &mut Ui, meta: &GitMeta) {
             ui.label(format!("{branch} (no commits yet)"));
         }
         (None, Some(hash)) => {
-            ui.label(format!("detached@{}", short(hash)));
+            ui.label(Texts::fmt(Key::GitDetachedHead, &[&short(hash)]));
         }
         (None, None) => {
-            ui.label(dim("no branch"));
+            ui.label(dim(Texts::get(Key::NoGitBranch)));
         }
     }
     if let Some(url) = &meta.repository_url {
@@ -959,10 +987,7 @@ fn ink_for(change: ChangeKind) -> Color32 {
 }
 
 fn relative_to(root: &str, path: &Path) -> Option<String> {
-    path.strip_prefix(root)
-        .ok()
-        .and_then(Path::to_str)
-        .map(|rel| rel.replace(std::path::MAIN_SEPARATOR, "/"))
+    path.strip_prefix(root).ok().and_then(Path::to_str).map(|rel| rel.replace(std::path::MAIN_SEPARATOR, "/"))
 }
 
 struct FileStatus {
@@ -984,7 +1009,6 @@ impl FileStatus {
         self.statuses.get(&rel).copied()
     }
 }
-
 
 pub const PANEL_TOGGLES: &str = "panel-toggles";
 
@@ -1084,6 +1108,32 @@ fn truncate_head(text: &str, keep_tail: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn given_a_project_name_is_entered_when_enter_is_pressed_then_the_project_is_created() {
+        let home = tempfile::tempdir().unwrap();
+        let mut model = SidebarModel::new(baudet_projects::Catalog::open(home.path()).unwrap());
+        model.start_name(NameAsk::NewProject, None);
+        model.name_entry = "Fixture project".to_owned();
+        let ctx = egui::Context::default();
+        for pressed in [false, true] {
+            let events = pressed
+                .then_some(egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::default(),
+                })
+                .into_iter()
+                .collect();
+            ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                ask_and_confirm(ui, &mut model, &mut Vec::new());
+            })
+            .drop_without_applying_deltas();
+        }
+        assert!(model.catalog().list_projects().iter().any(|project| project.name == "Fixture project"));
+    }
 
     fn name_of(path: &Path) -> String {
         path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()

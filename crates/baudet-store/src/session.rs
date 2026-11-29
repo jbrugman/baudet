@@ -1,4 +1,3 @@
-
 use baudet_core::{Item, Msg};
 
 pub use crate::history::PER_TURN_OVERHEAD;
@@ -96,8 +95,7 @@ mod tests {
         assert_eq!(Session::estimate_tokens_of(&messages, 0), 5);
         let longer = [Msg::user("vraag"), Msg::assistant("werk")];
         assert_eq!(Session::estimate_tokens_of(&longer, 0), 12);
-        let longest =
-            [Msg::user("vraag"), Msg::assistant("werk"), Msg::new("user", "o".repeat(93))];
+        let longest = [Msg::user("vraag"), Msg::assistant("werk"), Msg::new("user", "o".repeat(93))];
         assert_eq!(Session::estimate_tokens_of(&longest, 0), 47);
     }
 
@@ -148,10 +146,8 @@ mod tests {
         session.items.push(item("i-2", "twee"));
         session.persisted_items_tail_id = Some("i-2".into());
         session.items.insert(0, item("i-0", "nul"));
-        let start = session
-            .items
-            .iter()
-            .rposition(|row| Some(row.item_id()) == session.persisted_items_tail_id.as_deref());
+        let start =
+            session.items.iter().rposition(|row| Some(row.item_id()) == session.persisted_items_tail_id.as_deref());
         let tail = &session.items[start.unwrap() + 1..];
         assert_eq!(tail.len(), 0, "voorzetten is geen write, dus er gaat niets naar de store");
         session.items.push(item("i-3", "drie"));

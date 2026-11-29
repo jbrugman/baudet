@@ -2,10 +2,6 @@
 # de 600 tests draaiden nergens. Deze job vangt terugkerende fouten (de linux-fix van
 # commit c05d493 en zijn regressiontest waren hier onmogelijk geweest zonder deze stap).
 #
-# Bewust GEEN cargo fmt --check en GEEN cargo clippy -D warnings: er staan ~90
-# fmt-afwijkingen en ~20 clippy-warnings op de plank; die poorten groenen kost een
-# grote losse diff en hoort in een eigen wijziging, niet in de minimale CI-stap.
-#
 # Geen externe cache-action: rustup leest `rust-toolchain.toml` (kanaal 1.95.0) zelf,
 # en Cargo pakt de platform-gebonden crate-hashes (Linux-cache zou macOS/Windows breken).
 name: Tests
@@ -25,6 +21,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
+
+      - name: Rust formatting
+        run: cargo fmt --all -- --check
 
       # Systeem-sysdeps voor eframe/0.36 (features wayland+x11) en rfd (xdg-portal+wayland).
       # Rust bouwt deze crates ook zonder X-server, maar pkg-config vindt ze alleen met headers.
@@ -50,6 +49,9 @@ jobs:
           /usr/bin/bwrap --unshare-user --disable-userns --unshare-pid --unshare-net \
             --unshare-ipc --unshare-uts --ro-bind / / -- /bin/true
 
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
       - name: Workspace-tests
         run: cargo test --workspace --locked --no-fail-fast
 
@@ -59,7 +61,9 @@ jobs:
         run: cargo test --workspace --locked workspace_enforces_project_permissions_without_command_approval -- --ignored
 
   windows-isolation:
+    # Zonder fail-fast annuleert GitHub het ARM-exemplaar zodra windows-2022 faalt.
     strategy:
+      fail-fast: false
       matrix:
         runner: [windows-2022, windows-11-arm]
     runs-on: ${{ matrix.runner }}
@@ -71,5 +75,3 @@ jobs:
         run: cargo test --locked -p baudet-tool --test windows_appcontainer
       - name: Windows workspace snapshot
         run: cargo test --locked -p baudet-tool --lib windows_workspace::tests
-      - name: Windows isolated Git
-        run: cargo test --locked -p baudet-tool --lib given_windows_git_write_rights
