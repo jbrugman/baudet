@@ -42,6 +42,7 @@ enum Intent {
     Stop,
     Quit,
     Configure(Option<Result<Arc<dyn Backend>, String>>, Box<baudet_settings::Settings>),
+    RefreshContext,
     LoadSession(String),
     CloseDeletedSession(String),
     DeleteSession { id: String, reply: mpsc::Sender<Result<DeletedConversation, String>> },
@@ -533,35 +534,60 @@ impl TranscriptApp {
         }
 
         CentralPanel::default().show(ui, |ui| {
-            Panel::top("tabs").show(ui, |ui| {
-                let root = root_ui_id(ui.ctx());
-                let tab_size = tab_size(ui);
-                ui.style_mut().spacing.item_spacing.x = TAB_GAP;
-                ui.horizontal_top(|ui| {
-                    for candidate in Tab::ALL {
-                        let slot = egui::Rect::from_min_size(ui.next_widget_position(), tab_size);
-                        let clicked = ui
-                            .scope_builder(
-                                UiBuilder::new()
-                                    .id(root.with((TABSTRIP, candidate.label())))
-                                    .max_rect(slot)
-                                    .layout(egui::Layout::top_down(egui::Align::Center)),
-                                |ui| {
-                                    ui.add_sized(
-                                        tab_size,
-                                        egui::Button::selectable(tab == candidate, candidate.label())
-                                            .frame_when_inactive(true),
-                                    )
-                                    .clicked()
-                                },
-                            )
-                            .inner;
-                        if clicked {
-                            self.active_tab = Some(candidate);
-                        }
-                    }
-                });
+            let tab_size = tab_size(ui);
+            let tab_frame = egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin {
+                left: 8,
+                right: 8,
+                top: 5,
+                bottom: 0,
             });
+            let separator = ui.visuals().widgets.noninteractive.bg_stroke.width.round();
+            Panel::top("tabs")
+                .exact_size(tab_size.y + tab_frame.inner_margin.sum().y + separator)
+                .frame(tab_frame)
+                .show(ui, |ui| {
+                    let root = root_ui_id(ui.ctx());
+                    ui.spacing_mut().item_spacing.x = TAB_GAP;
+                    let widgets = &mut ui.visuals_mut().widgets;
+                    for widget in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
+                        widget.expansion = 0.0;
+                    }
+                    ui.horizontal_top(|ui| {
+                        for candidate in Tab::ALL {
+                            let slot = egui::Rect::from_min_size(ui.next_widget_position(), tab_size);
+                            let clicked = ui
+                                .scope_builder(
+                                    UiBuilder::new()
+                                        .id(root.with((TABSTRIP, candidate.label())))
+                                        .max_rect(slot)
+                                        .layout(egui::Layout::top_down(egui::Align::Center)),
+                                    |ui| {
+                                        let selected = tab == candidate;
+                                        let response = ui.add_sized(
+                                            tab_size,
+                                            egui::Button::selectable(selected, candidate.label())
+                                                .frame_when_inactive(true)
+                                                .corner_radius(egui::CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 }),
+                                        );
+                                        if selected {
+                                            let rect = response.rect;
+                                            let y = rect.bottom() - 2.0;
+                                            ui.painter().hline(
+                                                rect.x_range().shrink(1.0),
+                                                y,
+                                                egui::Stroke::new(2.0, ui.visuals().selection.stroke.color),
+                                            );
+                                        }
+                                        response.clicked()
+                                    },
+                                )
+                                .inner;
+                            if clicked {
+                                self.active_tab = Some(candidate);
+                            }
+                        }
+                    });
+                });
             match tab {
                 Tab::Chat => {
                     if needs_approval {
@@ -616,10 +642,13 @@ impl TranscriptApp {
     fn status_line(status: &ContextStatus) -> String {
         let reading = status.reading;
         let compact = if !reading.trimming && reading.percent > 80 { Texts::get(Key::CompactRecommended) } else { "" };
-        let context = if reading.budget == 0 {
-            format!("~{} / ? tokens (?%){compact}", reading.used)
-        } else {
-            format!("~{} / {} tokens ({}%){compact}", reading.used, reading.budget, reading.percent)
+        let capacity = status.context_window.or_else(|| (reading.budget > 0).then_some(reading.budget));
+        let context = match capacity {
+            Some(capacity) => {
+                let percent = reading.used.saturating_mul(100) / u64::from(capacity);
+                format!("~{} / {capacity} tokens ({percent}%){compact}", reading.used)
+            }
+            None => format!("~{} tokens", reading.used),
         };
         if let Some(turn) = &status.last_turn {
             let id = turn.response_id.as_deref().unwrap_or("?");
@@ -1012,6 +1041,7 @@ impl TranscriptApp {
         if let Some(attachment) = &self.attachment {
             let remove = ui
                 .horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = palette::ACTION_SPACING;
                     attachment.show_thumbnail(ui);
                     ui.label(Texts::get(Key::ImageAttached));
                     ui.small_button(Texts::get(Key::ImageRemoveButton)).clicked()
@@ -1027,7 +1057,7 @@ impl TranscriptApp {
         let send_label = if self.busy { Key::SteerButton } else { Key::SendButton };
         let (send_clicked, compact_clicked, stop_clicked) = ui
             .horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(9.0, 8.0);
+                ui.spacing_mut().item_spacing = palette::ACTION_SPACING;
                 let stop_text = Texts::get(Key::StopButton);
                 let font = egui::TextStyle::Button.resolve(ui.style());
                 let text_width = ui.painter().layout_no_wrap(stop_text.to_owned(), font, palette::TEXT).size().x;
@@ -1076,16 +1106,22 @@ impl TranscriptApp {
             .min_scrolled_height(0.0)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.add_enabled(
-                    self.server_beurt,
-                    egui::TextEdit::multiline(&mut self.input)
-                        .id(composer_id)
-                        .hint_text(Texts::get(Key::ComposerPlaceholder))
-                        .desired_rows(1)
-                        .min_size(egui::vec2(0.0, (input_height - 8.0).max(0.0)))
-                        .lock_focus(false)
-                        .desired_width(f32::INFINITY),
-                )
+                let inset = 5;
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin::symmetric(0, inset))
+                    .show(ui, |ui| {
+                        ui.add_enabled(
+                            self.server_beurt,
+                            egui::TextEdit::multiline(&mut self.input)
+                                .id(composer_id)
+                                .hint_text(Texts::get(Key::ComposerPlaceholder))
+                                .desired_rows(1)
+                                .min_size(egui::vec2(0.0, (input_height - 2.0 * f32::from(inset)).max(0.0)))
+                                .lock_focus(false)
+                                .desired_width(f32::INFINITY),
+                        )
+                    })
+                    .inner
             })
             .inner;
         if self.server_beurt
@@ -1649,6 +1685,36 @@ mod geometry_tests {
     }
 
     #[test]
+    fn given_either_theme_when_the_empty_composer_is_focused_then_its_top_border_is_visible() {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let ctx = egui::Context::default();
+            palette::install(&ctx);
+            ctx.set_theme(theme);
+            let mut app = TranscriptApp::new(TranscriptApp::demo_backend()).with_server(String::new());
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(700.0, 180.0))),
+                ..Default::default()
+            };
+            let mut fill = egui::Color32::TRANSPARENT;
+            let output = ctx.run_ui(input, |ui| {
+                fill = ui.visuals().text_edit_bg_color();
+                let id = ui.make_persistent_id(COMPOSER_FIELD);
+                ui.memory_mut(|memory| memory.request_focus(id));
+                app.composer(ui, 180.0);
+            });
+            let frame = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == fill && rect.rect.width() > 600.0 => {
+                    Some((rect.rect, shape.clip_rect))
+                }
+                _ => None,
+            });
+            output.drop_without_applying_deltas();
+            let (rect, clip) = frame.expect("the composer should paint a text field");
+            assert!(rect.top() >= clip.top(), "{theme:?}: {rect:?} clipped to {clip:?}");
+        }
+    }
+
+    #[test]
     fn enter_inserts_a_newline_and_ctrl_enter_submits_the_draft_once() {
         let mut app = TranscriptApp::new(TranscriptApp::demo_backend()).with_server(String::new());
         app.thinking_hidden = true;
@@ -2008,6 +2074,7 @@ mod geometry_tests {
         std::thread::spawn(move || {
             let outcome = approvals.request(
                 ApprovalRequest::RunCommand {
+                    reason: None,
                     command: "git add -- README.md".into(),
                     cwd: Some("/fixture/project".into()),
                     timeout_seconds: Some(30),
@@ -2538,7 +2605,16 @@ fn worker_loop(
                 if let Some(instructions) =
                     project.as_ref().and_then(baudet_projects::agent_instructions::AgentInstructions::open)
                 {
-                    settings.system_prompt = instructions.append_to_prompt(settings.resolved_system_prompt());
+                    let prompt = settings_file.path().parent().map_or_else(
+                        || settings.resolved_system_prompt().to_owned(),
+                        |dir| {
+                            baudet_projects::agent_instructions::AgentInstructions::prepend_user_guidance(
+                                dir,
+                                settings.resolved_system_prompt(),
+                            )
+                        },
+                    );
+                    settings.system_prompt = instructions.append_to_prompt(&prompt);
                 }
                 let tools_active = AppState::tools_active(&settings, project.as_ref());
                 let auto_compact = settings.context_strategy == baudet_settings::config::ContextStrategy::AutoCompact;
@@ -2656,7 +2732,7 @@ fn worker_loop(
                         Ok(intent @ (Intent::DeleteSession { .. } | Intent::CloseDeletedSession(_))) => {
                             deferred.push_back(intent)
                         }
-                        Ok(Intent::LoadSession(_) | Intent::LoadOlder) => {}
+                        Ok(Intent::RefreshContext | Intent::LoadSession(_) | Intent::LoadOlder) => {}
                         Err(_) => {}
                     }
                 }
@@ -2690,6 +2766,7 @@ fn worker_loop(
                 continue;
             }
             Intent::Stop => state.cancel_turn(),
+            Intent::RefreshContext => {}
             Intent::Configure(backend, settings) => {
                 apply_configuration(&state, backend, *settings, &mut connection_problem);
             }
@@ -2827,6 +2904,22 @@ fn apply_configuration(
     state.set_request_choices(settings.model, settings.reasoning, settings.max_output_tokens);
 }
 
+fn remember_listed_windows(
+    settings: &mut baudet_settings::Settings,
+    endpoint: &str,
+    models: &[baudet_settings::Model],
+) -> bool {
+    let mut changed = false;
+    for model in models {
+        let Some(tokens) = model.context_window.filter(|tokens| *tokens > 0) else { continue };
+        let key = baudet_store::window_key(endpoint, &model.id);
+        if settings.listed_context_windows.insert(key, tokens) != Some(tokens) {
+            changed = true;
+        }
+    }
+    changed
+}
+
 fn settings_worker_loop(
     commands: mpsc::Receiver<SettingsCommand>,
     report: mpsc::Sender<SettingsEvent>,
@@ -2841,10 +2934,23 @@ fn settings_worker_loop(
                 update_mcp(command, &report);
             }
             SettingsCommand::Fetch { endpoint, api_key } => {
-                let result = match Provider::with_key(&endpoint, api_key) {
-                    Ok(provider) => provider.list_models(),
-                    Err(error) => Err(error),
-                };
+                let result = Provider::with_key(&endpoint, api_key).and_then(|provider| {
+                    let models = provider.list_models()?;
+                    let mut settings = file.read().settings().clone();
+                    if remember_listed_windows(&mut settings, provider.base_url(), &models) {
+                        match file.write(&settings) {
+                            Ok(_) => {
+                                if let Some(configure) = &configure {
+                                    let _ = configure.send(Intent::RefreshContext);
+                                }
+                            }
+                            Err(error) => {
+                                let _ = report.send(SettingsEvent::Saved(Err(error)));
+                            }
+                        }
+                    }
+                    Ok(models)
+                });
                 let _ = report.send(SettingsEvent::Listing(result, endpoint));
             }
             SettingsCommand::Probe { endpoint, api_key } => {
@@ -2895,6 +3001,7 @@ fn settings_worker_loop(
                 settings.appearance = current.settings().appearance;
                 settings.zoom_factor = current.settings().zoom_factor;
                 settings.learned_context_windows = current.settings().learned_context_windows.clone();
+                settings.listed_context_windows = current.settings().listed_context_windows.clone();
                 let outcome = file.write(&settings);
                 if outcome.is_ok() {
                     if let Some(configure) = &configure {

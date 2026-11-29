@@ -5,21 +5,22 @@ use baudet_core::{
     AgentMessageItem, ApprovalDecision, ApprovalRequest, CommandExecutionItem, FileChangeItem, ImageItem, Item,
     ItemKind, ItemStatus, Msg, ReasoningItem, ThreadEvent, ToolCallItem, UserMessageItem,
 };
-use baudet_projects::{tool_gate, FolderPermission, Project};
+use baudet_projects::{agent_instructions::AgentInstructions, tool_gate, FolderPermission, Project};
 use baudet_settings::{config::ToolMode, Settings};
 use baudet_store::ContextStrategy;
 use baudet_tool::{
     call_extractor::{protocol_for, ExtraTool},
     edit_file::EditFileTool,
     execute_tool::ExecuteTool,
+    folder_boundary::{FolderBoundary, Resolved},
     git_tool::GitTool,
     mcp::McpServers,
     read_file::ReadFileTool,
-    tool::{Tool, ToolContext, ToolRegistry},
+    tool::{Tool, ToolCall, ToolContext, ToolRegistry},
     tool_loop::{ItemSink, LoopOutcome, LoopRun, ToolLoop},
     turn_source::{TurnFuture, TurnRequest, TurnSource},
 };
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc, Mutex,
@@ -157,6 +158,7 @@ impl AppState {
             system.push_str(&protocol_for(&names, &extra, git_writes));
         }
         let registry = ToolRegistry::new(tools);
+        let instructions = project.and_then(AgentInstructions::open);
         let ctx = tool_context(run, root, read, write, exec);
         let choices = self.choices.lock().unwrap().clone();
         let backend = self.backend();
@@ -164,6 +166,66 @@ impl AppState {
         let previous = previous.as_deref().filter(|_| Self::server_session_eligible(s, &limits));
         let context_ceiling =
             if limits.strategy == ContextStrategy::StopAtLimit { limits.context_ceiling() } else { 0 };
+        let allowance = if context_ceiling == 0 { limits.fold_ceiling() as u64 } else { context_ceiling };
+        let max_guidance = if allowance == 0 { 8_192 } else { (allowance / 4).min(8_192) as usize };
+        let guidance_state = Mutex::new((HashSet::new(), max_guidance));
+        let guidance = |calls: &[ToolCall]| {
+            let mut state = guidance_state.lock().unwrap();
+            let (seen, remaining) = &mut *state;
+            let mut presented = HashSet::new();
+            let mut notes = Vec::with_capacity(calls.len());
+            for call in calls {
+                let mut note = String::new();
+                if let Some((instructions, file)) = instructions
+                    .as_ref()
+                    .zip(call.arg_str("file"))
+                    .filter(|_| matches!(call.tool.as_str(), "read_file" | "edit_file"))
+                {
+                    let target = root.map(std::path::Path::new).and_then(|root| {
+                        match FolderBoundary::resolve_file_within(root, file) {
+                            Resolved::Inside(file) => file.strip_prefix(root).ok().map(std::path::Path::to_path_buf),
+                            Resolved::Refused(_) => None,
+                        }
+                    });
+                    for (path, text) in target.into_iter().flat_map(|path| instructions.scoped_documents(&path)) {
+                        if seen.contains(&path) {
+                            continue;
+                        }
+                        if presented.contains(&path) {
+                            note.push_str(&format!("Apply {} supplied in this tool batch.\n", path.display()));
+                            continue;
+                        }
+                        let text = match text {
+                            Ok(text) => text,
+                            Err(error) => {
+                                note.push_str(&format!(
+                                    "Cannot load {}: {error}. Ask the user to resolve this.\n",
+                                    path.display()
+                                ));
+                                continue;
+                            }
+                        };
+                        let document = format!(
+                            "Project guidance from {} (more specific rules take precedence):\n{text}\n",
+                            path.display()
+                        );
+                        if document.len() > *remaining {
+                            note.push_str(&format!(
+                                "{} exceeds the scoped guidance budget. Ask the user to shorten it.\n",
+                                path.display()
+                            ));
+                            continue;
+                        }
+                        *remaining -= document.len();
+                        presented.insert(path);
+                        note.push_str(&document);
+                    }
+                }
+                notes.push((!note.is_empty()).then_some(note));
+            }
+            seen.extend(presented);
+            notes
+        };
         let source = Source {
             backend: &*backend,
             choices,
@@ -178,6 +240,7 @@ impl AppState {
                 .chain_response_id(previous.is_some())
                 .require_completion(use_tools)
                 .with_steering(steering)
+                .with_call_guidance(&guidance)
                 .context_ceiling(context_ceiling)
                 .run(&mut LoopRun {
                     history: &history,
@@ -267,7 +330,7 @@ fn tool_context(
     let stopped = Arc::clone(&run.cancelled);
     let pinned = Arc::new(Mutex::new(s.auto_allow_commands.clone()));
     let approval_pins = Arc::clone(&pinned);
-    ctx.approve_command = Box::new(move |command, cwd, timeout, pin| {
+    let request_command = move |command: &str, cwd: &str, timeout, pin: Option<&str>, reason: Option<&str>| {
         if stopped.load(Ordering::Relaxed) {
             return false;
         }
@@ -275,16 +338,25 @@ fn tool_context(
             command: command.into(),
             cwd: Some(cwd.into()),
             timeout_seconds: i32::try_from(timeout).ok(),
-            always_key: Some(pin.into()),
+            always_key: pin.map(str::to_owned),
+            reason: reason.map(str::to_owned),
         }) {
             ApprovalDecision::AcceptForSession if !stopped.load(Ordering::Relaxed) => {
-                approval_pins.lock().unwrap().push(pin.to_owned());
+                if let Some(pin) = pin {
+                    approval_pins.lock().unwrap().push(pin.to_owned());
+                }
                 true
             }
             ApprovalDecision::Accept => !stopped.load(Ordering::Relaxed),
             _ => false,
         }
-    });
+    };
+    let shell_request = request_command.clone();
+    ctx.approve_shell = Some(Box::new(move |command, cwd, timeout, pin, reason| {
+        shell_request(command, cwd, timeout, pin, Some(reason))
+    }));
+    ctx.approve_command =
+        Box::new(move |command, cwd, timeout, pin| request_command(command, cwd, timeout, Some(pin), None));
     let approval = run.approval;
     let stopped = Arc::clone(&run.cancelled);
     let allowed = Mutex::new(s.mcp_allow_servers.clone());

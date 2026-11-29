@@ -53,13 +53,14 @@ impl Approvals {
                 arguments.clone(),
                 Some(SavedGrant::Mcp(server_id.clone())),
             ),
-            ApprovalRequest::RunCommand { command, cwd, timeout_seconds, always_key } => (
+            ApprovalRequest::RunCommand { command, cwd, timeout_seconds, always_key, reason } => (
                 Texts::get(Key::RunReviewTitle).to_owned(),
                 format!(
-                    "{}\n{}\n{}",
+                    "{}\n{}\n{}{}",
                     cwd.as_deref().unwrap_or_default(),
                     command,
-                    timeout_seconds.map_or_else(String::new, |s| format!("{s}s"))
+                    timeout_seconds.map_or_else(String::new, |s| format!("{s}s")),
+                    reason.as_ref().map_or_else(String::new, |reason| format!("\n{reason}"))
                 ),
                 always_key.clone().map(SavedGrant::Command),
             ),
@@ -76,7 +77,7 @@ impl Approvals {
                     ui.add(egui::Label::new(egui::RichText::new(detail).monospace()).selectable(true));
                 });
                 ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
+                    ui.spacing_mut().item_spacing = crate::palette::ACTION_SPACING;
                     let allow = if matches!(request.as_ref(), ApprovalRequest::ApplyPatch { .. }) {
                         Key::ApplyPatch
                     } else {

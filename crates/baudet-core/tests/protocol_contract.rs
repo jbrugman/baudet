@@ -34,6 +34,7 @@ fn delta_method_splits_one_stream_per_content_type() {
 #[test]
 fn approval_methods_are_per_request_kind() {
     let command = ApprovalRequest::RunCommand {
+        reason: None,
         command: "cargo test".into(),
         cwd: Some("/tmp".into()),
         timeout_seconds: Some(30),

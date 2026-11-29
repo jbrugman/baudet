@@ -141,6 +141,8 @@ pub enum ApprovalRequest {
     RunCommand {
         command: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         timeout_seconds: Option<i32>,

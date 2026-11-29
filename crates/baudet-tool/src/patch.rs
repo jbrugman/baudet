@@ -21,6 +21,16 @@ pub struct PatchApplier;
 
 impl PatchApplier {
     pub fn apply(content: &str, edits: &[Edit]) -> PatchOutcome {
+        Self::apply_with_match(content, edits).0
+    }
+
+    pub(crate) fn apply_with_match(content: &str, edits: &[Edit]) -> (PatchOutcome, bool) {
+        let mut tolerant = false;
+        let outcome = Self::apply_impl(content, edits, &mut tolerant);
+        (outcome, tolerant)
+    }
+
+    fn apply_impl(content: &str, edits: &[Edit], tolerant: &mut bool) -> PatchOutcome {
         if edits.is_empty() {
             return PatchOutcome::Rejected { reason: "no edits were given".into() };
         }
@@ -32,7 +42,26 @@ impl PatchApplier {
             }
             let hits = occurrences(&text, &edit.old_text);
             if hits == 0 {
-                return PatchOutcome::Rejected { reason: format!("edit {at}: old_text was not found") };
+                if edit.replace_all {
+                    return PatchOutcome::Rejected { reason: format!("edit {at}: old_text was not found") };
+                }
+                match tolerant_match(&text, edit) {
+                    TolerantMatch::Unique(range, replacement) => {
+                        text.replace_range(range, &replacement);
+                        *tolerant = true;
+                        continue;
+                    }
+                    TolerantMatch::Ambiguous => {
+                        return PatchOutcome::Rejected {
+                            reason: format!(
+                                "edit {at}: multiple whitespace-equivalent matches; include more surrounding text"
+                            ),
+                        }
+                    }
+                    TolerantMatch::Missing => {
+                        return PatchOutcome::Rejected { reason: format!("edit {at}: old_text was not found") }
+                    }
+                }
             }
             if hits > 1 && !edit.replace_all {
                 return PatchOutcome::Rejected {
@@ -49,6 +78,106 @@ impl PatchApplier {
         }
         PatchOutcome::Applied { content: text }
     }
+}
+
+enum TolerantMatch {
+    Unique(std::ops::Range<usize>, String),
+    Ambiguous,
+    Missing,
+}
+
+fn line_body(line: &str) -> &str {
+    line.trim_end_matches(['\r', '\n']).trim_end_matches([' ', '\t'])
+}
+
+fn indentation(line: &str) -> &str {
+    &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IndentShift<'a> {
+    Add(&'a str),
+    Remove(&'a str),
+}
+
+fn tolerant_match(content: &str, edit: &Edit) -> TolerantMatch {
+    let wanted: Vec<_> = edit.old_text.split_inclusive('\n').map(line_body).collect();
+    if wanted.iter().all(|line| line.is_empty()) {
+        return TolerantMatch::Missing;
+    }
+    let includes_end = edit.old_text.ends_with('\n');
+    let mut offset = 0;
+    let lines: Vec<_> = content
+        .split_inclusive('\n')
+        .map(|line| {
+            let start = offset;
+            offset += line.len();
+            (start, line)
+        })
+        .collect();
+    for allow_shift in [false, true] {
+        if allow_shift && wanted.len() < 2 {
+            break;
+        }
+        let mut found = None;
+        for window in lines.windows(wanted.len()) {
+            if includes_end && !window[window.len() - 1].1.ends_with('\n') {
+                continue;
+            }
+            let mut shift = None;
+            let matches = window.iter().zip(&wanted).all(|((_, actual), expected)| {
+                let actual = line_body(actual);
+                if !allow_shift || actual.is_empty() || expected.is_empty() {
+                    return actual == *expected;
+                }
+                if actual.trim_start_matches([' ', '\t']) != expected.trim_start_matches([' ', '\t']) {
+                    return false;
+                }
+                let (actual, expected) = (indentation(actual), indentation(expected));
+                let candidate = if let Some(extra) = actual.strip_suffix(expected) {
+                    IndentShift::Add(extra)
+                } else if let Some(extra) = expected.strip_suffix(actual) {
+                    IndentShift::Remove(extra)
+                } else {
+                    return false;
+                };
+                *shift.get_or_insert(candidate) == candidate
+            });
+            if !matches {
+                continue;
+            }
+            if found.is_some() {
+                return TolerantMatch::Ambiguous;
+            }
+            found = Some((window, shift));
+        }
+        if let Some((window, shift)) = found {
+            let (start, _) = window[0];
+            let (last, line) = window[window.len() - 1];
+            let end = last + if includes_end { line.len() } else { line.trim_end_matches(['\r', '\n']).len() };
+            let eol = if window.iter().any(|(_, line)| line.ends_with("\r\n")) { "\r\n" } else { "\n" };
+            let mut replacement = String::new();
+            for line in edit.new_text.split_inclusive('\n') {
+                let body = line.trim_end_matches(['\r', '\n']);
+                match shift.filter(|_| !body.trim_matches([' ', '\t']).is_empty()) {
+                    Some(IndentShift::Add(prefix)) => {
+                        replacement.push_str(prefix);
+                        replacement.push_str(body);
+                    }
+                    Some(IndentShift::Remove(prefix)) => {
+                        let Some(body) = body.strip_prefix(prefix) else { return TolerantMatch::Missing };
+                        replacement.push_str(body);
+                    }
+                    None => replacement.push_str(body),
+                }
+                if line.ends_with('\n') {
+                    replacement.push_str(eol);
+                }
+            }
+            return TolerantMatch::Unique(start..end, replacement);
+        }
+    }
+    TolerantMatch::Missing
 }
 
 fn occurrences(haystack: &str, needle: &str) -> i32 {
@@ -85,6 +214,25 @@ mod tests {
             PatchOutcome::Applied { content } => content,
             PatchOutcome::Rejected { reason } => panic!("verwacht toegepast, gekregen geweigerd: {reason}"),
         }
+    }
+
+    #[test]
+    fn given_a_unique_indented_crlf_block_when_a_local_model_uses_lf_then_replacement_keeps_the_file_style() {
+        let input = "fn demo() {\r\n    first();  \r\n    second();\r\n}\r\n";
+        let edits = [Edit::one("first();\nsecond();\n", "first();\nupdated();\n")];
+        let (outcome, tolerant) = PatchApplier::apply_with_match(input, &edits);
+        assert!(tolerant);
+        assert_eq!(outcome, applied("fn demo() {\r\n    first();\r\n    updated();\r\n}\r\n"));
+    }
+
+    #[test]
+    fn given_two_whitespace_equivalent_blocks_when_an_edit_omits_indentation_then_the_edit_is_refused() {
+        let input = "  first();\n  second();\n\n    first();\n    second();\n";
+        let edits = [Edit::one("first();\nsecond();", "updated();")];
+        assert_eq!(
+            PatchApplier::apply(input, &edits),
+            rejected("edit 1: multiple whitespace-equivalent matches; include more surrounding text"),
+        );
     }
 
     #[test]

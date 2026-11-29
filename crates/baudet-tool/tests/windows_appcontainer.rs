@@ -35,6 +35,7 @@ fn given_windows_project_rights_when_a_command_changes_multiple_entries_then_all
         read_granted: true,
         write_granted: true,
         exec_granted: true,
+        approve_command: Box::new(|_, _, _, _| true),
         ..Default::default()
     };
     let result = ExecuteTool::for_project(GitTool::read_only()).execute(
@@ -59,6 +60,7 @@ fn given_project_execute_rights_when_a_command_targets_a_private_file_outside_th
         read_granted: true,
         write_granted: true,
         exec_granted: true,
+        approve_command: Box::new(|_, _, _, _| true),
         ..Default::default()
     };
     let tool = ExecuteTool::for_project(GitTool::read_only());

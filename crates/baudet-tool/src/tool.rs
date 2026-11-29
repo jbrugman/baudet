@@ -25,6 +25,7 @@ pub struct ToolResult {
     pub diff: Option<String>,
     pub exit_code: Option<i32>,
     pub timed_out: bool,
+    pub retry_after_guidance: bool,
     pub duration_ms: u64,
     pub cwd: Option<String>,
     pub undo: Option<Undo>,
@@ -72,6 +73,8 @@ pub type Approval = Box<dyn Fn(&str, &str) -> bool + Send>;
 pub type McpApproval = Box<dyn Fn(&str, &str, &Value) -> bool + Send>;
 pub type CommandApproval = Box<dyn Fn(&str, &str, u32, &str) -> bool + Send>;
 
+pub type ShellApproval = Box<dyn Fn(&str, &str, u32, Option<&str>, &str) -> bool + Send>;
+
 pub struct ToolContext {
     pub root: Option<PathBuf>,
     pub read_granted: bool,
@@ -80,6 +83,7 @@ pub struct ToolContext {
     pub approve: Approval,
     pub approve_mcp: McpApproval,
     pub approve_command: CommandApproval,
+    pub approve_shell: Option<ShellApproval>,
     pub auto_allow_provider: Box<dyn Fn() -> Vec<String> + Send>,
     pub auto_approve_safe: bool,
     pub trusted_commands_provider: Box<dyn Fn() -> Vec<String> + Send>,
@@ -107,6 +111,7 @@ impl Default for ToolContext {
             approve: Box::new(|_, _| false),
             approve_mcp: Box::new(|_, _, _| false),
             approve_command: Box::new(|_, _, _, _| false),
+            approve_shell: None,
             auto_allow_provider: Box::new(Vec::new),
             auto_approve_safe: false,
             trusted_commands_provider: Box::new(Vec::new),

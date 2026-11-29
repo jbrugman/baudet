@@ -210,6 +210,7 @@ impl SettingsView {
         self.stored_context.learned_context_window = settings.learned_context_window;
         self.stored_context.learned_context_key = settings.learned_context_key.clone();
         self.stored_context.learned_context_windows = settings.learned_context_windows.clone();
+        self.stored_context.listed_context_windows = settings.listed_context_windows.clone();
         self.stored_context.left_divider = settings.left_divider;
         self.stored_context.right_divider = settings.right_divider;
         self.stored_context.right_panel_width = settings.right_panel_width;
@@ -220,7 +221,7 @@ impl SettingsView {
         self.language = settings.language;
         self.fetched_for = None;
         self.listing_answered = false;
-        self.model_window = settings.learned_window(&settings.context_limits().identity_key());
+        self.model_window = settings.reported_context_window(&settings.context_limits().identity_key());
         self.probed = None;
         self.probing = false;
     }
@@ -274,6 +275,7 @@ impl SettingsView {
             learned_context_window: self.stored_context.learned_context_window,
             learned_context_key: self.stored_context.learned_context_key.clone(),
             learned_context_windows: self.stored_context.learned_context_windows.clone(),
+            listed_context_windows: self.stored_context.listed_context_windows.clone(),
             left_divider: self.stored_context.left_divider,
             right_divider: self.stored_context.right_divider,
             right_panel_width: self.stored_context.right_panel_width,
@@ -666,6 +668,7 @@ fn mcp_rows(ui: &mut Ui, view: &mut SettingsView, commands: &mut Vec<SettingsCom
     ui.add(egui::TextEdit::multiline(&mut view.mcp_allow_text).desired_rows(2).desired_width(f32::INFINITY))
         .on_hover_text(Texts::get(Key::McpAllowHint));
     ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = palette::ACTION_SPACING;
         if ui.add_enabled(!view.blocked, egui::Button::new(Texts::get(Key::ApplyMcpButton))).clicked() {
             commands.push(SettingsCommand::ApplyMcp {
                 servers: view.mcp_servers_text.clone(),
@@ -720,6 +723,7 @@ fn endpoint_row(ui: &mut Ui, view: &mut SettingsView) -> bool {
 fn endpoint_actions(ui: &mut Ui, view: &mut SettingsView, commands: &mut Vec<SettingsCommand>, enter: bool) {
     form_row(ui, "", |ui| {
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = palette::ACTION_SPACING;
             let fetch = ui
                 .add_enabled(
                     !view.fetching,
@@ -909,16 +913,13 @@ fn command_rows(ui: &mut Ui, view: &mut SettingsView, commands: &mut Vec<Setting
     });
     ui.add_space(lucht_voor_kader(ROW_GAP));
     ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = palette::ACTION_SPACING;
         let apply =
             ui.button(Texts::get(Key::ApplyTrustedButton)).on_hover_text(Texts::get(Key::TipApplyTrusted)).clicked();
-        let clear_trusted = ui
-            .small_button(Texts::get(Key::ClearTrustedButton))
-            .on_hover_text(Texts::get(Key::TipClearTrusted))
-            .clicked();
-        let clear_always = ui
-            .small_button(Texts::get(Key::ClearAlwaysButton))
-            .on_hover_text(Texts::get(Key::TipClearAlways))
-            .clicked();
+        let clear_trusted =
+            ui.button(Texts::get(Key::ClearTrustedButton)).on_hover_text(Texts::get(Key::TipClearTrusted)).clicked();
+        let clear_always =
+            ui.button(Texts::get(Key::ClearAlwaysButton)).on_hover_text(Texts::get(Key::TipClearAlways)).clicked();
         if apply {
             commands.push(SettingsCommand::ApplyTrusted(split_trusted_lines(&view.trusted_text)));
         }
@@ -1179,9 +1180,67 @@ fn describe_path(path: &std::path::Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{split_trusted_lines, Language, Reasoning, SettingsCommand, SettingsEvent, SettingsView, ToolMode};
+    use super::{
+        command_rows, endpoint_actions, mcp_rows, palette, split_trusted_lines, Key, Language, Reasoning,
+        SettingsCommand, SettingsEvent, SettingsView, Texts, ToolMode,
+    };
     use baudet_settings::{ListingError, Model};
     use std::path::PathBuf;
+
+    #[test]
+    fn given_either_theme_when_settings_actions_are_drawn_then_their_button_frames_have_a_gap() {
+        let groups: [&[Key]; 3] = [
+            &[Key::FetchModels, Key::ScanEndpoint],
+            &[Key::ApplyMcpButton, Key::ClearMcpAllowButton],
+            &[Key::ApplyTrustedButton, Key::ClearTrustedButton, Key::ClearAlwaysButton],
+        ];
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let ctx = egui::Context::default();
+            palette::install(&ctx);
+            ctx.set_theme(theme);
+            let mut view = SettingsView::new();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 800.0))),
+                ..Default::default()
+            };
+            let output = ctx.run_ui(input, |ui| {
+                let mut commands = Vec::new();
+                endpoint_actions(ui, &mut view, &mut commands, false);
+                mcp_rows(ui, &mut view, &mut commands);
+                command_rows(ui, &mut view, &mut commands);
+            });
+            let shapes = output.shapes.clone();
+            output.drop_without_applying_deltas();
+            let button_frame = |key| {
+                let label = Texts::get(key);
+                let center = shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text() == label => {
+                            Some(text.pos + text.galley.size() / 2.0)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing action {label}"));
+                shapes
+                    .iter()
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Rect(rect) if rect.corner_radius.nw > 0 && rect.rect.contains(center) => {
+                            Some(rect.rect)
+                        }
+                        _ => None,
+                    })
+                    .min_by(|a, b| a.area().total_cmp(&b.area()))
+                    .unwrap_or_else(|| panic!("missing button frame for {label}"))
+            };
+            for group in groups {
+                for pair in group.windows(2) {
+                    let [left, right] = [button_frame(pair[0]), button_frame(pair[1])];
+                    assert!(right.left() - left.right() >= 6.0, "{theme:?}: {pair:?} frames {left:?}, {right:?}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn given_the_endpoint_field_has_focus_when_enter_is_pressed_then_models_are_requested() {

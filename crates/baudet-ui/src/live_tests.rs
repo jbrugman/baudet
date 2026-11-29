@@ -452,3 +452,46 @@ fn check_plain_stream_steering(while_streaming: bool) {
     intents.send(Intent::Quit).unwrap();
     worker.join().unwrap();
 }
+
+#[test]
+fn given_a_listed_million_token_model_when_models_are_fetched_then_chat_can_show_its_persisted_capacity() {
+    let (listener, base_url) = listen();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let (path, _, _) = read_request(&socket);
+        assert!(path.starts_with("GET /v1/models "));
+        let body = r#"{"data":[{"id":"fixture-large","context_length":1048576}]}"#;
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    });
+    let home = tempfile::tempdir().unwrap();
+    let file = SettingsFile::at(home.path().join("settings.json"));
+    let settings = Settings { base_url: base_url.clone(), model: Some("fixture-large".into()), ..Default::default() };
+    file.write(&settings).unwrap();
+    let (commands, requests) = mpsc::channel();
+    let (report, events) = mpsc::channel();
+    let (configure, refresh) = mpsc::channel();
+    let worker_file = file.clone();
+    let worker = std::thread::spawn(move || settings_worker_loop(requests, report, Some(configure), worker_file));
+
+    commands.send(SettingsCommand::Fetch { endpoint: base_url.clone(), api_key: Some("fixture-key".into()) }).unwrap();
+    assert!(matches!(events.recv_timeout(WAIT).unwrap(), SettingsEvent::Listing(Ok(_), _)));
+    assert!(matches!(refresh.recv_timeout(WAIT).unwrap(), Intent::RefreshContext));
+    drop(commands);
+    worker.join().unwrap();
+    server.join().unwrap();
+
+    let reloaded = file.read();
+    let state = AppState::new(TranscriptApp::demo_backend(), "");
+    let context = state.context_status(reloaded.settings(), false);
+    assert!(TranscriptApp::status_line(&context).contains("/ 1048576 tokens (0%)"));
+    assert!(context.reading.budget < 1_048_576);
+
+    let other_model = Settings { model: Some("fixture-other".into()), ..reloaded.settings().clone() };
+    let context = state.context_status(&other_model, false);
+    assert_eq!(TranscriptApp::status_line(&context), "0 messages · ~0 tokens · client-side replay");
+}

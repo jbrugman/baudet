@@ -11,7 +11,6 @@ use std::sync::{mpsc, Mutex};
 use std::thread;
 
 const MAX_PARALLEL_TOOL_CALLS: usize = 2;
-
 const MAX_BLANK_TURNS: u32 = 2;
 
 const MAX_OBSERVATION_CHARS: usize = 32_000;
@@ -29,6 +28,62 @@ const FINAL_MARKERS: [&str; 2] = [FINAL_DONE, FINAL_BLOCKED];
 
 pub fn is_retry_nudge(message: &Msg) -> bool {
     message.role == "user" && matches!(message.content.as_str(), BLANK_NUDGE | ACTION_NUDGE)
+}
+
+#[derive(Default)]
+struct ReplyRetryPolicy {
+    blank_retries: u32,
+    answer_before_retry: Option<String>,
+}
+
+enum ReplyDecision {
+    Accept,
+    RetryAction,
+    RetryBlank,
+    MissingCompletion,
+}
+
+impl ReplyRetryPolicy {
+    fn evaluate(&mut self, turn: &Turn, explicit_completion: bool, final_answer: bool, retried: bool) -> ReplyDecision {
+        if turn.incomplete_reason.is_some() || final_answer {
+            return ReplyDecision::Accept;
+        }
+        if explicit_completion {
+            return if retried { ReplyDecision::MissingCompletion } else { ReplyDecision::RetryAction };
+        }
+        if is_blankish(&turn.text) && self.blank_retries < MAX_BLANK_TURNS {
+            self.blank_retries += 1;
+            return ReplyDecision::RetryBlank;
+        }
+        ReplyDecision::Accept
+    }
+}
+
+#[derive(Default)]
+struct RepeatedCallPolicy {
+    previous: Option<ToolCall>,
+    consecutive: u8,
+}
+
+impl RepeatedCallPolicy {
+    fn allowed_prefix(&mut self, calls: &[ToolCall]) -> usize {
+        for (index, call) in calls.iter().enumerate() {
+            if self
+                .previous
+                .as_ref()
+                .is_some_and(|previous| previous.tool == call.tool && previous.arguments == call.arguments)
+            {
+                self.consecutive += 1;
+                if self.consecutive == 3 {
+                    return index;
+                }
+            } else {
+                self.previous = Some(call.clone());
+                self.consecutive = 1;
+            }
+        }
+        calls.len()
+    }
 }
 
 fn strip_final_marker(text: &mut String) -> bool {
@@ -116,7 +171,7 @@ fn observation(call: &ToolCall, result: &ToolResult) -> String {
     text.push('`');
     text.push_str(if result.ok { " succeeded (ok=true): " } else { " failed (ok=false): " });
     text.push_str(&result.output);
-    if !result.ok {
+    if !result.ok && !result.retry_after_guidance {
         text.push_str(" Do not send the same call again unchanged; correct it or answer.");
     }
     if let Some(diff) = &result.diff {
@@ -335,6 +390,8 @@ struct SharedContext<'a>(&'a ToolContext);
 unsafe impl Send for SharedContext<'_> {}
 unsafe impl Sync for SharedContext<'_> {}
 
+type CallGuidance<'a> = dyn Fn(&[ToolCall]) -> Vec<Option<String>> + 'a;
+
 pub struct ToolLoop<'a> {
     turn_source: &'a dyn TurnSource,
     registry: &'a ToolRegistry,
@@ -345,6 +402,7 @@ pub struct ToolLoop<'a> {
     pub context_ceiling: u64,
     require_completion: bool,
     steering: Option<&'a Mutex<VecDeque<String>>>,
+    call_guidance: Option<&'a CallGuidance<'a>>,
 }
 
 impl<'a> ToolLoop<'a> {
@@ -368,6 +426,7 @@ impl<'a> ToolLoop<'a> {
             context_ceiling: 0,
             require_completion: false,
             steering: None,
+            call_guidance: None,
         }
     }
 
@@ -388,6 +447,11 @@ impl<'a> ToolLoop<'a> {
 
     pub fn with_steering(mut self, steering: Option<&'a Mutex<VecDeque<String>>>) -> Self {
         self.steering = steering;
+        self
+    }
+
+    pub fn with_call_guidance(mut self, guidance: &'a CallGuidance<'a>) -> Self {
+        self.call_guidance = Some(guidance);
         self
     }
 
@@ -424,9 +488,9 @@ impl<'a> ToolLoop<'a> {
         let tools: Option<Value> = if self.registry.is_empty() { None } else { Some(self.registry.definitions()) };
         let mut pending_image = run.image;
         let mut call_steps = 0u32;
-        let mut blanks = 0u32;
+        let mut retry = ReplyRetryPolicy::default();
+        let mut repeated_calls = RepeatedCallPolicy::default();
         let explicit_completion = self.require_completion && tools.is_some();
-        let mut answer_before_retry = None;
         let mut started = false;
 
         loop {
@@ -439,15 +503,16 @@ impl<'a> ToolLoop<'a> {
                     incomplete_reason: CONTEXT_LIMIT_REASON.to_string(),
                 };
             }
-            if call_steps + blanks >= self.max_iterations {
+            if call_steps + retry.blank_retries >= self.max_iterations {
                 break;
             }
             if started && self.apply_steering(run, &mut msgs, &mut added) {
-                answer_before_retry = None;
+                retry.answer_before_retry = None;
+                repeated_calls = RepeatedCallPolicy::default();
             }
             started = true;
             // Publish the retry only after it produces a tool call.
-            let original_answer = answer_before_retry.take();
+            let original_answer = retry.answer_before_retry.take();
             if original_answer.is_none() {
                 run.sink.reply_started();
             }
@@ -460,32 +525,28 @@ impl<'a> ToolLoop<'a> {
             if self.chain_response_id && turn.response_id.is_some() {
                 prev = turn.response_id.clone();
             }
-            let calls = if turn.incomplete_reason.is_none() {
+            let mut calls = if turn.incomplete_reason.is_none() {
                 self.extractor.extract(&turn, self.registry)
             } else {
                 Vec::new()
             };
 
             if calls.is_empty() {
-                if explicit_completion && !final_answer && turn.incomplete_reason.is_none() {
-                    if original_answer.is_none() {
+                match retry.evaluate(&turn, explicit_completion, final_answer, original_answer.is_some()) {
+                    ReplyDecision::RetryAction => {
                         if !is_blankish(&turn.text) {
                             self.add_assistant(run, &mut msgs, &mut added, &turn);
                         }
-                        answer_before_retry = Some(turn.text);
+                        retry.answer_before_retry = Some(turn.text);
                         msgs.push(Msg::user(ACTION_NUDGE));
                         continue;
                     }
-                    turn.incomplete_reason = Some(MISSING_COMPLETION.to_owned());
-                }
-                if !explicit_completion
-                    && turn.incomplete_reason.is_none()
-                    && is_blankish(&turn.text)
-                    && blanks < MAX_BLANK_TURNS
-                {
-                    blanks += 1;
-                    msgs.push(Msg::user(BLANK_NUDGE));
-                    continue;
+                    ReplyDecision::RetryBlank => {
+                        msgs.push(Msg::user(BLANK_NUDGE));
+                        continue;
+                    }
+                    ReplyDecision::MissingCompletion => turn.incomplete_reason = Some(MISSING_COMPLETION.to_owned()),
+                    ReplyDecision::Accept => {}
                 }
                 if let Some(answer) = original_answer {
                     turn.text = answer;
@@ -518,8 +579,27 @@ impl<'a> ToolLoop<'a> {
                 run.sink.reply_completed(&turn.text);
             }
             self.add_assistant(run, &mut msgs, &mut added, &turn);
-            let results = self.run_calls(run, &calls, &mut msgs, &mut added, &mut undos).await;
-            steps.push(ToolStep { assistant_text: turn.text, calls, results });
+            let allowed = repeated_calls.allowed_prefix(&calls);
+            let blocked_tool = calls.get(allowed).map(|call| call.tool.clone());
+            calls.truncate(allowed);
+            if !calls.is_empty() {
+                let results = self.run_calls(run, &calls, &mut msgs, &mut added, &mut undos).await;
+                if results.iter().any(|result| result.retry_after_guidance) {
+                    repeated_calls = RepeatedCallPolicy::default();
+                }
+                steps.push(ToolStep { assistant_text: turn.text, calls, results });
+            }
+            if let Some(tool) = blocked_tool {
+                return LoopOutcome::CapReached {
+                    response_id: prev,
+                    steps,
+                    messages: added,
+                    undos,
+                    incomplete_reason: format!(
+                        "The model requested the same {tool} call three times in a row. Give Baudet a new instruction to continue."
+                    ),
+                };
+            }
             call_steps += 1;
         }
 
@@ -614,7 +694,9 @@ impl<'a> ToolLoop<'a> {
         added: &mut Vec<Msg>,
         undos: &mut Vec<Undo>,
     ) -> Vec<ToolResult> {
-        let parallel = calls.len() > 1
+        let guidance = self.call_guidance.map(|prepare| prepare(calls));
+        let parallel = !guidance.as_ref().is_some_and(|entries| entries.iter().any(Option::is_some))
+            && calls.len() > 1
             && calls.iter().all(|call| {
                 self.registry.get(&call.tool).is_some_and(|tool| tool.can_run_parallel(&call.arguments, run.ctx))
             });
@@ -622,9 +704,23 @@ impl<'a> ToolLoop<'a> {
             return self.run_calls_in_parallel(run, calls, msgs, added, undos).await;
         }
         let mut results = Vec::with_capacity(calls.len());
-        for call in calls {
+        for (index, call) in calls.iter().enumerate() {
             let item_id = self.announce(run, call);
-            let mut result = self.runner.run(call, run.ctx);
+            let note = guidance.as_ref().and_then(|entries| entries.get(index)).and_then(Option::as_deref);
+            let mut result = if let Some(note) = note.filter(|_| call.tool == "edit_file") {
+                ToolResult {
+                    retry_after_guidance: true,
+                    ..ToolResult::fail(format!(
+                        "Edit paused. Read these project instructions, then submit the edit again.\n{note}"
+                    ))
+                }
+            } else {
+                let mut result = self.runner.run(call, run.ctx);
+                if let Some(note) = note {
+                    result.output = format!("{note}\n\n{}", result.output);
+                }
+                result
+            };
             self.report(run, call, &result, item_id);
             if let Some(undo) = result.undo.take() {
                 undos.push(undo);
@@ -1464,6 +1560,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn given_two_identical_calls_when_a_third_is_requested_then_execution_stops_before_it_runs() {
+        let registry = two_readers();
+        let source = source(vec![
+            StubSource::calls_for("", &[("read_file", json!({"file": "first.txt"}))]),
+            StubSource::calls_for("", &[("read_file", json!({"file": "first.txt"}))]),
+            StubSource::calls_for("", &[("read_file", json!({"file": "first.txt"}))]),
+        ]);
+
+        let (outcome, _) = drive(&registry, &source, &[Msg::user("Lees de bron")], &ctx(), 8, |loop_| loop_).await;
+
+        let LoopOutcome::CapReached { steps, incomplete_reason, .. } = outcome else {
+            panic!("the repeated call should stop the turn");
+        };
+        assert_eq!(turns(&source), 3);
+        assert_eq!(steps.iter().map(|step| step.results.len()).sum::<usize>(), 2);
+        assert!(incomplete_reason.contains("read_file"));
+    }
+
+    #[tokio::test]
+    async fn given_two_identical_calls_when_the_arguments_change_then_the_third_call_runs() {
+        let registry = two_readers();
+        let source = source(vec![
+            StubSource::calls_for("", &[("read_file", json!({"file": "first.txt"}))]),
+            StubSource::calls_for("", &[("read_file", json!({"file": "first.txt"}))]),
+            StubSource::calls_for("", &[("read_file", json!({"file": "second.txt"}))]),
+            StubSource::prose("Beide bronnen gelezen."),
+        ]);
+
+        let (outcome, _) = drive(&registry, &source, &[Msg::user("Lees de bronnen")], &ctx(), 8, |loop_| loop_).await;
+
+        let LoopOutcome::Completed { steps, .. } = outcome else {
+            panic!("the call with different arguments should run");
+        };
+        assert_eq!(
+            steps.iter().flat_map(|step| &step.results).last().map(|result| result.output.as_str()),
+            Some("(read_file second.txt)")
+        );
+    }
+
+    #[tokio::test]
     async fn given_a_tool_call_after_a_retry_when_the_model_stalls_again_then_one_more_retry_can_use_a_tool() {
         let registry = two_readers();
         let source = source(vec![
@@ -1579,10 +1715,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_model_that_keeps_asking_ends_as_cap_reached() {
+    async fn given_distinct_tool_calls_when_the_iteration_budget_is_spent_then_the_loop_reports_the_cap() {
         let reg = two_readers();
-        let asking = StubSource::calls_for("werk", &[("read_file", json!({"file": "a"}))]);
-        let src = source(vec![asking.clone(), asking.clone(), asking.clone(), asking]);
+        let src = source(
+            ["a", "b", "c", "d"]
+                .into_iter()
+                .map(|file| StubSource::calls_for("werk", &[("read_file", json!({"file": file}))]))
+                .collect(),
+        );
         let (outcome, _sink) = drive(&reg, &src, &[Msg::user("vraag")], &ctx(), 3, |l| l).await;
         let LoopOutcome::CapReached { incomplete_reason, steps, .. } = &outcome else {
             panic!("verwacht een kap, got {outcome:?}")

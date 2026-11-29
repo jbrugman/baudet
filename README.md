@@ -3,13 +3,34 @@
 Baudet is a lightweight desktop coding assistant for models served on your own computer or a self-hosted server.
 It connects over HTTP using the OpenAI-compatible Responses or Chat Completions API.
 The model server handles inference.
+It is a local-first desktop assistant built to talk to local Large Language Models (served through APIs like oMLX) without the sugarcoating.
 
 ## About
 
-This is the Rust and egui version of [the original Kotlin Baudet](https://github.com/jbrugman/Baudet).
-The name is French for donkey, a nod to the local model doing the heavy lifting.
+This is the Rust and egui version of [the original Kotlin Baudet](https://github.com/jbrugman/Baudet_kotlin).
+Baudet is a local-first desktop assistant built to talk to local Large Language Models (served through APIs like oMLX) without the sugarcoating.
+
+In French, a baudet is a donkey - the ultimate beast of burden. Where frontier-model clients assume cheap tokens, huge contexts and flawless tool calls, Baudet is built for the reality of local hardware. It treats your local model like a hardworking donkey: highly capable and industrious, but in need of the right harness to stay efficient, transparent and honest.
+
+The name is a layered inside joke and a working metaphor for local AI developers:
+
+- The sound of IA: in French, Artificial Intelligence is abbreviated IA (pronounced ee-yah). Fittingly, IA - written Hi-Han - is the onomatopoeia for a donkey's bray.
+- The beast of burden: local models do the heavy lifting on your own machine. Baudet manages server-side sessions, tracks token metrics and handles client-side compaction, so local inference is practical for day-to-day work.
+- Taming the stubborn donkey: local backends are unpredictable - they deviate from event names, invent budgets, or burn the context window on reasoning before any answer. Like an experienced handler harnessing a clever but stubborn donkey, Baudet enforces honest token accounting, isolates reasoning tokens and absorbs parsing quirks without crashing.
+
+By dropping cloud-first assumptions and putting real telemetry on screen, Baudet lets you and your local model push through heavy workloads together.
 
 ## Why it was started
+Existing assistants with excellent interfaces — Codex, LM Studio's Bionic, OpenCode — are all built around frontier models.
+Running them against a local model leaves the local part cosmetic: they assume a huge context, cheap tokens, a reliable tool caller, and a provider that tells the truth about what it did.
+
+Local-first here means removing those assumptions, and that shows up as concrete behavior:
+
+- Honest token accounting. response_id, prompt/completion tokens and the finish reason are always on screen, because they are the only evidence of whether the server-side session and the prefix cache actually work.
+- Truncation is named, not implied. "No answer" and "budget exhausted before the answer started" look identical otherwise, and only one of them is fixed by raising the budget.
+- Reasoning output is kept. Reasoning models spend most of a small budget on the summary before any answer exists. Baudet shows it separately and keeps it out of the prompt.
+- Tolerant parsing. Local backends deviate from the documented event names. An unknown event is counted and sampled, never fatal, and the census stays visible so a silently missed delta cannot hide.
+- Client-side compaction, because there is no compact endpoint to call.
 
 Local models often have smaller context windows, and servers vary in what they report about tokens, reasoning, and tool calls.
 Baudet was started to make those differences manageable in everyday coding.
@@ -31,7 +52,7 @@ Project permissions give the model a defined workspace for reading, editing, and
 - The diff viewer supports inspection. Source edits are made through the file tool or an external editor.
 - Model-driven file reads and edits, Git operations, shell commands, and MCP servers over stdio.
 - Project shell commands use Seatbelt on macOS, Bubblewrap on Linux, and AppContainer on Windows.
-  With Execute permission, workspace shell commands run inside the sandbox without a per-command approval prompt.
+  With Execute permission, workspace shell commands run inside the sandbox. Commands without a matching approval rule prompt before execution.
   MCP uses its own approval rules.
 
 See [TODO.md](TODO.md) for the remaining work and verification steps.
@@ -40,7 +61,7 @@ See [TODO.md](TODO.md) for the remaining work and verification steps.
 
 Microsoft Research calls this risk **Lazarus**. Someone who tampers with a model’s files can make it behave normally until a hidden trigger causes it to request a harmful action. An ordinary chat can look fine even when the model has been tampered with. [Microsoft Research](https://www.microsoft.com/en-us/research/blog/lazare-veni-foras-reprogramming-dormant-neurons-to-backdoor-ai-agents/)
 
-Baudet limits what the model can do through its tools. **Execute** gives the model access to the project shell, where commands run inside an operating-system sandbox. The model can still ask your permission in chat. Baudet’s own approval dialogs are separate. File edits, Git operations, and MCP tools follow their own approval rules. Ordinary project shell commands can run inside the sandbox without an extra dialog for each command.
+Baudet limits what the model can do through its tools. **Execute** gives the model access to the project shell, where commands run inside an operating-system sandbox. The model can still ask your permission in chat. Baudet’s own approval dialogs are separate. File edits, Git operations, and MCP tools follow their own approval rules. Recognized read-only shell commands can run without a prompt when automatic approval is enabled. Other commands require a matching trust rule, a saved approval, or approval for the current run. Shell syntax Baudet cannot verify requires approval for each run.
 
 A tampered model can still use the access you give it. It may read secrets stored in the project, change files it can write to, or ask you to approve a harmful action that looks routine. Baudet does not verify the model’s files, and its shell sandbox does not control the model server. Use a model from a source you trust, verify its files when the publisher provides a checksum or signature, and grant only the access you need.
 
@@ -121,6 +142,10 @@ in the project details. Baudet sends the project guidance to the configured mode
 on each new turn. It reads root-level `AGENTS.md` (or `AGENTS.override.md` when
 present), `CLAUDE.md`, and a root-level `SKILL.md` with or without YAML
 frontmatter. A root-level skill applies automatically to each new turn.
+
+Baudet also reads an optional `AGENTS.md` beside its settings file before project guidance.
+File tools discover additional `AGENTS.md` or `AGENTS.override.md` files along the path to the target.
+More specific instructions take precedence. A first edit in a newly discovered scope pauses so the model can review those instructions.
 
 Baudet also loads skills under `.agents/skills/<name>/SKILL.md` and
 `.claude/skills/<name>/SKILL.md` automatically. These skills need YAML

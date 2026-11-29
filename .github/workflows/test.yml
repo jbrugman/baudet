@@ -58,7 +58,7 @@ jobs:
       - name: Linux workspace isolation
         env:
           BAUDET_WORKSPACE_TEST_SECRET: fixture
-        run: cargo test --workspace --locked workspace_enforces_project_permissions_without_command_approval -- --ignored
+        run: cargo test --workspace --locked given_approved_workspace_commands_when_running_then_the_sandbox_enforces_project_permissions -- --ignored
 
   windows-isolation:
     # Zonder fail-fast annuleert GitHub het ARM-exemplaar zodra windows-2022 faalt.
