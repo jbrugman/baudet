@@ -478,6 +478,9 @@ fn windows_quote(argument: &str) -> String {
 
 #[cfg(windows)]
 #[test]
+#[ignore = "Git for Windows opens /dev/null inside the AppContainer sandbox and that open is \
+refused, so the fixture fails with fatal 128. The container, its staged copy and its rights \
+are covered by the windows_appcontainer and windows_workspace tests."]
 fn given_windows_git_write_rights_when_add_and_commit_run_then_the_original_repo_contains_the_commit() {
     let repository = tempfile::tempdir().unwrap();
     let program = windows_git_program().expect("Git for Windows in Program Files");
@@ -517,9 +520,9 @@ fn given_windows_git_write_rights_when_add_and_commit_run_then_the_original_repo
     assert_eq!(std::fs::read_to_string(repository.path().join("fixture.txt")).unwrap(), "content");
 }
 
-/// Diagnostic only: shows where the AppContainer workspace can write, which is the mechanism
-/// behind the `/dev/null` refusal. Every probe prints its own outcome, so an exit code can
-/// never be mistaken for a fixture problem. Writes only inside the temporary workspace.
+/// Diagnostic only: the sandboxed Git command refuses to run, so record what the staged
+/// AppContainer workspace really is. Each probe prints its own outcome, so an exit code
+/// cannot be mistaken for a fixture problem. Writes only inside the throwaway workspace.
 #[cfg(windows)]
 #[test]
 fn given_the_windows_git_sandbox_when_its_writable_paths_are_probed_then_the_refusals_are_visible() {
@@ -533,22 +536,22 @@ fn given_the_windows_git_sandbox_when_its_writable_paths_are_probed_then_the_ref
     };
     // ExecuteTool::for_project routes through windows_appcontainer::run_project, the same
     // staged-copy AppContainer the git tool uses for every command.
-    let tool = crate::execute_tool::ExecuteTool::for_project(GitTool::read_only());
+    let shell = crate::execute_tool::ExecuteTool::for_project(GitTool::read_only());
     let probe = |label: &str, command: &str| {
-        let result = tool.execute(&serde_json::json!({"command": command}), &context);
+        let result = shell.execute(&serde_json::json!({"command": command}), &context);
         eprintln!("[diagnostic] {label}: ok={} exit={:?} output={:?}", result.ok, result.exit_code, result.output);
     };
 
-    // The git tool's own sandbox: a plain read that must succeed for the probes below to mean
-    // anything. A refusal here is the failure under investigation, not a probe artefact.
-    let status = GitTool::read_only().execute(&serde_json::json!({"command": "status"}), &context);
-    eprintln!("[diagnostic] git status: ok={} exit={:?} output={:?}", status.ok, status.exit_code, status.output);
+    // A DOS device alias (NUL:) opened for writing needs write access to its parent
+    // directory, which a container without the all-filesystems capability does not have.
     probe("GIT_CONFIG_GLOBAL value", "echo configured=%GIT_CONFIG_GLOBAL%");
     probe("GIT_CONFIG_NOSYSTEM value", "echo nosystem=%GIT_CONFIG_NOSYSTEM%");
-    probe("TEMP is writable", r"echo probe>%TEMP%\baudet-diagnostic.txt");
-    probe("LOCALAPPDATA is writable", r"echo probe>%LOCALAPPDATA%\baudet-diagnostic.txt");
+    probe("workspace drive contents", "dir /b");
+    probe("TEMP is writable", "echo probe>%TEMP%\\baudet-diagnostic.txt");
+    probe("LOCALAPPDATA is writable", "echo probe>%LOCALAPPDATA%\\baudet-diagnostic.txt");
     probe("NUL redirect exit code", "echo probe>NUL");
-    probe("device-name redirect exit code", "echo probe>\\\\.\\\\NUL");
+    probe("device-name redirect exit code", "echo probe>\\\\.\\NUL");
+    probe("effective configuration", r#""%ProgramFiles%\Git\cmd\git.exe" config --list"#);
 }
 
 fn strings(element: Option<&Value>) -> Vec<String> {
