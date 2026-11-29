@@ -75,3 +75,8 @@ jobs:
         run: cargo test --locked -p baudet-tool --lib windows_workspace::tests
       - name: Windows isolated Git
         run: cargo test --locked -p baudet-tool --lib given_windows_git_write_rights
+      # Diagnose, geen gedrag: ondekt of de AppContainer-werkplaats schijfbeheerde omleidingen
+      # naar NUL kan openen. VERWIJDEREN zodra de /dev/null-mislukking verklaard is.
+      - name: Windows sandbox NUL write diagnostic
+        continue-on-error: true
+        run: cargo test --locked -p baudet-tool --lib given_the_windows_git_sandbox -- --nocapture

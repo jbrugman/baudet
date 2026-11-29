@@ -517,6 +517,40 @@ fn given_windows_git_write_rights_when_add_and_commit_run_then_the_original_repo
     assert_eq!(std::fs::read_to_string(repository.path().join("fixture.txt")).unwrap(), "content");
 }
 
+/// Diagnostic only: shows where the AppContainer workspace can write, which is the mechanism
+/// behind the `/dev/null` refusal. Every probe prints its own outcome, so an exit code can
+/// never be mistaken for a fixture problem. Writes only inside the temporary workspace.
+#[cfg(windows)]
+#[test]
+fn given_the_windows_git_sandbox_when_its_writable_paths_are_probed_then_the_refusals_are_visible() {
+    let repository = tempfile::tempdir().unwrap();
+    let context = ToolContext {
+        root: Some(repository.path().to_path_buf()),
+        read_granted: true,
+        write_granted: true,
+        exec_granted: true,
+        ..Default::default()
+    };
+    // ExecuteTool::for_project routes through windows_appcontainer::run_project, the same
+    // staged-copy AppContainer the git tool uses for every command.
+    let tool = crate::execute_tool::ExecuteTool::for_project(GitTool::read_only());
+    let probe = |label: &str, command: &str| {
+        let result = tool.execute(&serde_json::json!({"command": command}), &context);
+        eprintln!("[diagnostic] {label}: ok={} exit={:?} output={:?}", result.ok, result.exit_code, result.output);
+    };
+
+    // The git tool's own sandbox: a plain read that must succeed for the probes below to mean
+    // anything. A refusal here is the failure under investigation, not a probe artefact.
+    let status = GitTool::read_only().execute(&serde_json::json!({"command": "status"}), &context);
+    eprintln!("[diagnostic] git status: ok={} exit={:?} output={:?}", status.ok, status.exit_code, status.output);
+    probe("GIT_CONFIG_GLOBAL value", "echo configured=%GIT_CONFIG_GLOBAL%");
+    probe("GIT_CONFIG_NOSYSTEM value", "echo nosystem=%GIT_CONFIG_NOSYSTEM%");
+    probe("TEMP is writable", r"echo probe>%TEMP%\baudet-diagnostic.txt");
+    probe("LOCALAPPDATA is writable", r"echo probe>%LOCALAPPDATA%\baudet-diagnostic.txt");
+    probe("NUL redirect exit code", "echo probe>NUL");
+    probe("device-name redirect exit code", "echo probe>\\\\.\\\\NUL");
+}
+
 fn strings(element: Option<&Value>) -> Vec<String> {
     element
         .and_then(Value::as_array)

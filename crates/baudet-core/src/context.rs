@@ -244,12 +244,20 @@ fn given_distinct_fetch_and_push_urls_when_a_remote_is_resolved_then_the_operati
     );
 }
 
+/// The only configuration keys the sandboxed Git may inherit from unsandboxed configuration.
+const GIT_IDENTITY_KEYS: [&str; 6] =
+    ["user.name", "user.email", "author.name", "author.email", "committer.name", "committer.email"];
+
 /// Return only the identity fields needed for a commit with an isolated home directory.
+///
+/// The result is appended as `-c key=value` to a sandboxed command line, where the last
+/// assignment wins. Only these identity keys may reach the sandbox: anything else (notably
+/// `core.hooksPath`) would let unsandboxed config re-enable work the sandbox forbids.
 pub fn git_commit_identity(project: &Path) -> Vec<String> {
     let Some(config) = Repository::discover(project).ok().and_then(|repo| repo.config().ok()) else {
         return Vec::new();
     };
-    ["user.name", "user.email", "author.name", "author.email", "committer.name", "committer.email"]
+    GIT_IDENTITY_KEYS
         .into_iter()
         .filter_map(|key| config.get_string(key).ok().map(|value| format!("{key}={value}")))
         .collect()
@@ -546,6 +554,28 @@ mod tests {
             return None;
         }
         Some(dir)
+    }
+
+    #[test]
+    fn given_a_repository_that_configures_hooks_when_the_identity_is_read_then_only_identity_is_returned() {
+        let dir = match scratch_repo() {
+            Some(dir) => dir,
+            None => return,
+        };
+        std::fs::write(dir.path().join(".git/hooks/pre-commit"), "#!/bin/sh\nexit 1\n").unwrap();
+        std::process::Command::new("git")
+            .args(["-C", &dir.path().to_string_lossy(), "config", "core.hooksPath", ".git/hooks"])
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .status()
+            .unwrap();
+
+        let identity = git_commit_identity(dir.path());
+
+        assert!(identity.iter().any(|field| field == "user.name=Baudet Test"), "{identity:?}");
+        assert!(
+            !identity.iter().any(|field| field.contains("hooksPath")),
+            "sandbox configuration must never carry hooks: {identity:?}"
+        );
     }
 
     #[test]
