@@ -171,3 +171,44 @@ fn de_tabknoppen_plakken_niet_tegen_elkaar() {
         );
     }
 }
+
+#[test]
+fn given_either_theme_when_tabs_are_drawn_then_their_frames_meet_the_separator_without_clipping() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let ctx = egui::Context::default();
+        baudet_ui::palette::install(&ctx);
+        ctx.set_theme(theme);
+        let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
+        let output = ctx.run_ui(input(), |ui| app.paint(ui));
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        for tab in Tab::ALL {
+            let rect = ctx.read_response(root_ui_id(&ctx).with((TABSTRIP, tab.label()))).unwrap().rect;
+            let frame = shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(frame)
+                        if frame.corner_radius.nw == 6
+                            && frame.corner_radius.sw == 0
+                            && frame.rect.contains_rect(rect) =>
+                    {
+                        Some((shape.clip_rect, frame.rect))
+                    }
+                    _ => None,
+                })
+                .next()
+                .expect("each tab has a top-rounded frame");
+            assert!(frame.0.contains_rect(frame.1), "{theme:?} {tab:?}: {frame:?}");
+            let meets_separator = shapes.iter().any(|shape| match &shape.shape {
+                egui::Shape::LineSegment { points: [left, right], stroke } => {
+                    left.x < rect.left()
+                        && right.x > rect.right()
+                        && left.y == right.y
+                        && (left.y - stroke.width / 2.0 - frame.1.bottom()).abs() <= 0.5
+                }
+                _ => false,
+            });
+            assert!(meets_separator, "{theme:?} {tab:?}: the frame should meet the tab strip separator");
+        }
+    }
+}

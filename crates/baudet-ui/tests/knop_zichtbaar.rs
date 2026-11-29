@@ -152,3 +152,45 @@ fn de_koplijn_blijft_buiten_de_tekst_van_hidden_files() {
     }
     out.drop_without_applying_deltas();
 }
+
+#[test]
+fn given_either_theme_when_chat_actions_are_drawn_then_their_button_frames_have_a_gap() {
+    use baudet_i18n::{Key, Texts};
+
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let ctx = egui::Context::default();
+        baudet_ui::palette::install(&ctx);
+        ctx.set_theme(theme);
+        let mut app = TranscriptApp::new(TranscriptApp::demo_backend())
+            .with_status_balk("http://localhost:1234/v1 • local endpoint".into());
+        let shapes = paint_shapes(&ctx, &mut app);
+        let buttons = [Key::SendButton, Key::CompactButton, Key::HideReasoning, Key::StopButton].map(|key| {
+            let label = Texts::get(key);
+            let center = shapes
+                .iter()
+                .find_map(|shape| match shape {
+                    egui::Shape::Text(text)
+                        if text.galley.text() == label
+                            || (key == Key::HideReasoning && text.galley.text() == Texts::get(Key::ShowReasoning)) =>
+                    {
+                        Some(text.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing action {label}"));
+            shapes
+                .iter()
+                .filter_map(|shape| match shape {
+                    egui::Shape::Rect(frame) if frame.corner_radius.nw > 0 && frame.rect.contains(center) => {
+                        Some(frame.rect)
+                    }
+                    _ => None,
+                })
+                .min_by(|a, b| a.area().total_cmp(&b.area()))
+                .unwrap_or_else(|| panic!("missing button frame for {label}"))
+        });
+        for pair in buttons.windows(2) {
+            assert!(pair[1].left() - pair[0].right() >= 6.0, "{theme:?}: touching button frames {pair:?}");
+        }
+    }
+}

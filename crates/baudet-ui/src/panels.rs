@@ -139,7 +139,7 @@ fn file_tree_controls(
         let root = crate::app::root_ui_id(ui.ctx());
         let refresh_clicked = ui
             .horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.spacing_mut().item_spacing = palette::ACTION_SPACING;
                 let refresh = ui
                     .scope_builder(egui::UiBuilder::new().id(root.with((TREE_REFRESH, "refresh"))), |ui| {
                         ui.button(Texts::get(Key::FileTreeRefreshButton))
@@ -523,6 +523,7 @@ const VRAAG_VELD_BREEDTE: f32 = 90.0;
 fn ask_and_confirm(ui: &mut Ui, model: &mut SidebarModel, intents: &mut Vec<SidebarIntent>) {
     if let Some(ask) = model.ask_name.clone() {
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = palette::ACTION_SPACING;
             ui.label(ask.prompt());
             let field = ui.add(
                 egui::TextEdit::singleline(&mut model.name_entry)
@@ -551,6 +552,7 @@ fn ask_and_confirm(ui: &mut Ui, model: &mut SidebarModel, intents: &mut Vec<Side
     }
     if let Some(confirm) = model.confirm.clone() {
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = palette::ACTION_SPACING;
             ui.label(confirm.prompt(model));
             let yes = ui
                 .scope_builder(

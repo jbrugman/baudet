@@ -76,7 +76,7 @@ impl Approvals {
                     ui.add(egui::Label::new(egui::RichText::new(detail).monospace()).selectable(true));
                 });
                 ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
+                    ui.spacing_mut().item_spacing = crate::palette::ACTION_SPACING;
                     let allow = if matches!(request.as_ref(), ApprovalRequest::ApplyPatch { .. }) {
                         Key::ApplyPatch
                     } else {

@@ -57,6 +57,8 @@ pub const GIT_ADDED: Color32 = rgb(46, 160, 67);
 pub const GIT_DELETED: Color32 = rgb(210, 70, 70);
 pub const GIT_UNTRACKED: Color32 = rgb(130, 170, 220);
 
+pub(crate) const ACTION_SPACING: egui::Vec2 = egui::vec2(16.0, 10.0);
+
 pub const EDGE_GRAB: f32 = 14.0;
 
 pub fn install(ctx: &Context) {

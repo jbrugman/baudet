@@ -140,6 +140,8 @@ pub struct Settings {
     pub learned_context_key: String,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub learned_context_windows: BTreeMap<String, u32>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub listed_context_windows: BTreeMap<String, u32>,
     pub left_divider: i32,
     pub right_divider: i32,
     pub right_panel_width: i32,
@@ -195,6 +197,7 @@ impl Default for Settings {
             learned_context_window: 0,
             learned_context_key: String::new(),
             learned_context_windows: BTreeMap::new(),
+            listed_context_windows: BTreeMap::new(),
             left_divider: 0,
             right_divider: 0,
             right_panel_width: 0,
@@ -272,12 +275,16 @@ impl Settings {
             },
             budget_tokens: self.context_budget_tokens,
             max_output_tokens: self.max_output_tokens.unwrap_or(0),
-            learned_context_window: self.learned_window(&key).unwrap_or(0),
+            learned_context_window: self.reported_context_window(&key).unwrap_or(0),
             learned_context_key: key,
             keep_recent_messages: usize::try_from(self.context_keep_recent_messages.max(1)).unwrap_or(usize::MAX),
             model: model.to_owned(),
             base_url: base_url.to_owned(),
         }
+    }
+
+    pub fn reported_context_window(&self, key: &str) -> Option<u32> {
+        self.learned_window(key).or_else(|| self.listed_context_windows.get(key).copied().filter(|tokens| *tokens > 0))
     }
 
     pub fn learned_window(&self, key: &str) -> Option<u32> {
