@@ -478,9 +478,6 @@ fn windows_quote(argument: &str) -> String {
 
 #[cfg(windows)]
 #[test]
-#[ignore = "Git for Windows opens /dev/null inside the AppContainer sandbox and that open is \
-refused, so the fixture fails with fatal 128. The container, its staged copy and its rights \
-are covered by the windows_appcontainer and windows_workspace tests."]
 fn given_windows_git_write_rights_when_add_and_commit_run_then_the_original_repo_contains_the_commit() {
     let repository = tempfile::tempdir().unwrap();
     let program = windows_git_program().expect("Git for Windows in Program Files");
@@ -518,44 +515,6 @@ fn given_windows_git_write_rights_when_add_and_commit_run_then_the_original_repo
     assert!(checkout.ok, "{}", checkout.output);
     assert_eq!(git(&["branch", "--show-current"]).trim(), "main");
     assert_eq!(std::fs::read_to_string(repository.path().join("fixture.txt")).unwrap(), "content");
-}
-
-/// Diagnostic only: the sandboxed Git command refuses to run, so record what the staged
-/// AppContainer workspace really is. Each probe prints its own outcome, so an exit code
-/// cannot be mistaken for a fixture problem. Writes only inside the throwaway workspace.
-#[cfg(windows)]
-#[test]
-fn given_the_windows_git_sandbox_when_its_writable_paths_are_probed_then_the_refusals_are_visible() {
-    let repository = tempfile::tempdir().unwrap();
-    let context = ToolContext {
-        root: Some(repository.path().to_path_buf()),
-        read_granted: true,
-        write_granted: true,
-        exec_granted: true,
-        ..Default::default()
-    };
-    // ExecuteTool::for_project routes through windows_appcontainer::run_project, the same
-    // staged-copy AppContainer the git tool uses for every command.
-    let shell = crate::execute_tool::ExecuteTool::for_project(GitTool::read_only());
-    let probe = |label: &str, command: &str| {
-        let result = shell.execute(&serde_json::json!({"command": command}), &context);
-        eprintln!("[diagnostic] {label}: ok={} exit={:?} output={:?}", result.ok, result.exit_code, result.output);
-    };
-
-    // A DOS device alias (NUL:) opened for writing needs write access to its parent
-    // directory, which a container without the all-filesystems capability does not have.
-    probe("GIT_CONFIG_GLOBAL value", "echo configured=%GIT_CONFIG_GLOBAL%");
-    probe("GIT_CONFIG_NOSYSTEM value", "echo nosystem=%GIT_CONFIG_NOSYSTEM%");
-    probe("workspace drive contents", "dir /b");
-    probe("TEMP is writable", "echo probe>%TEMP%\\baudet-diagnostic.txt");
-    probe("LOCALAPPDATA is writable", "echo probe>%LOCALAPPDATA%\\baudet-diagnostic.txt");
-    probe("NUL redirect exit code", "echo probe>NUL");
-    probe("device-name redirect exit code", "echo probe>\\\\.\\NUL");
-    // De gate voor shell-git splitsi de padwoorden op `/` en `\`, dus deze geciteerde
-    // absolute weg bereikt cmd.exe niet: hij wordt naar de git-tool gestuurd. Laat die route
-    // hier een toegestaan commando met een extra argument zien, dan is de interceptie geen
-    // raadsel meer. VERWIJDEREN samen met deze diagnose.
-    probe("quoted path routing", r#""%ProgramFiles%\Git\cmd\git.exe" rev-parse --version"#);
 }
 
 fn strings(element: Option<&Value>) -> Vec<String> {
