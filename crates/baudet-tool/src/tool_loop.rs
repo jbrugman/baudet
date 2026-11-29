@@ -30,6 +30,27 @@ pub fn is_retry_nudge(message: &Msg) -> bool {
     message.role == "user" && matches!(message.content.as_str(), BLANK_NUDGE | ACTION_NUDGE)
 }
 
+struct ContextPolicy {
+    ceiling: u64,
+}
+
+impl ContextPolicy {
+    fn permits_request(&self, messages: &[Msg]) -> bool {
+        self.ceiling == 0 || estimate_tokens_of(messages) <= self.ceiling
+    }
+}
+
+struct IterationPolicy {
+    max: u32,
+    tool_rounds: u32,
+}
+
+impl IterationPolicy {
+    fn limit_reached(&self, blank_retries: u32) -> bool {
+        self.tool_rounds.saturating_add(blank_retries) >= self.max
+    }
+}
+
 #[derive(Default)]
 struct ReplyRetryPolicy {
     blank_retries: u32,
@@ -455,7 +476,13 @@ impl<'a> ToolLoop<'a> {
         self
     }
 
-    fn apply_steering(&self, run: &mut LoopRun<'_>, msgs: &mut Vec<Msg>, added: &mut Vec<Msg>) -> bool {
+    fn apply_steering(
+        &self,
+        run: &mut LoopRun<'_>,
+        msgs: &mut Vec<Msg>,
+        added: &mut Vec<Msg>,
+        context: &ContextPolicy,
+    ) -> bool {
         let Some(queue) = self.steering else { return false };
         let mut queue = queue.lock().unwrap();
         if queue.is_empty() {
@@ -464,7 +491,7 @@ impl<'a> ToolLoop<'a> {
         let message = Msg::user(queue.iter().map(String::as_str).collect::<Vec<_>>().join("\n\n"));
         let retry = msgs.last().is_some_and(is_retry_nudge).then(|| msgs.pop().unwrap());
         msgs.push(message);
-        if self.context_ceiling > 0 && estimate_tokens_of(msgs) > self.context_ceiling {
+        if !context.permits_request(msgs) {
             msgs.pop();
             msgs.extend(retry);
             return false;
@@ -487,14 +514,15 @@ impl<'a> ToolLoop<'a> {
         let mut prev = if self.chain_response_id { run.previous_response_id.map(str::to_string) } else { None };
         let tools: Option<Value> = if self.registry.is_empty() { None } else { Some(self.registry.definitions()) };
         let mut pending_image = run.image;
-        let mut call_steps = 0u32;
+        let context = ContextPolicy { ceiling: self.context_ceiling };
+        let mut iterations = IterationPolicy { max: self.max_iterations, tool_rounds: 0 };
         let mut retry = ReplyRetryPolicy::default();
         let mut repeated_calls = RepeatedCallPolicy::default();
         let explicit_completion = self.require_completion && tools.is_some();
         let mut started = false;
 
         loop {
-            if self.context_ceiling > 0 && estimate_tokens_of(&msgs) > self.context_ceiling {
+            if !context.permits_request(&msgs) {
                 return LoopOutcome::CapReached {
                     response_id: prev,
                     steps,
@@ -503,10 +531,10 @@ impl<'a> ToolLoop<'a> {
                     incomplete_reason: CONTEXT_LIMIT_REASON.to_string(),
                 };
             }
-            if call_steps + retry.blank_retries >= self.max_iterations {
+            if iterations.limit_reached(retry.blank_retries) {
                 break;
             }
-            if started && self.apply_steering(run, &mut msgs, &mut added) {
+            if started && self.apply_steering(run, &mut msgs, &mut added, &context) {
                 retry.answer_before_retry = None;
                 repeated_calls = RepeatedCallPolicy::default();
             }
@@ -562,7 +590,7 @@ impl<'a> ToolLoop<'a> {
                     steps,
                     messages: added,
                     undos,
-                    cap_reached: call_steps >= self.max_iterations,
+                    cap_reached: iterations.limit_reached(0),
                 };
             }
 
@@ -600,11 +628,11 @@ impl<'a> ToolLoop<'a> {
                     ),
                 };
             }
-            call_steps += 1;
+            iterations.tool_rounds += 1;
         }
 
         if started {
-            self.apply_steering(run, &mut msgs, &mut added);
+            self.apply_steering(run, &mut msgs, &mut added, &context);
         }
         run.sink.reply_started();
         let mut settle = self.ask(run, &mut prev, &msgs, tools.as_ref(), &mut pending_image, true).await;
@@ -1530,6 +1558,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn given_oversized_steering_when_another_request_fits_then_the_steering_stays_queued() {
+        let registry = two_readers();
+        let source = source(vec![
+            StubSource::calls_for("", &[("read_file", json!({"file": "first.txt"}))]),
+            StubSource::prose("Summary."),
+        ]);
+        let steering = "x".repeat(3_000);
+        let queue = Mutex::new(VecDeque::from([steering.clone()]));
+        let sink = RecordingSink::default();
+
+        let outcome = ToolLoop::new(&source, &registry, 1)
+            .context_ceiling(100)
+            .with_steering(Some(&queue))
+            .run(&mut LoopRun {
+                history: &[Msg::user("Read one file")],
+                ctx: &ctx(),
+                previous_response_id: None,
+                image: None,
+                on_delta: Box::new(|_| {}),
+                on_reasoning: Box::new(|_| {}),
+                on_message: Box::new(|_| {}),
+                sink: &sink,
+            })
+            .await;
+
+        assert!(
+            matches!(outcome, LoopOutcome::Completed { ref final_text, cap_reached: true, .. } if final_text == "Summary.")
+        );
+        assert_eq!(turns(&source), 2);
+        assert_eq!(queue.lock().unwrap().front(), Some(&steering));
+        assert!(!outcome.messages().iter().any(|msg| msg.content == steering));
+    }
+
+    #[tokio::test]
     async fn given_a_completion_retry_when_it_returns_a_recap_without_a_tool_call_then_only_the_first_answer_is_kept() {
         let registry = two_readers();
         let answer = "Het gevraagde overzicht staat hieronder.";
@@ -1908,7 +1970,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_large_result_is_retained_when_the_final_request_would_exceed_the_ceiling() {
+    async fn given_an_exhausted_iteration_budget_when_context_also_overflows_then_the_context_stop_takes_precedence() {
         let output = "saved observation ".repeat(200);
         let reg = ToolRegistry::new(vec![Box::new(StubToolWithOutput {
             inner: StubTool::new("read_file"),

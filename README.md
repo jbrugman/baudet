@@ -49,7 +49,7 @@ Project permissions give the model a defined workspace for reading, editing, and
 - Projects with folder-level read, write, and execute permissions.
 - The file tree and Git changes refresh when files change on disk.
   Double-click a file to open its diff or preview.
-- The diff viewer supports inspection. Source edits are made through the file tool or an external editor.
+- The diff viewer lets you inspect changes and edit text in **Show file** when the project grants write access.
 - Model-driven file reads and edits, Git operations, shell commands, and MCP servers over stdio.
 - Project shell commands use Seatbelt on macOS, Bubblewrap on Linux, and AppContainer on Windows.
   With Execute permission, workspace shell commands run inside the sandbox. Commands without a matching approval rule prompt before execution.
@@ -59,9 +59,11 @@ See [TODO.md](TODO.md) for the remaining work and verification steps.
 
 ### If the AI model itself has a backdoor
 
-Microsoft Research calls this risk **Lazarus**. Someone who tampers with a model’s files can make it behave normally until a hidden trigger causes it to request a harmful action. An ordinary chat can look fine even when the model has been tampered with. [Microsoft Research](https://www.microsoft.com/en-us/research/blog/lazare-veni-foras-reprogramming-dormant-neurons-to-backdoor-ai-agents/)
+Microsoft Research describes a model-weight backdoor technique called **Lazarus**. Someone who tampers with a model’s files can make it behave normally until a hidden trigger causes it to request a harmful action. An ordinary chat can look fine even when the model has been tampered with. [Microsoft Research](https://www.microsoft.com/en-us/research/blog/lazare-veni-foras-reprogramming-dormant-neurons-to-backdoor-ai-agents/)
 
-Baudet limits what the model can do through its tools. **Execute** gives the model access to the project shell, where commands run inside an operating-system sandbox. The model can still ask your permission in chat. Baudet’s own approval dialogs are separate. File edits, Git operations, and MCP tools follow their own approval rules. Recognized read-only shell commands can run without a prompt when automatic approval is enabled. Other commands require a matching trust rule, a saved approval, or approval for the current run. Shell syntax Baudet cannot verify requires approval for each run.
+Baudet limits what the model can do through its tools. **Execute** gives the model access to the project shell, where commands run inside an operating-system sandbox. The model can still ask your permission in chat. Baudet’s own approval dialogs are separate. File edits and Git operations follow their own approval rules. Recognized read-only shell commands can run without a prompt when automatic approval is enabled. Other commands require a matching trust rule, a saved approval, or approval for the current run. Shell syntax Baudet cannot verify requires approval for each run. A hard rule blocks recognizable commands that recursively remove the filesystem root, even when a trust rule or saved approval applies.
+
+Configured MCP servers run outside the project shell sandbox. Calls to those servers have a separate approval flow, and a saved server approval can allow subsequent calls.
 
 A tampered model can still use the access you give it. It may read secrets stored in the project, change files it can write to, or ask you to approve a harmful action that looks routine. Baudet does not verify the model’s files, and its shell sandbox does not control the model server. Use a model from a source you trust, verify its files when the publisher provides a checksum or signature, and grant only the access you need.
 

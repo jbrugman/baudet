@@ -139,6 +139,104 @@ impl EditTarget {
     }
 }
 
+/// A bounded text snapshot for edits initiated by the person using the file viewer.
+pub struct TextFileSnapshot {
+    target: EditTarget,
+    text: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum TextFileSaveError {
+    #[error("file changed since it was opened")]
+    Changed,
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+impl TextFileSnapshot {
+    pub fn open(root: &Path, relative: &str, max_bytes: u64) -> Option<Self> {
+        let crate::folder_boundary::Resolved::Inside(path) = FolderBoundary::resolve_file_within(root, relative) else {
+            return None;
+        };
+        let mut target = EditTarget::open(root, path).ok()?;
+        let file = target.preview.as_file_mut();
+        if file.metadata().ok()?.len() > max_bytes {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        file.take(max_bytes.saturating_add(1)).read_to_end(&mut bytes).ok()?;
+        if bytes.len() as u64 > max_bytes || bytes.contains(&0) {
+            return None;
+        }
+        Some(Self { target, text: String::from_utf8(bytes).ok()? })
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn save(&self, updated: &str) -> Result<(), TextFileSaveError> {
+        let verify = || {
+            let mut current = self.target.reopen(true).map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound => TextFileSaveError::Changed,
+                _ => TextFileSaveError::Io(error),
+            })?;
+            let mut bytes = Vec::new();
+            current.as_file_mut().take(self.text.len() as u64 + 1).read_to_end(&mut bytes)?;
+            if current != self.target.preview || bytes != self.text.as_bytes() {
+                return Err(TextFileSaveError::Changed);
+            }
+            Ok(current)
+        };
+
+        let current = verify()?;
+        let canonical = self.target.resolved.canonicalize()?;
+        let relative = canonical
+            .strip_prefix(&self.target.root)
+            .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "path leaves the project folder"))?;
+        let (Some(parent), Some(name)) = (relative.parent(), relative.file_name()) else {
+            return Err(TextFileSaveError::Changed);
+        };
+        let parent = if parent.as_os_str().is_empty() { Path::new(".") } else { parent };
+        let directory = self.target.project.open_dir(parent)?;
+        let directory_identity = Handle::from_file(directory.try_clone()?.into_std_file())?;
+        let permissions = current.as_file().metadata()?.permissions();
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        // Use the generated name, keeping all file operations relative to the opened directory.
+        let mut stage = tempfile::Builder::new()
+            .prefix(".baudet-edit-")
+            .disable_cleanup(true)
+            .make_in(&self.target.root, |path| directory.open_with(path.file_name().unwrap(), &options))?;
+        let staged_name = stage.path().file_name().unwrap().to_owned();
+        let written = (|| {
+            stage.as_file_mut().write_all(updated.as_bytes())?;
+            stage.as_file().try_clone()?.into_std().set_permissions(permissions)?;
+            stage.as_file().sync_all()?;
+            verify()?;
+            if Handle::from_file(self.target.project.open_dir(parent)?.into_std_file())? != directory_identity
+                || Handle::from_file(directory.open(name)?.into_std())? != self.target.preview
+                || Handle::from_file(directory.open(&staged_name)?.into_std())?
+                    != Handle::from_file(stage.as_file().try_clone()?.into_std())?
+            {
+                return Err(TextFileSaveError::Changed);
+            }
+            drop(stage);
+            directory.rename(&staged_name, &directory, name)?;
+            Ok(())
+        })();
+        if written.is_err() {
+            let _ = directory.remove_file(&staged_name);
+        }
+        written
+    }
+}
+
 fn contents(handle: &mut Handle) -> io::Result<String> {
     let file = handle.as_file_mut();
     file.rewind()?;

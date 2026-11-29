@@ -446,8 +446,9 @@ impl TranscriptApp {
                     watch.refresh();
                 }
             }
-            if let Some(request) = preview {
-                self.diff_view = Some(DiffView::open(ui.ctx(), request));
+            if let Some(request) = preview.filter(|_| self.diff_view.is_none()) {
+                let project = self.sidebar.selected_project();
+                self.diff_view = Some(DiffView::open(ui.ctx(), request, project.map(|project| project.id)));
             }
         }
         self.side_widths = Some([left, right]);
@@ -622,7 +623,13 @@ impl TranscriptApp {
             }
         });
         if let Some(view) = &mut self.diff_view {
-            let (open, size) = view.show(ui.ctx(), self.settings.diff_window_size());
+            let project = self.sidebar.selected_project();
+            let (open, size, saved) = view.show(ui.ctx(), self.settings.diff_window_size(), project.as_ref());
+            if saved {
+                if let Some(watch) = &self.folder_watch {
+                    watch.refresh();
+                }
+            }
             if let Some(size) = size {
                 self.settings.set_diff_window_size(size);
             }
