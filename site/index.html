@@ -3,9 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Baudet | Friendly Helpful Harness</title>
+    <meta name="description" content="Baudet is a desktop coding assistant for local and self-hosted models, with project tools, diff review, and client-side context management.">
+    <title>Baudet | Desktop coding assistant for local models</title>
     <link rel="stylesheet" href="style.css">
-
 </head>
 <body>
     <header>
@@ -16,74 +16,159 @@
         <main class="content">
             <section id="about">
                 <h2>What is Baudet?</h2>
-                <p>Baudet is a <strong>friendly helpful harness</strong> designed to bridge the gap between Large Language Models and professional software development. It provides a structured environment where AI agents can operate with production-grade discipline, ensuring correctness, maintainability, and safety.</p>
+                <p>Baudet is a desktop coding assistant for models running on your computer or a self-hosted server. It connects to a server that supports the OpenAI-compatible Responses or Chat Completions API. The server runs inference. Baudet manages the conversation, project tools, and approvals.</p>
                 <div class="card">
-                    <p>Unlike standard chat interfaces, Baudet focuses on <strong>Behavior-Driven Development (BDD)</strong>, minimal diffs, and strict engineering principles to deliver high-quality code changes without introducing regressions.</p>
+                    <p>Open a project alongside the chat to inspect files and Git changes as you work. Tool cards show what the model requested and what happened. When the server streams reasoning separately, Baudet can show it in its own panel.</p>
                 </div>
+                <p>Find installation and build instructions in the <a href="https://github.com/jbrugman/baudet#quick-start">GitHub README</a>.</p>
             </section>
 
             <section id="why">
                 <h2>Why Baudet?</h2>
-                <p>Modern AI is powerful but often lacks the context and constraints required for professional engineering. Baudet solves this by implementing:</p>
                 <ul>
-                    <li><strong>Strict Engineering Principles:</strong> Correctness over speed, minimal diffs, and no speculative fixes.</li>
-                    <li><strong>Integrated Tooling:</strong> Seamless access to git, file system, and external MCP servers.</li>
-                    <li><strong>Verification-First Workflow:</strong> A mandate to run tests and verify behavior before reporting success.</li>
+                    <li><strong>See how much context you are using.</strong> Chat shows an estimate of context use and, when known, the model's context window. The server's token counts are shown separately when it reports them. Use <strong>Compact</strong> to have Baudet manage a shorter history. The configured model summarizes older context and recent messages stay verbatim.</li>
+                    <li><strong>Give the model project tools as needed.</strong> The linked folder has separate <strong>Read</strong>, <strong>Write</strong>, and <strong>Execute</strong> permissions. With <strong>ask before writing</strong> enabled, model edits show a diff for review. Project shell commands run inside an OS sandbox and require approval when no matching rule applies.</li>
+                    <li><strong>Inspect or edit files yourself.</strong> Double-click a file in the tree or Git changes panel to open its preview or diff. Choose <strong>Show file</strong> to see its current contents. For fully loaded text files with write access, <strong>Edit</strong> and <strong>Save</strong> work in the same window. If the file changes on disk while you edit, Baudet keeps your draft and leaves the newer file intact.</li>
                 </ul>
             </section>
 
             <section id="help">
-                <h2>Help & Quickstart</h2>
-                <p>To get started with Baudet, you need to provide the harness with the necessary permissions to interact with your project. Baudet operates in a controlled environment to ensure that all changes are reviewed and approved.</p>
+                <h2>Quickstart</h2>
+                <ol>
+                    <li>Open <strong>Settings</strong> and enter the API base URL of your running model server. The default is <code>http://127.0.0.1:8000/v1</code>. Enter an API key or the name of an environment variable if your server requires one.</li>
+                    <li>Click <strong>Scan endpoint</strong> to detect the API, then <strong>Fetch (GET /models)</strong> to list models. Pick a model and click <strong>Save</strong>. The saved connection applies to the next turn.</li>
+                    <li>Open <strong>Chat</strong>, add a project, and link its folder. With <strong>ask before writing</strong> enabled, grant <strong>Read</strong> for the first task so the model can inspect the project.</li>
+                </ol>
                 <div class="card">
-                    <h3>Basic Usage</h3>
-                    <p>Once connected, you can ask Baudet to perform complex tasks like:</p>
-                    <ul>
-                        <li>"Fix the bug in the authentication logic and verify it with a BDD test."</li>
-                        <li>"Refactor the API client to support timeouts, ensuring existing behavior is preserved."</li>
-                        <li>"Perform a git add, commit, and push for the current changes."</li>
-                    </ul>
+                    <h3>Example: investigate and fix a bug</h3>
+                    <p>In a Rust project with a slug formatter, start with a question that names the symptom and where to look:</p>
+                    <blockquote>Read <code>src/slug.rs</code> and its tests. Why does an empty input produce a hyphen? Point to the relevant code and propose a fix.</blockquote>
+                    <p>Once the diagnosis looks right, grant <strong>Write</strong> and ask for the fix. Review the proposed diff in the approval prompt. If the project has a matching test and Cargo is available in the project sandbox, grant <strong>Execute</strong> and ask Baudet to run <code>cargo test slug</code>. Review the command prompt if shown, then check the output and exit status in its tool card.</p>
                 </div>
+                <p>To try the desktop interface without a running model server, use the prerecorded demo from a source checkout with the build prerequisites installed:</p>
+                <pre><code>cargo run --locked -p baudet-ui -- --demo</code></pre>
+            </section>
+
+            <section id="project-sidebar">
+                <h2>Using the project sidebar</h2>
+                <p>The left sidebar groups conversations by project. Linking a folder gives the project a workspace on disk. For example, create a project called <strong>Slug formatter</strong> and link it to the checkout you want to inspect.</p>
+                <ol>
+                    <li>Click <strong>Add project</strong> at the top of the sidebar and give the project a name.</li>
+                    <li>Right-click the <strong>project name</strong>, choose <strong>Link folder…</strong>, and select your project folder. A newly linked folder starts with <strong>Read</strong> permission.</li>
+                    <li>With the project selected, look for <strong>Folder permissions</strong> at the bottom of the sidebar. Enable <strong>Write</strong> when you want to allow file changes, or <strong>Execute</strong> when you want the model to run project shell commands.</li>
+                    <li>Right-click the project again and choose <strong>New session</strong> to start a chat in that project.</li>
+                </ol>
+                <p>To return to an existing chat, expand the project and select its conversation. You can also right-click the conversation and choose <strong>Open</strong>.</p>
+                <p><strong>Unlink folder</strong> in the project menu removes the folder link and clears its granted permissions. The files remain on disk.</p>
             </section>
 
             <section id="config">
-                <h2>Configuration</h2>
-                <p>Baudet can be configured via environment variables and JSON files to handle authentication and transport settings.</p>
-                <h3>Authentication Override</h3>
-                <p>If you need to override default Git credentials, set the <code>BAUDET_GIT_AUTH_FILE</code> environment variable to an absolute path of a JSON file:</p>
-                <pre>{
-  "https://github.com/user/repo.git": {
+                <h2>Project configuration</h2>
+                <h3>Give the model project-specific guidance</h3>
+                <p>Enable <strong>Project instructions and skills</strong> in a linked project with Read permission. Use a root <code>AGENTS.md</code> for shared conventions. Baudet discovers instructions in subfolders when its file tools touch those paths. More specific instructions take precedence, and a first edit in a newly discovered scope can pause so the model can review them.</p>
+                <pre><code># Project guidance
+
+- Add a regression test when fixing a bug.
+- Run cargo test slug after changing the slug formatter.
+- Ask before adding a dependency.</code></pre>
+
+                <details class="card">
+                    <summary><strong>Example system prompt</strong></summary>
+                    <p>Paste the text below into <strong>Settings</strong> → <strong>System prompt</strong> and click <strong>Save</strong>. To change how the model approaches a task, start your message with a mode, for example <code>review: check this change for regressions</code>.</p>
+                    <p>These modes guide the model. Baudet enforces project permissions and tool approvals separately.</p>
+                    <pre><code>You are Baudet, a friendly, helpful coding harness.
+
+Default mode: debug
+- Identify the root cause before proposing a change.
+- Make the smallest correct change and preserve existing behavior unless
+  the task requires otherwise.
+- Follow the project's conventions and architecture. Refactor only when
+  needed for the task, and prefer framework-native features where appropriate.
+
+Mode switches:
+- fast: Handle simple requests directly and concisely.
+- debug: Investigate the root cause, verify assumptions, and propose a minimal fix.
+- architecture: Focus on design, boundaries, scalability, and maintainability.
+  Implement only if explicitly requested and approved.
+- review: Inspect the code without editing. Report bugs, risks, and potential
+  regressions concisely.
+
+Before making changes:
+- Inspect relevant usages and dependencies.
+- Explain exactly what you intend to change, why, and what impact you expect.
+- Wait for the user to explicitly approve the plan before applying changes.
+
+Test discipline:
+- Tests protect intended behavior. If tests fail after a refactor, investigate
+  whether the behavior changed before changing the tests.
+- Change existing tests only when requirements change or a test is demonstrably
+  incorrect.
+
+Behavior-driven testing (BDD):
+- Give each test one scenario and a clear, observable outcome.
+- Use Given–When–Then to describe the scenario.
+  - Java: Use @DisplayName("Given ... When ... Then ...").
+  - Kotlin: Use BehaviorSpec when the project uses Kotest.
+- Test through public interfaces where practical. Avoid coupling tests to
+  implementation details or simply mirroring production code.
+- Keep tests deterministic, isolated, and independent of execution order.
+
+After applying changes:
+- Run a clean build and the relevant tests before reporting success.
+- Report which checks ran and what they showed. If you cannot run a check, say so.
+- If you do not know something, say "I don't know."</code></pre>
+                </details>
+
+            </section>
+
+            <section id="git">
+                <h2>Git</h2>
+                <p>Baudet has a built-in <code>git</code> tool with its own project permissions and approval rules. It handles supported operations such as status, diff, stage, and commit. When the model submits a supported Git command through <code>run_command</code>, Baudet routes it to the Git tool before starting the project shell.</p>
+                <div class="card">
+                    <h3>Example: review and commit one file</h3>
+                    <p>With Read access, start by asking Baudet to inspect your changes:</p>
+                    <blockquote>Show Git status and the diff for <code>src/slug.rs</code>. Summarize what changed.</blockquote>
+                    <p>With Read and Write access, you can then ask:</p>
+                    <blockquote>Stage only <code>src/slug.rs</code> and commit it with the message “Handle empty slugs”.</blockquote>
+                    <p>Start with an empty staging area if you want the commit to contain only that file. Review the Git approval prompts when they appear.</p>
+                </div>
+
+                <h3>Pull and push</h3>
+                <p>For <code>git pull</code> or <code>git push</code>, the project needs Read, Write, and Execute permissions. Baudet uses the configured remote and checked-out branch, and asks for approval for the resolved destination each time.</p>
+
+                <h3>Authentication</h3>
+                <p>For HTTPS, Baudet can use your Git credential helper. To override credentials for one remote, set <code>BAUDET_GIT_AUTH_FILE</code> in Baudet's launch environment to the absolute path of a JSON file outside the project. Use the exact remote URL as the key and set the named token variable in the same environment:</p>
+                <pre><code>{
+  "https://git.example.org/team/project.git": {
+    "transport": "https",
     "username": "my-user",
-    "token_env": "GITHUB_TOKEN"
+    "token_env": "MY_PROJECT_GIT_TOKEN"
   }
-}</pre>
-                <p>Baudet will resolve the token from the specified environment variable for enhanced security.</p>
+}</code></pre>
             </section>
 
             <section id="mcp">
-                <h2>Adding MCP Servers</h2>
-                <p>Baudet leverages the <strong>Model Context Protocol (MCP)</strong> to extend its capabilities. MCP servers allow Baudet to interact with external data sources, APIs, and specialized tools.</p>
+                <h2>MCP servers</h2>
+                <p>Baudet can discover tools exposed by configured local MCP processes over standard input and output. In <strong>Settings</strong>, find <strong>MCP servers (stdio)</strong>, enter one JSON object per line, and click <strong>Apply MCP servers</strong>.</p>
                 <div class="card">
-                    <h3>How to add a server</h3>
-                    <p>Add the server configuration via the <strong>Settings</strong> menu within Baudet. You can specify the command and arguments for each MCP server, and then approve the server to enable its tools.</p>
-                    <div class="card">
-                        <p><strong>Example Configuration:</strong></p>
-                        <pre>Command: npx
-Args: -y @modelcontextprotocol/server-everything</pre>
-                    </div>
-                    <p>Once added, Baudet will automatically discover the available tools and use them to provide more accurate and context-aware responses.</p>
+                    <h3>Example: an installed local server</h3>
+                    <p>Replace the executable path with the path to your own installed stdio MCP server. Use the <code>args</code> array for any arguments it needs.</p>
+                    <pre><code>{"id":"project-tools","command":"/path/to/mcp-server","args":[]}</code></pre>
+                    <p>Start with the always-allowed list empty so each tool call asks for approval. A saved approval applies to the server ID. MCP processes run outside Baudet's project shell sandbox, so give access only to servers you trust.</p>
                 </div>
             </section>
         </main>
 
         <aside class="sitemap">
-            <h3>Sitemap</h3>
+            <h3>On this page</h3>
             <ul>
                 <li><a href="#about">What is Baudet?</a></li>
                 <li><a href="#why">Why Baudet?</a></li>
-                <li><a href="#help">Help & Quickstart</a></li>
-                <li><a href="#config">Configuration</a></li>
-                <li><a href="#mcp">MCP Servers</a></li>
+                <li><a href="#help">Quickstart</a></li>
+                <li><a href="#project-sidebar">Project sidebar</a></li>
+                <li><a href="#config">Project configuration</a></li>
+                <li><a href="#git">Git</a></li>
+                <li><a href="#mcp">MCP servers</a></li>
             </ul>
         </aside>
     </div>
