@@ -22,7 +22,32 @@ jobs:
       pull-requests: read
     outputs:
       release: ${{ steps.prepare.outputs.version }}
+      macos_runner: ${{ steps.macos_runner.outputs.labels }}
     steps:
+      - name: Choose macOS runner
+        id: macos_runner
+        if: >-
+          github.repository == 'jbrugman/baudet'
+          && (github.event_name != 'pull_request'
+            || (github.event.pull_request.head.repo.full_name == github.repository
+              && github.event.pull_request.user.login == github.repository_owner))
+        env:
+          GH_TOKEN: ${{ secrets.MACOS_RUNNER_STATUS_TOKEN }}
+        shell: bash
+        run: |
+          labels='["macos-15"]'
+          if [[ -n "$GH_TOKEN" ]] && runners=$(curl --fail --silent --show-error --max-time 10 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runners?per_page=100"); then
+            if jq -e 'any(.runners[];
+              .name == "Justuss-Mac-Studio" and .status == "online" and .busy == false
+              and (([.labels[].name | ascii_downcase] | contains(["self-hosted", "macos", "arm64"])))
+            )' <<< "$runners" >/dev/null; then
+              labels='["self-hosted","macOS","ARM64"]'
+            fi
+          fi
+          printf 'labels=%s\n' "$labels" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7.0.1
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
@@ -46,7 +71,7 @@ jobs:
 
   macos:
     needs: version
-    runs-on: macos-15
+    runs-on: ${{ fromJSON(needs.version.outputs.macos_runner || '["macos-15"]') }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
