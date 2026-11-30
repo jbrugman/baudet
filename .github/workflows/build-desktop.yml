@@ -22,59 +22,7 @@ jobs:
       pull-requests: read
     outputs:
       release: ${{ steps.prepare.outputs.version }}
-      macos_runner: ${{ steps.macos_runner.outputs.labels }}
     steps:
-      - name: Choose macOS runner
-        id: macos_runner
-        if: >-
-          github.repository == 'jbrugman/baudet'
-          && (github.event_name != 'pull_request'
-            || (github.event.pull_request.head.repo.full_name == github.repository
-              && github.event.pull_request.user.login == github.repository_owner))
-        env:
-          GH_TOKEN: ${{ secrets.MACOS_RUNNER_STATUS_TOKEN }}
-        shell: bash
-        run: |
-          labels='["macos-15"]'
-          runner_response=$(mktemp)
-          trap 'rm -f "$runner_response"' EXIT
-
-          if [[ -z "$GH_TOKEN" ]]; then
-            reason='MACOS_RUNNER_STATUS_TOKEN was not available to this run'
-          elif ! http_status=$(curl --silent --show-error --max-time 10 \
-            --output "$runner_response" --write-out '%{http_code}' \
-            --header "Authorization: Bearer $GH_TOKEN" \
-            --header 'Accept: application/vnd.github+json' \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runners?per_page=100"); then
-            reason='Could not connect to the GitHub runner-status API'
-          elif [[ "$http_status" != 200 ]]; then
-            reason="GitHub runner-status API returned HTTP $http_status"
-          elif ! state=$(jq -er '
-            if (.runners | type) != "array" then error("missing runners array")
-            else
-              ([.runners[] | select((.name | ascii_downcase) == "justuss-mac-studio")][0]) as $runner
-              | if $runner == null then "not-found"
-                elif $runner.status != "online" then "offline"
-                elif $runner.busy == true then "busy"
-                elif $runner.busy != false then error("missing busy state")
-                elif ([$runner.labels[].name | ascii_downcase] | contains(["self-hosted", "macos", "arm64"]) | not)
-                  then "missing-labels"
-                else "ready"
-                end
-            end
-          ' "$runner_response" 2>/dev/null); then
-            reason='GitHub returned an invalid runner-status response'
-          else
-            case "$state" in
-              ready) labels='["self-hosted","macOS","ARM64"]'; reason='Justuss-Mac-Studio is online and idle' ;;
-              not-found) reason='Justuss-Mac-Studio was not found among the repository runners' ;;
-              offline) reason='Justuss-Mac-Studio is offline' ;;
-              busy) reason='Justuss-Mac-Studio is busy' ;;
-              missing-labels) reason='Justuss-Mac-Studio is missing a required runner label' ;;
-            esac
-          fi
-          printf 'macOS runner: %s (%s)\n' "$labels" "$reason"
-          printf 'labels=%s\n' "$labels" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7.0.1
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
@@ -98,7 +46,7 @@ jobs:
 
   macos:
     needs: version
-    runs-on: ${{ fromJSON(needs.version.outputs.macos_runner || '["macos-15"]') }}
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7.0.1
         with:
