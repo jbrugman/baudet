@@ -6,6 +6,8 @@ pub mod clipboard;
 mod diff_view;
 mod folder_watch;
 pub mod layout;
+#[cfg(target_os = "macos")]
+mod macos_menu;
 mod markdown;
 pub mod palette;
 pub mod panels;
