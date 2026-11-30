@@ -265,7 +265,7 @@ impl Tool for Adapter {
 
     fn execute(&self, args: &Value, ctx: &ToolContext) -> ToolResult {
         if !(ctx.approve_mcp)(&self.server, &self.tool, args) {
-            return ToolResult::fail("The user declined this MCP call.");
+            return ToolResult::declined("The user declined this MCP call.");
         }
         let result = self.client.lock().unwrap().request(
             "tools/call",

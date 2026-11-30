@@ -253,21 +253,28 @@ impl AppState {
                     sink: &sink,
                 }),
         );
-        let (messages, response_id, usage, final_event, mut failure) = match outcome {
+        let (messages, response_id, usage, final_event, end_turn, message_phase, mut failure) = match outcome {
             LoopOutcome::Completed { messages, final_turn, .. } => (
                 messages,
                 final_turn.response_id,
                 final_turn.usage,
                 final_turn.final_event,
+                final_turn.end_turn,
+                final_turn.message_phase,
                 final_turn.incomplete_reason,
             ),
             LoopOutcome::CapReached { messages, incomplete_reason, .. } => {
-                (messages, None, None, None, Some(incomplete_reason))
+                (messages, None, None, None, None, None, Some(incomplete_reason))
             }
         };
         {
             let mut active = self.active.lock().unwrap();
-            active.messages.extend(messages.into_iter().filter(|msg| !msg.content.trim().is_empty()));
+            let mut messages = messages.into_iter().peekable();
+            while let Some(message) = messages.next() {
+                if keep_tool_history_message(&message, messages.peek()) {
+                    active.messages.push(message);
+                }
+            }
             if baudet_core::error::looks_like_context_overflow(failure.as_deref()) {
                 // The server's last response may predate the locally preserved tool results.
                 active.previous_response_id = None;
@@ -296,11 +303,18 @@ impl AppState {
                 response_id,
                 usage,
                 final_event,
+                end_turn,
+                message_phase,
                 incomplete_reason: failure.clone(),
             });
         }
         Ok(failure)
     }
+}
+
+fn keep_tool_history_message(message: &Msg, next: Option<&Msg>) -> bool {
+    !message.content.trim().is_empty()
+        || (message.role == "assistant" && next.is_some_and(|msg| msg.native_call.is_some()))
 }
 
 fn tool_context(
@@ -446,7 +460,8 @@ impl Source<'_> {
                     .enumerate()
                     .filter(|(index, msg)| {
                         *index < replay.initial_len
-                            || (!msg.content.trim().is_empty() && !baudet_tool::tool_loop::is_retry_nudge(msg))
+                            || (keep_tool_history_message(msg, history.get(index + 1))
+                                && !baudet_tool::tool_loop::is_retry_nudge(msg))
                     })
                     .map(|(_, msg)| msg.clone())
                     .collect();
@@ -483,6 +498,28 @@ impl TurnSource for Source<'_> {
                     previous.is_some(),
                     self.limits.keep_recent_messages,
                 );
+                let responses_input = if previous.is_some() {
+                    let tail = baudet_tool::transcript::current_tail(&replay_history);
+                    tail.iter().any(|msg| msg.native_call.is_some()).then(|| {
+                        tail.iter()
+                            .cloned()
+                            .map(|mut msg| {
+                                msg.content = baudet_tool::transcript::scrub(&msg.content);
+                                msg
+                            })
+                            .collect()
+                    })
+                } else if history.iter().any(|msg| msg.native_call.is_some())
+                    || replay_history.last().is_some_and(|msg| msg.native_call.is_some())
+                {
+                    let latest = Msg {
+                        content: user_text.clone(),
+                        ..replay_history.last().cloned().unwrap_or_else(|| Msg::user(""))
+                    };
+                    Some(history.iter().cloned().chain(std::iter::once(latest)).collect())
+                } else {
+                    None
+                };
                 let trimmed = history.len() + 1 < replay_history.len() && previous.is_none();
                 let system = baudet_store::instructions(&self.system, replay.summary.as_deref(), trimmed);
                 if !self.limits.strategy.trims_history() {
@@ -514,6 +551,7 @@ impl TurnSource for Source<'_> {
                         system,
                         user_text,
                         history: history_events(&history),
+                        responses_input,
                         previous_response_id: previous.map(str::to_owned),
                         tools: tools.clone(),
                         image: request.image.map(str::to_owned),

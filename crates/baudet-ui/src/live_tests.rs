@@ -409,6 +409,8 @@ fn check_plain_stream_steering(while_streaming: bool) {
                     response_id: None,
                     usage: None,
                     final_event: Some("response.completed".into()),
+                    end_turn: None,
+                    message_phase: None,
                     incomplete_reason: None,
                 })
             }

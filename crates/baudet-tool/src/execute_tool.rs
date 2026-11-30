@@ -115,7 +115,7 @@ impl Tool for ExecuteTool {
                 (ctx.approve_command)(command, &cwd_label, timeout as u32, pin.unwrap_or_default())
             };
             if !allowed {
-                return fail(format!("the user declined to run this command. {reason}"));
+                return ToolResult::declined(format!("run_command: the user declined to run this command. {reason}"));
             }
         }
 

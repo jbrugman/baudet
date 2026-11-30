@@ -52,14 +52,13 @@ fn call_from(element: &Value) -> Option<ToolCall> {
     let arguments = object
         .get("arguments")
         .or_else(|| object.get("args"))
-        .filter(|value| value.is_object())
-        .cloned()
+        .map(|value| if value.is_object() { value.clone() } else { Value::Null })
         .unwrap_or_else(|| Value::Object(Default::default()));
-    Some(ToolCall { tool: name.to_string(), arguments, call_id: None })
+    Some(ToolCall { tool: name.to_string(), arguments, call_id: None, native_call: None })
 }
 
 fn native_arguments(raw: &str) -> Value {
-    serde_json::from_str(raw.trim()).ok().filter(Value::is_object).unwrap_or_else(|| Value::Object(Default::default()))
+    serde_json::from_str(raw.trim()).ok().filter(Value::is_object).unwrap_or(Value::Null)
 }
 
 fn trailing_tool_call(text: &str) -> Option<ToolCall> {
@@ -167,12 +166,8 @@ pub fn protocol_for(enabled: &[&str], extra: &[ExtraTool], git_writes: bool) -> 
         out.push_str(" Otherwise either answer or make the next call you still need.");
     }
     if !named.is_empty() {
-        out.push_str("\nIf you need a tool, emit the call now. An announcement is not a tool call. ");
-        out.push_str("When your answer is complete, write it normally and put ");
-        out.push_str(crate::tool_loop::FINAL_DONE);
-        out.push_str(" on its own final line. If you cannot complete the request, explain why and put ");
-        out.push_str(crate::tool_loop::FINAL_BLOCKED);
-        out.push_str(" on its own final line. Do not use a final marker when making a tool call.");
+        out.push_str("\nCarry executable requests through in the current turn. If a tool is needed, call it now. A progress update can accompany a tool call. Continue from each tool result until the requested work is done and checked where possible, the user asks you to pause, or a concrete blocker prevents further work. Respect all required approvals. ");
+        out.push_str("When your work is complete, answer normally. If you cannot complete the request, explain the concrete blocker.");
     }
     out
 }
@@ -189,6 +184,7 @@ impl CallExtractor for PromptedCallExtractor {
                 tool: call.name.clone(),
                 arguments: native_arguments(&call.arguments),
                 call_id: Some(call.call_id.clone().unwrap_or_else(|| format!("native-{index}"))),
+                native_call: call.call_id.as_ref().filter(|id| !id.is_empty()).map(|_| call.clone()),
             })
             .collect();
 
@@ -217,6 +213,14 @@ mod tests {
 
     fn call_of(calls: &[ToolCall], index: usize) -> (&str, &Value, Option<&str>) {
         (calls[index].tool.as_str(), &calls[index].arguments, calls[index].call_id.as_deref())
+    }
+
+    #[test]
+    fn given_tools_are_enabled_when_building_instructions_then_models_are_told_to_complete_work_in_the_same_turn() {
+        let prompt = protocol_for(&["read_file", "edit_file"], &[], false);
+        assert!(prompt.contains("Carry executable requests through in the current turn."));
+        assert!(prompt.contains("Continue from each tool result"));
+        assert!(prompt.contains("Respect all required approvals."));
     }
 
     #[test]
@@ -349,14 +353,14 @@ mod tests {
     }
 
     #[test]
-    fn unparseable_native_arguments_become_an_empty_object() {
+    fn given_invalid_native_arguments_when_extracted_then_they_are_flagged_as_invalid() {
         let mut turn = prose("");
         turn.function_calls =
             vec![FunctionCall { call_id: None, name: "read_file".into(), arguments: "geen json".into() }];
         let calls = extract(&turn);
-        assert_eq!(calls[0].arguments, json!({}));
+        assert!(calls[0].arguments.is_null());
         turn.function_calls[0].arguments = "[1,2]".into();
-        assert_eq!(extract(&turn)[0].arguments, json!({}));
+        assert!(extract(&turn)[0].arguments.is_null());
     }
 
     #[test]

@@ -14,6 +14,7 @@ pub struct RequestShape<'a> {
     pub model: &'a str,
     pub system: &'a str,
     pub history: &'a [baudet_core::Msg],
+    pub responses_input: Option<&'a [baudet_core::Msg]>,
     pub user_text: &'a str,
     pub previous_response_id: Option<&'a str>,
     pub tools: Option<&'a str>,
@@ -59,33 +60,61 @@ pub fn request_body(shape: &RequestShape<'_>) -> Map<String, Value> {
         body.insert("previous_response_id".into(), previous.into());
     }
     let mut input = Vec::new();
-    if !chained {
+    if let Some(messages) = shape.responses_input {
+        let messages = if shape.image.is_some() { &messages[..messages.len().saturating_sub(1)] } else { messages };
+        let mut results = Vec::new();
+        for message in messages {
+            if let Some(call) = &message.native_call {
+                if !chained {
+                    input.push(serde_json::json!({
+                        "type": "function_call",
+                        "call_id": call.call_id,
+                        "name": call.name,
+                        "arguments": call.arguments,
+                    }));
+                }
+                results.push(serde_json::json!({
+                    "type": "function_call_output",
+                    "call_id": call.call_id,
+                    "output": message.content,
+                }));
+            } else {
+                input.append(&mut results);
+                if message.role != "system" && !message.content.trim().is_empty() {
+                    input.push(text_message(&message.role, &message.content));
+                }
+            }
+        }
+        input.append(&mut results);
+    } else if !chained {
         for message in shape.history {
             if message.role != "system" {
                 input.push(text_message(&message.role, &message.content));
             }
         }
     }
-    input.push(match shape.image {
-        None => text_message("user", shape.user_text),
-        Some(image) => {
-            let mut parts = Vec::new();
-            if !shape.user_text.is_empty() {
+    if shape.responses_input.is_none() || shape.image.is_some() {
+        input.push(match shape.image {
+            None => text_message("user", shape.user_text),
+            Some(image) => {
+                let mut parts = Vec::new();
+                if !shape.user_text.is_empty() {
+                    let mut part = Map::new();
+                    part.insert("type".into(), Value::String("input_text".into()));
+                    part.insert("text".into(), shape.user_text.into());
+                    parts.push(Value::Object(part));
+                }
                 let mut part = Map::new();
-                part.insert("type".into(), Value::String("input_text".into()));
-                part.insert("text".into(), shape.user_text.into());
+                part.insert("type".into(), Value::String("input_image".into()));
+                part.insert("image_url".into(), image.into());
                 parts.push(Value::Object(part));
+                let mut message = Map::new();
+                message.insert("role".into(), Value::String("user".into()));
+                message.insert("content".into(), Value::Array(parts));
+                Value::Object(message)
             }
-            let mut part = Map::new();
-            part.insert("type".into(), Value::String("input_image".into()));
-            part.insert("image_url".into(), image.into());
-            parts.push(Value::Object(part));
-            let mut message = Map::new();
-            message.insert("role".into(), Value::String("user".into()));
-            message.insert("content".into(), Value::Array(parts));
-            Value::Object(message)
-        }
-    });
+        });
+    }
     body.insert("input".into(), Value::Array(input));
     body
 }
@@ -131,6 +160,8 @@ pub struct TurnAccumulator {
     response_id: Option<String>,
     usage: Option<Usage>,
     final_event: Option<String>,
+    end_turn: Option<bool>,
+    message_phase: Option<baudet_core::protocol::MessagePhase>,
     incomplete_reason: Option<String>,
     stream_error: Option<String>,
     event_count: u32,
@@ -181,6 +212,8 @@ impl TurnAccumulator {
             response_id: self.response_id,
             usage: self.usage,
             final_event: Some(self.final_event.unwrap_or_else(|| format!("stream_end_after_{event_count} events"))),
+            end_turn: self.end_turn,
+            message_phase: self.message_phase,
             events: self.events,
             samples: self.samples,
             reasoning: self.reasoning,
@@ -245,6 +278,9 @@ impl TurnAccumulator {
                         !call.name.is_empty()
                             && serde_json::from_str::<Value>(&call.arguments).is_ok_and(|args| args.is_object())
                     }));
+                    if self.calls.is_empty() {
+                        self.final_event = Some("tool_calls".into());
+                    }
                 }
                 if !matches!(reason.as_str(), "stop" | "tool_calls" | "function_call") {
                     self.incomplete_reason = Some(reason);
@@ -289,6 +325,9 @@ impl TurnAccumulator {
         }
         if name == "response.completed" || name == "response.incomplete" || name == "response.failed" {
             self.final_event = Some(name.to_string());
+            if name == "response.completed" {
+                self.end_turn = response.get("end_turn").and_then(Value::as_bool);
+            }
             if name != "response.completed" {
                 self.incomplete_reason = response
                     .get("incomplete_details")
@@ -312,17 +351,33 @@ impl TurnAccumulator {
         }
         if let Some(Value::Array(output)) = response.get("output") {
             for item in output {
-                self.collect_call(item.as_object());
+                self.collect_output_item(item.as_object());
             }
         }
         if name.ends_with("output_item.done") {
-            self.collect_call(object.get("item").and_then(Value::as_object));
+            self.collect_output_item(object.get("item").and_then(Value::as_object));
         }
         if name.ends_with("output_text.done") && self.text.is_empty() {
             if let Some(text) = string_field(object, "text") {
                 self.text.push_str(&text);
             }
         }
+    }
+
+    fn collect_output_item(&mut self, item: Option<&Map<String, Value>>) {
+        let Some(item) = item else { return };
+        if item.get("type").and_then(Value::as_str) == Some("message")
+            && item.get("role").and_then(Value::as_str) == Some("assistant")
+        {
+            use baudet_core::protocol::MessagePhase;
+            self.message_phase = match item.get("phase").and_then(Value::as_str) {
+                Some("commentary") => Some(MessagePhase::Commentary),
+                Some("partial_answer") => Some(MessagePhase::PartialAnswer),
+                Some("final_answer") => Some(MessagePhase::FinalAnswer),
+                _ => None,
+            };
+        }
+        self.collect_call(Some(item));
     }
 
     // A function call may appear in both item and terminal events.

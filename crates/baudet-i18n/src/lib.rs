@@ -117,6 +117,8 @@ pub enum Key {
     StopButton,
     TurnStopped,
     ModelTurnUnfinished,
+    ToolIterationLimit,
+    ToolApprovalDeclined,
     None,
     FailedPrefix,
     ErrorPrefix,
@@ -491,7 +493,11 @@ fn en(k: Key) -> &'static str {
         Key::CompactButton => r"Compact",
         Key::StopButton => r"Stop",
         Key::TurnStopped => r"stopped",
-        Key::ModelTurnUnfinished => r"No tool call or final answer marker was received.",
+        Key::ToolIterationLimit => r"The model reached the tool iteration limit.",
+        Key::ToolApprovalDeclined => r"Tool execution stopped after you declined approval.",
+        Key::ModelTurnUnfinished => {
+            r"The model still did not produce a usable answer or tool call after automatic recovery."
+        }
         Key::None => r"none",
         Key::FailedPrefix => r"FAILED: {0}",
         Key::ErrorPrefix => r"ERROR: {0}",
@@ -960,7 +966,11 @@ fn nl(k: Key) -> &'static str {
         Key::CompactButton => r"Compacten",
         Key::StopButton => r"Stop",
         Key::TurnStopped => r"gestopt",
-        Key::ModelTurnUnfinished => r"Er is geen toolaanroep of eindmarkering ontvangen.",
+        Key::ToolIterationLimit => r"Het model heeft de limiet voor toolrondes bereikt.",
+        Key::ToolApprovalDeclined => r"De uitvoering is gestopt nadat je de actie hebt geweigerd.",
+        Key::ModelTurnUnfinished => {
+            r"Het model gaf ook na automatische herstelpogingen geen bruikbaar antwoord of geldige toolaanroep."
+        }
         Key::None => r"geen",
         Key::FailedPrefix => r"FAALDE: {0}",
         Key::ErrorPrefix => r"FOUT: {0}",
@@ -1439,7 +1449,11 @@ fn fr(k: Key) -> &'static str {
         Key::CompactButton => r"Compresser",
         Key::StopButton => r"Arrêter",
         Key::TurnStopped => r"arrêté",
-        Key::ModelTurnUnfinished => r"Aucun appel d’outil ni marqueur de fin n’a été reçu.",
+        Key::ToolIterationLimit => r"Le modèle a atteint la limite de cycles d’outils.",
+        Key::ToolApprovalDeclined => r"L’exécution des outils s’est arrêtée après votre refus.",
+        Key::ModelTurnUnfinished => {
+            r"Le modèle n’a fourni ni réponse exploitable ni appel d’outil valide après les tentatives automatiques."
+        }
         Key::None => r"aucun",
         Key::FailedPrefix => r"ÉCHEC : {0}",
         Key::ErrorPrefix => r"ERREUR : {0}",
@@ -1928,7 +1942,11 @@ fn de(k: Key) -> &'static str {
         Key::CompactButton => r"Kompaktieren",
         Key::StopButton => r"Stopp",
         Key::TurnStopped => r"gestoppt",
-        Key::ModelTurnUnfinished => r"Es wurde weder ein Toolaufruf noch eine Abschlussmarkierung empfangen.",
+        Key::ToolIterationLimit => r"Das Modell hat die maximale Anzahl an Toolrunden erreicht.",
+        Key::ToolApprovalDeclined => r"Die Toolausführung wurde nach deiner Ablehnung beendet.",
+        Key::ModelTurnUnfinished => {
+            r"Das Modell lieferte auch nach automatischen Wiederholungsversuchen keine brauchbare Antwort und keinen gültigen Toolaufruf."
+        }
         Key::None => r"keine",
         Key::FailedPrefix => r"FEHLGESCHLAGEN : {0}",
         Key::ErrorPrefix => r"FEHLER : {0}",

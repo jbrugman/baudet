@@ -12,22 +12,26 @@ use std::thread;
 
 const MAX_PARALLEL_TOOL_CALLS: usize = 2;
 const MAX_BLANK_TURNS: u32 = 2;
+const MAX_ACTION_RETRIES: u32 = 2;
 
 const MAX_OBSERVATION_CHARS: usize = 32_000;
 
 const TRUNCATION_SKELETON: &str = "\n\n[... output truncated: keeping the first 0000 and last 0000 of 000000 characters; the full output stays in the transcript ...]\n\n";
 
-const MAX_ITERATIONS_REASON: &str = "max_tool_iterations";
+pub const MAX_ITERATIONS_REASON: &str = "The model reached the tool iteration limit.";
+pub const APPROVAL_DENIED_REASON: &str = "Tool execution stopped after the user declined approval.";
 
 pub const BLANK_NUDGE: &str = "Your previous turn returned neither an answer nor a tool call. If you intend to use a tool, emit the call now; otherwise reply with your final answer.";
-const ACTION_NUDGE: &str = "Your previous response contained no executable tool call. If you announced an action that still needs to run, emit the actual tool call with its arguments now, without another announcement. If no action is needed or you are blocked, give your final answer and end with the prescribed final marker.";
-pub const MISSING_COMPLETION: &str = "The model did not provide a tool call or mark its final answer.";
+const ACTION_NUDGE: &str = "Your previous tool call was invalid. If the tool is still needed, emit the call with valid arguments; otherwise give your answer.";
+const CONTINUE_TURN: &str = "Continue the current request.";
+pub const MISSING_COMPLETION: &str =
+    "The model still did not produce a usable answer or tool call after automatic recovery.";
 pub const FINAL_DONE: &str = "[[BAUDET_DONE]]";
 pub const FINAL_BLOCKED: &str = "[[BAUDET_BLOCKED]]";
 const FINAL_MARKERS: [&str; 2] = [FINAL_DONE, FINAL_BLOCKED];
 
 pub fn is_retry_nudge(message: &Msg) -> bool {
-    message.role == "user" && matches!(message.content.as_str(), BLANK_NUDGE | ACTION_NUDGE)
+    message.role == "user" && matches!(message.content.as_str(), BLANK_NUDGE | ACTION_NUDGE | CONTINUE_TURN)
 }
 
 struct ContextPolicy {
@@ -54,6 +58,7 @@ impl IterationPolicy {
 #[derive(Default)]
 struct ReplyRetryPolicy {
     blank_retries: u32,
+    action_retries: u32,
     answer_before_retry: Option<String>,
 }
 
@@ -65,19 +70,38 @@ enum ReplyDecision {
 }
 
 impl ReplyRetryPolicy {
-    fn evaluate(&mut self, turn: &Turn, explicit_completion: bool, final_answer: bool, retried: bool) -> ReplyDecision {
-        if turn.incomplete_reason.is_some() || final_answer {
+    fn evaluate(
+        &mut self,
+        turn: &Turn,
+        explicit_completion: bool,
+        final_answer: bool,
+        action_pending: bool,
+    ) -> ReplyDecision {
+        if turn.incomplete_reason.is_some() || (final_answer && !action_pending) {
             return ReplyDecision::Accept;
         }
-        if explicit_completion {
-            return if retried { ReplyDecision::MissingCompletion } else { ReplyDecision::RetryAction };
+        if explicit_completion && action_pending {
+            if self.action_retries >= MAX_ACTION_RETRIES {
+                return ReplyDecision::MissingCompletion;
+            }
+            self.action_retries += 1;
+            return ReplyDecision::RetryAction;
         }
         if is_blankish(&turn.text) && self.blank_retries < MAX_BLANK_TURNS {
             self.blank_retries += 1;
             return ReplyDecision::RetryBlank;
         }
+        if explicit_completion && is_blankish(&turn.text) {
+            return ReplyDecision::MissingCompletion;
+        }
         ReplyDecision::Accept
     }
+}
+
+fn needs_action_retry(turn: &Turn) -> bool {
+    turn.final_event.as_deref() == Some("tool_calls")
+        || turn.text.lines().any(|line| line.trim() == "```baudet-tool")
+        || turn.end_turn == Some(false)
 }
 
 #[derive(Default)]
@@ -124,7 +148,7 @@ fn strip_final_marker(text: &mut String) -> bool {
 }
 
 // A marker can cross stream chunks. Hold only the suffix that could start one.
-fn visible_delta(chunk: &str, pending: &mut String) -> String {
+pub fn filter_completion_delta(chunk: &str, pending: &mut String) -> String {
     pending.push_str(chunk);
     for marker in FINAL_MARKERS {
         if pending.contains(marker) {
@@ -138,6 +162,18 @@ fn visible_delta(chunk: &str, pending: &mut String) -> String {
         .unwrap_or(0);
     let rest = pending.split_off(pending.len() - keep);
     std::mem::replace(pending, rest)
+}
+
+pub fn hide_completion_markers(text: &mut String) {
+    let trailing = FINAL_MARKERS.iter().any(|marker| text.trim_end().ends_with(marker));
+    for marker in FINAL_MARKERS {
+        if text.contains(marker) {
+            *text = text.replace(marker, "");
+        }
+    }
+    if trailing {
+        text.truncate(text.trim_end().len());
+    }
 }
 
 fn is_blankish(text: &str) -> bool {
@@ -520,6 +556,7 @@ impl<'a> ToolLoop<'a> {
         let mut repeated_calls = RepeatedCallPolicy::default();
         let explicit_completion = self.require_completion && tools.is_some();
         let mut started = false;
+        let mut approval_denied = false;
 
         loop {
             if !context.permits_request(&msgs) {
@@ -535,11 +572,12 @@ impl<'a> ToolLoop<'a> {
                 break;
             }
             if started && self.apply_steering(run, &mut msgs, &mut added, &context) {
-                retry.answer_before_retry = None;
+                retry = ReplyRetryPolicy::default();
+                approval_denied = false;
                 repeated_calls = RepeatedCallPolicy::default();
             }
             started = true;
-            // Publish the retry only after it produces a tool call.
+            // Buffer recovery replies so repeated announcements are not shown.
             let original_answer = retry.answer_before_retry.take();
             if original_answer.is_none() {
                 run.sink.reply_started();
@@ -547,9 +585,6 @@ impl<'a> ToolLoop<'a> {
             let mut turn =
                 self.ask(run, &mut prev, &msgs, tools.as_ref(), &mut pending_image, original_answer.is_none()).await;
             let final_answer = explicit_completion && strip_final_marker(&mut turn.text);
-            if original_answer.is_none() {
-                run.sink.reply_completed(&turn.text);
-            }
             if self.chain_response_id && turn.response_id.is_some() {
                 prev = turn.response_id.clone();
             }
@@ -558,28 +593,52 @@ impl<'a> ToolLoop<'a> {
             } else {
                 Vec::new()
             };
+            hide_completion_markers(&mut turn.text);
+            hide_completion_markers(&mut turn.reasoning);
+            if original_answer.is_none() {
+                run.sink.reply_completed(&turn.text);
+            }
+
+            if approval_denied && (!calls.is_empty() || needs_action_retry(&turn)) {
+                return LoopOutcome::CapReached {
+                    response_id: prev,
+                    steps,
+                    messages: added,
+                    undos,
+                    incomplete_reason: APPROVAL_DENIED_REASON.to_owned(),
+                };
+            }
 
             if calls.is_empty() {
-                match retry.evaluate(&turn, explicit_completion, final_answer, original_answer.is_some()) {
+                let buffered = original_answer.is_some();
+                match retry.evaluate(&turn, explicit_completion, final_answer, needs_action_retry(&turn)) {
                     ReplyDecision::RetryAction => {
-                        if !is_blankish(&turn.text) {
+                        if original_answer.is_none() && !is_blankish(&turn.text) {
                             self.add_assistant(run, &mut msgs, &mut added, &turn);
+                        } else if !is_blankish(&turn.text) {
+                            msgs.push(Msg::assistant(&turn.text));
                         }
-                        retry.answer_before_retry = Some(turn.text);
-                        msgs.push(Msg::user(ACTION_NUDGE));
+                        retry.answer_before_retry = Some(original_answer.unwrap_or(turn.text));
+                        msgs.push(Msg::user(if turn.end_turn == Some(false) { CONTINUE_TURN } else { ACTION_NUDGE }));
                         continue;
                     }
                     ReplyDecision::RetryBlank => {
+                        retry.answer_before_retry = original_answer;
                         msgs.push(Msg::user(BLANK_NUDGE));
                         continue;
                     }
                     ReplyDecision::MissingCompletion => turn.incomplete_reason = Some(MISSING_COMPLETION.to_owned()),
                     ReplyDecision::Accept => {}
                 }
-                if let Some(answer) = original_answer {
+                if let Some(answer) = original_answer.filter(|_| {
+                    turn.incomplete_reason.is_some() && (needs_action_retry(&turn) || is_blankish(&turn.text))
+                }) {
                     turn.text = answer;
                     turn.reasoning.clear();
                 } else {
+                    if buffered {
+                        Self::publish_buffered_reply(run, &turn);
+                    }
                     self.add_assistant(run, &mut msgs, &mut added, &turn);
                 }
                 steps.push(ToolStep { assistant_text: turn.text.clone(), calls: Vec::new(), results: Vec::new() });
@@ -595,23 +654,16 @@ impl<'a> ToolLoop<'a> {
             }
 
             if original_answer.is_some() {
-                run.sink.reply_started();
-                if !turn.reasoning.is_empty() {
-                    run.sink.reasoning_delta(&turn.reasoning);
-                    (run.on_reasoning)(&turn.reasoning);
-                }
-                if !turn.text.is_empty() {
-                    run.sink.text_delta(&turn.text);
-                    (run.on_delta)(&turn.text);
-                }
-                run.sink.reply_completed(&turn.text);
+                Self::publish_buffered_reply(run, &turn);
             }
+            retry = ReplyRetryPolicy::default();
             self.add_assistant(run, &mut msgs, &mut added, &turn);
             let allowed = repeated_calls.allowed_prefix(&calls);
             let blocked_tool = calls.get(allowed).map(|call| call.tool.clone());
             calls.truncate(allowed);
             if !calls.is_empty() {
                 let results = self.run_calls(run, &calls, &mut msgs, &mut added, &mut undos).await;
+                approval_denied = results.iter().any(|result| result.approval_denied);
                 if results.iter().any(|result| result.retry_after_guidance) {
                     repeated_calls = RepeatedCallPolicy::default();
                 }
@@ -632,19 +684,27 @@ impl<'a> ToolLoop<'a> {
         }
 
         if started {
-            self.apply_steering(run, &mut msgs, &mut added, &context);
+            approval_denied &= !self.apply_steering(run, &mut msgs, &mut added, &context);
         }
         run.sink.reply_started();
         let mut settle = self.ask(run, &mut prev, &msgs, tools.as_ref(), &mut pending_image, true).await;
         let final_answer = explicit_completion && strip_final_marker(&mut settle.text);
+        let no_tool_calls =
+            settle.incomplete_reason.is_some() || self.extractor.extract(&settle, self.registry).is_empty();
+        hide_completion_markers(&mut settle.text);
+        hide_completion_markers(&mut settle.reasoning);
         run.sink.reply_completed(&settle.text);
         if self.chain_response_id && settle.response_id.is_some() {
             prev = settle.response_id.clone();
         }
         self.add_assistant(run, &mut msgs, &mut added, &settle);
-        if settle.incomplete_reason.is_some() || self.extractor.extract(&settle, self.registry).is_empty() {
-            if explicit_completion && !final_answer && settle.incomplete_reason.is_none() {
-                settle.incomplete_reason = Some(MISSING_COMPLETION.to_owned());
+        if no_tool_calls {
+            if explicit_completion
+                && settle.incomplete_reason.is_none()
+                && (needs_action_retry(&settle) || (!final_answer && is_blankish(&settle.text)))
+            {
+                settle.incomplete_reason =
+                    Some(if approval_denied { APPROVAL_DENIED_REASON } else { MAX_ITERATIONS_REASON }.to_owned());
             }
             steps.push(ToolStep { assistant_text: settle.text.clone(), calls: Vec::new(), results: Vec::new() });
             return LoopOutcome::Completed {
@@ -662,8 +722,21 @@ impl<'a> ToolLoop<'a> {
             steps,
             messages: added,
             undos,
-            incomplete_reason: MAX_ITERATIONS_REASON.to_string(),
+            incomplete_reason: if approval_denied { APPROVAL_DENIED_REASON } else { MAX_ITERATIONS_REASON }.to_owned(),
         }
+    }
+
+    fn publish_buffered_reply(run: &mut LoopRun<'_>, turn: &Turn) {
+        run.sink.reply_started();
+        if !turn.reasoning.is_empty() {
+            run.sink.reasoning_delta(&turn.reasoning);
+            (run.on_reasoning)(&turn.reasoning);
+        }
+        if !turn.text.is_empty() {
+            run.sink.text_delta(&turn.text);
+            (run.on_delta)(&turn.text);
+        }
+        run.sink.reply_completed(&turn.text);
     }
 
     async fn ask<'r>(
@@ -678,36 +751,41 @@ impl<'a> ToolLoop<'a> {
         let sink = run.sink;
         let on_delta = &mut *run.on_delta;
         let on_reasoning = &mut *run.on_reasoning;
-        let explicit_completion = self.require_completion && tools.is_some();
         let mut pending_marker = String::new();
+        let mut pending_reasoning = String::new();
         let request = TurnRequest {
             history: msgs,
             previous_response_id: prev.as_deref(),
             tools,
-            on_delta: boxed(move |chunk: &str| {
-                if !publish_reply {
-                    return;
-                }
-                if explicit_completion {
-                    let visible = visible_delta(chunk, &mut pending_marker);
+            on_delta: boxed(|chunk: &str| {
+                if publish_reply {
+                    let visible = filter_completion_delta(chunk, &mut pending_marker);
                     if !visible.is_empty() {
                         sink.text_delta(&visible);
                         on_delta(&visible);
                     }
-                } else {
-                    sink.text_delta(chunk);
-                    on_delta(chunk);
                 }
             }),
-            on_reasoning: boxed(move |chunk: &str| {
+            on_reasoning: boxed(|chunk: &str| {
                 if publish_reply {
-                    sink.reasoning_delta(chunk);
-                    on_reasoning(chunk);
+                    let visible = filter_completion_delta(chunk, &mut pending_reasoning);
+                    if !visible.is_empty() {
+                        sink.reasoning_delta(&visible);
+                        on_reasoning(&visible);
+                    }
                 }
             }),
             image: pending_image.take(),
         };
         let turn = self.turn_source.next_turn(request).await;
+        if !pending_marker.is_empty() {
+            sink.text_delta(&pending_marker);
+            on_delta(&pending_marker);
+        }
+        if !pending_reasoning.is_empty() {
+            sink.reasoning_delta(&pending_reasoning);
+            on_reasoning(&pending_reasoning);
+        }
         if self.chain_response_id && turn.response_id.is_some() {
             *prev = turn.response_id.clone();
         }
@@ -726,16 +804,20 @@ impl<'a> ToolLoop<'a> {
         let parallel = !guidance.as_ref().is_some_and(|entries| entries.iter().any(Option::is_some))
             && calls.len() > 1
             && calls.iter().all(|call| {
-                self.registry.get(&call.tool).is_some_and(|tool| tool.can_run_parallel(&call.arguments, run.ctx))
+                call.arguments.is_object()
+                    && self.registry.get(&call.tool).is_some_and(|tool| tool.can_run_parallel(&call.arguments, run.ctx))
             });
         if parallel {
             return self.run_calls_in_parallel(run, calls, msgs, added, undos).await;
         }
         let mut results = Vec::with_capacity(calls.len());
+        let mut approval_denied = false;
         for (index, call) in calls.iter().enumerate() {
             let item_id = self.announce(run, call);
             let note = guidance.as_ref().and_then(|entries| entries.get(index)).and_then(Option::as_deref);
-            let mut result = if let Some(note) = note.filter(|_| call.tool == "edit_file") {
+            let mut result = if approval_denied {
+                ToolResult::fail("Tool call skipped because the user declined approval for an earlier call.")
+            } else if let Some(note) = note.filter(|_| call.tool == "edit_file") {
                 ToolResult {
                     retry_after_guidance: true,
                     ..ToolResult::fail(format!(
@@ -749,6 +831,7 @@ impl<'a> ToolLoop<'a> {
                 }
                 result
             };
+            approval_denied |= result.approval_denied;
             self.report(run, call, &result, item_id);
             if let Some(undo) = result.undo.take() {
                 undos.push(undo);
@@ -861,6 +944,7 @@ impl<'a> ToolLoop<'a> {
             content: turn.text.clone(),
             response_id: turn.response_id.clone(),
             prompt_tokens: prompt_tokens_of(turn),
+            native_call: None,
         };
         msgs.push(msg.clone());
         added.push(msg.clone());
@@ -875,7 +959,7 @@ impl<'a> ToolLoop<'a> {
         call: &ToolCall,
         result: &ToolResult,
     ) {
-        let msg = Msg::user(observation(call, result));
+        let msg = Msg { native_call: call.native_call.clone(), ..Msg::user(observation(call, result)) };
         msgs.push(msg.clone());
         added.push(msg.clone());
         (run.on_message)(&msg);
@@ -895,7 +979,12 @@ mod tests {
     const CAP: usize = MAX_OBSERVATION_CHARS;
 
     fn call(tool: &str, arguments: &Value, id: Option<&str>) -> ToolCall {
-        ToolCall { tool: tool.to_string(), arguments: arguments.clone(), call_id: id.map(str::to_string) }
+        ToolCall {
+            tool: tool.to_string(),
+            arguments: arguments.clone(),
+            call_id: id.map(str::to_string),
+            native_call: None,
+        }
     }
 
     #[test]
@@ -1162,7 +1251,7 @@ mod tests {
         }
     }
 
-    type ScriptedToolTurn = (String, Vec<(String, Value)>);
+    type ScriptedToolTurn = (String, Vec<(String, Value)>, Option<bool>);
     type SeenToolTurn = (Option<String>, Option<String>, usize);
 
     struct StubSource {
@@ -1174,12 +1263,16 @@ mod tests {
     }
 
     impl StubSource {
-        fn prose(text: impl Into<String>) -> (String, Vec<(String, Value)>) {
-            (text.into(), Vec::new())
+        fn prose(text: impl Into<String>) -> ScriptedToolTurn {
+            (text.into(), Vec::new(), None)
         }
 
-        fn calls_for(text: impl Into<String>, calls: &[(&str, Value)]) -> (String, Vec<(String, Value)>) {
-            (text.into(), calls.iter().map(|(name, args)| (name.to_string(), args.clone())).collect())
+        fn ongoing(text: impl Into<String>) -> ScriptedToolTurn {
+            (text.into(), Vec::new(), Some(false))
+        }
+
+        fn calls_for(text: impl Into<String>, calls: &[(&str, Value)]) -> ScriptedToolTurn {
+            (text.into(), calls.iter().map(|(name, args)| (name.to_string(), args.clone())).collect(), None)
         }
     }
 
@@ -1197,7 +1290,7 @@ mod tests {
                     (request.on_delta)(&delta.content);
                 }
                 (request.on_reasoning)("denk");
-                let (text, wanted) = {
+                let (text, wanted, end_turn) = {
                     let script = self.script.lock().unwrap();
                     script.get(index).cloned().unwrap_or_else(|| Self::prose("einde"))
                 };
@@ -1212,7 +1305,7 @@ mod tests {
                         arguments: args.to_string(),
                     })
                     .collect();
-                Turn { text, response_id: Some(id), function_calls: turns, ..Turn::text(String::new()) }
+                Turn { text, response_id: Some(id), function_calls: turns, end_turn, ..Turn::text(String::new()) }
             })
         }
     }
@@ -1292,7 +1385,7 @@ mod tests {
         loop_.run(&mut run).await
     }
 
-    fn source(script: Vec<(String, Vec<(String, Value)>)>) -> StubSource {
+    fn source(script: Vec<ScriptedToolTurn>) -> StubSource {
         StubSource {
             script: Mutex::new(script),
             calls: AtomicUsize::new(0),
@@ -1456,7 +1549,7 @@ mod tests {
         std::fs::write(&file, "old").unwrap();
         let registry = ToolRegistry::new(vec![Box::new(crate::edit_file::EditFileTool)]);
         let source = source(vec![
-            StubSource::prose("Ik haal het nieuws opnieuw op."),
+            StubSource::ongoing("Ik haal het nieuws opnieuw op."),
             StubSource::calls_for(
                 format!("Proceeding.\n{FINAL_DONE}"),
                 &[(
@@ -1496,11 +1589,53 @@ mod tests {
     #[test]
     fn given_a_final_marker_split_across_chunks_when_streamed_then_only_answer_text_is_visible() {
         let mut pending = String::new();
-        let visible: String =
-            ["Reported.\n[", "[BAUDET_", "DONE", "]]"].iter().map(|chunk| visible_delta(chunk, &mut pending)).collect();
+        let visible: String = ["Reported.\n[", "[BAUDET_", "DONE", "]]"]
+            .iter()
+            .map(|chunk| filter_completion_delta(chunk, &mut pending))
+            .collect();
 
         assert_eq!(visible, "Reported.\n");
         assert!(pending.is_empty());
+    }
+
+    #[tokio::test]
+    async fn given_a_model_streams_a_completion_marker_when_the_tool_turn_finishes_then_the_marker_stays_internal() {
+        struct MarkerSource;
+        impl TurnSource for MarkerSource {
+            fn next_turn<'r>(&'r self, mut request: TurnRequest<'r>) -> TurnFuture<'r> {
+                Box::pin(async move {
+                    for part in ["Ready.\n[", "[BAUDET_", "DONE]]"] {
+                        (request.on_delta)(part);
+                    }
+                    Turn::text("Ready.\n[[BAUDET_DONE]]")
+                })
+            }
+        }
+
+        let registry = two_readers();
+        for require_completion in [true, false] {
+            let sink = RecordingSink::default();
+            let outcome = ToolLoop::new(&MarkerSource, &registry, 4)
+                .require_completion(require_completion)
+                .run(&mut LoopRun {
+                    history: &[Msg::user("Check the result.")],
+                    ctx: &ctx(),
+                    previous_response_id: None,
+                    image: None,
+                    on_delta: Box::new(|_| {}),
+                    on_reasoning: Box::new(|_| {}),
+                    on_message: Box::new(|_| {}),
+                    sink: &sink,
+                })
+                .await;
+            let LoopOutcome::Completed { final_text, final_turn, messages, .. } = outcome else {
+                panic!("the answer should complete");
+            };
+            assert_eq!(final_text, "Ready.");
+            assert_eq!(final_turn.incomplete_reason, None);
+            assert_eq!(messages.last().unwrap().content, "Ready.");
+            assert!(sink.lines().iter().all(|line| !line.contains("BAUDET") && !line.contains('[')));
+        }
     }
 
     #[tokio::test]
@@ -1592,29 +1727,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn given_a_completion_retry_when_it_returns_a_recap_without_a_tool_call_then_only_the_first_answer_is_kept() {
+    async fn given_a_complete_answer_when_no_marker_is_present_then_it_finishes_immediately() {
         let registry = two_readers();
-        let answer = "Het gevraagde overzicht staat hieronder.";
-        let recap = "Geen tool-actie nodig. Alles is al beantwoord.";
-        let source = source(vec![StubSource::prose(answer), StubSource::prose(format!("{recap}\n{FINAL_DONE}"))]);
+        let answer = "Ik ga het bestand nu aanpassen.";
+        let source = source(vec![StubSource::prose(answer)]);
 
         let (outcome, sink) = drive(&registry, &source, &[Msg::user("Geef het overzicht")], &ctx(), 4, |loop_| {
             loop_.require_completion(true)
         })
         .await;
 
-        assert_eq!(turns(&source), 2);
+        assert_eq!(turns(&source), 1);
         assert_eq!(
             sink.lines(),
             vec![
                 "reply-started",
                 "delta Geef het overzicht",
                 "reasoning denk",
-                "reply-completed Het gevraagde overzicht staat hieronder.",
+                "reply-completed Ik ga het bestand nu aanpassen.",
             ]
         );
         let LoopOutcome::Completed { final_text, final_turn, messages, .. } = outcome else {
-            panic!("the marked retry should complete the turn");
+            panic!("the plain answer should complete the turn");
         };
         assert_eq!(final_text, answer);
         assert_eq!(final_turn.incomplete_reason, None);
@@ -1665,9 +1799,9 @@ mod tests {
     async fn given_a_tool_call_after_a_retry_when_the_model_stalls_again_then_one_more_retry_can_use_a_tool() {
         let registry = two_readers();
         let source = source(vec![
-            StubSource::prose("Ik lees de eerste bron."),
+            StubSource::ongoing("Ik lees de eerste bron."),
             StubSource::calls_for("", &[("read_file", json!({"file": "first.txt"}))]),
-            StubSource::prose("Ik lees ook de tweede bron."),
+            StubSource::ongoing("Ik lees ook de tweede bron."),
             StubSource::calls_for("", &[("read_file", json!({"file": "second.txt"}))]),
             StubSource::prose(format!("Beide bronnen gelezen.\n{FINAL_DONE}")),
         ]);
@@ -1695,7 +1829,7 @@ mod tests {
         let announcement = "Ik commit de gestagede bestanden.";
         let arguments = json!({"command": "commit", "message": "Document workspace approval"});
         let source = source(vec![
-            StubSource::prose(announcement),
+            StubSource::ongoing(announcement),
             StubSource::calls_for("", &[("git", arguments.clone())]),
             StubSource::prose(format!("De commit is gemaakt.\n{FINAL_DONE}")),
         ]);
@@ -1715,11 +1849,82 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn given_an_announced_edit_when_recovery_returns_a_final_answer_then_that_answer_is_shown() {
+        let registry = two_readers();
+        let answer = "Dit project heeft geen schrijfrechten.";
+        let source = source(vec![StubSource::ongoing("Ik ga het bestand nu aanpassen."), StubSource::prose(answer)]);
+
+        let (outcome, sink) = drive(&registry, &source, &[Msg::user("Pas het bestand aan")], &ctx(), 4, |loop_| {
+            loop_.require_completion(true)
+        })
+        .await;
+
+        assert_eq!(turns(&source), 2);
+        assert!(sink.lines().contains(&format!("reply-completed {answer}")));
+        assert!(matches!(outcome, LoopOutcome::Completed { final_text, final_turn, .. }
+            if final_text == answer && final_turn.incomplete_reason.is_none()));
+    }
+
+    #[tokio::test]
+    async fn given_a_malformed_call_when_the_model_recovers_then_the_tool_runs_and_the_answer_is_kept() {
+        let registry = two_readers();
+        let source = source(vec![
+            StubSource::prose("```baudet-tool\n{invalid JSON\n```"),
+            StubSource::calls_for("", &[("read_file", json!({"file": "notes.txt"}))]),
+            StubSource::prose("De notities zijn gelezen."),
+        ]);
+
+        let (outcome, _) = drive(&registry, &source, &[Msg::user("Lees de notities")], &ctx(), 4, |loop_| {
+            loop_.require_completion(true)
+        })
+        .await;
+
+        let LoopOutcome::Completed { final_text, steps, final_turn, .. } = outcome else {
+            panic!("recovery should finish the task");
+        };
+        assert_eq!(turns(&source), 3);
+        assert_eq!(steps[0].results[0].output, "(read_file notes.txt)");
+        assert_eq!(final_text, "De notities zijn gelezen.");
+        assert!(final_turn.incomplete_reason.is_none());
+    }
+
+    #[tokio::test]
+    async fn given_a_declined_edit_when_the_model_calls_again_then_no_second_approval_is_requested() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("notes.txt");
+        std::fs::write(&file, "old").unwrap();
+        let registry = ToolRegistry::new(vec![Box::new(crate::edit_file::EditFileTool)]);
+        let arguments = json!({"file": "notes.txt", "edits": [{"old_text": "old", "new_text": "updated"}]});
+        let source = source(vec![
+            StubSource::calls_for("", &[("edit_file", arguments.clone()), ("edit_file", arguments.clone())]),
+            StubSource::calls_for("", &[("edit_file", arguments)]),
+        ]);
+        let approvals = std::sync::Arc::new(AtomicUsize::new(0));
+        let observed = approvals.clone();
+        let mut context = ToolContext::for_folder(dir.path(), true, true, false);
+        context.approve = Box::new(move |_, _| {
+            observed.fetch_add(1, Ordering::SeqCst);
+            false
+        });
+
+        let (outcome, _) = drive(&registry, &source, &[Msg::user("Update notes")], &context, 4, |loop_| {
+            loop_.require_completion(true)
+        })
+        .await;
+
+        assert_eq!(approvals.load(Ordering::SeqCst), 1);
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "old");
+        assert!(matches!(outcome, LoopOutcome::CapReached { incomplete_reason, .. }
+            if incomplete_reason == APPROVAL_DENIED_REASON));
+    }
+
+    #[tokio::test]
     async fn given_an_announcement_retry_when_the_model_only_promises_again_then_the_turn_reports_missing_completion() {
         let registry = two_readers();
         let source = source(vec![
-            StubSource::prose("Ik haal het nieuws opnieuw op."),
-            StubSource::prose("Ik haal 'm opnieuw op — nu de volledige feed, zodat ik de nieuwste items (die vooraan staan) goed kan zien."),
+            StubSource::ongoing("Ik haal het nieuws opnieuw op."),
+            StubSource::ongoing("Ik zal de bron openen."),
+            StubSource::ongoing("Ik haal 'm opnieuw op — nu de volledige feed, zodat ik de nieuwste items (die vooraan staan) goed kan zien."),
         ]);
 
         let (outcome, _) = drive(&registry, &source, &[Msg::user("Haal het nieuws op")], &ctx(), 4, |loop_| {
@@ -1727,7 +1932,7 @@ mod tests {
         })
         .await;
 
-        assert_eq!(turns(&source), 2);
+        assert_eq!(turns(&source), 3);
         assert!(matches!(outcome, LoopOutcome::Completed { final_turn, .. }
             if final_turn.incomplete_reason.as_deref() == Some(MISSING_COMPLETION)));
     }

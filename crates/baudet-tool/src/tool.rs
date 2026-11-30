@@ -7,6 +7,7 @@ pub struct ToolCall {
     pub tool: String,
     pub arguments: Value,
     pub call_id: Option<String>,
+    pub native_call: Option<baudet_core::FunctionCall>,
 }
 
 impl ToolCall {
@@ -26,6 +27,7 @@ pub struct ToolResult {
     pub exit_code: Option<i32>,
     pub timed_out: bool,
     pub retry_after_guidance: bool,
+    pub approval_denied: bool,
     pub duration_ms: u64,
     pub cwd: Option<String>,
     pub undo: Option<Undo>,
@@ -62,6 +64,10 @@ impl PartialEq for ToolResult {
 impl ToolResult {
     pub fn ok(output: impl Into<String>) -> ToolResult {
         ToolResult { ok: true, output: output.into(), ..Default::default() }
+    }
+
+    pub fn declined(output: impl Into<String>) -> ToolResult {
+        ToolResult { approval_denied: true, ..Self::fail(output) }
     }
 
     pub fn fail(output: impl Into<String>) -> ToolResult {
@@ -207,6 +213,11 @@ impl<'a> ToolRunner<'a> {
         let Some(tool) = self.registry.get(&call.tool) else {
             return ToolResult::fail(format!("no tool named `{}` is available", call.tool));
         };
+        if !call.arguments.is_object() {
+            return ToolResult::fail(
+                "Invalid tool arguments. If the tool is needed, call it again with a valid JSON object.",
+            );
+        }
         tool.execute(&call.arguments, ctx)
     }
 }
@@ -258,12 +269,17 @@ mod tests {
         assert!(reg.get("bestaan_niet").is_none());
 
         let runner = ToolRunner::new(&reg);
-        let call = ToolCall { tool: "read_file".into(), arguments: json!({"file": "a.txt"}), call_id: None };
+        let call = ToolCall {
+            tool: "read_file".into(),
+            arguments: json!({"file": "a.txt"}),
+            call_id: None,
+            native_call: None,
+        };
         let result = runner.run(&call, &ToolContext::default());
         assert!(result.ok);
         assert_eq!(result.output, "saw a.txt");
 
-        let unknown = ToolCall { tool: "rm_rf".into(), arguments: json!({}), call_id: None };
+        let unknown = ToolCall { tool: "rm_rf".into(), arguments: json!({}), call_id: None, native_call: None };
         let refused = runner.run(&unknown, &ToolContext::default());
         assert!(!refused.ok);
         assert!(refused.output.contains("rm_rf"), "de naam moet erin staan: {}", refused.output);
@@ -325,9 +341,10 @@ mod tests {
 
     #[test]
     fn an_argument_object_never_gets_a_guessed_value() {
-        let call = ToolCall { tool: "read_file".into(), arguments: json!({"file": 42}), call_id: None };
+        let call =
+            ToolCall { tool: "read_file".into(), arguments: json!({"file": 42}), call_id: None, native_call: None };
         assert_eq!(call.arg_str("file"), None, "een getal is geen pad en mag niet zomaar text worden");
-        let absent = ToolCall { tool: "read_file".into(), arguments: json!({}), call_id: None };
+        let absent = ToolCall { tool: "read_file".into(), arguments: json!({}), call_id: None, native_call: None };
         assert_eq!(absent.arg_str("file"), None);
     }
 }

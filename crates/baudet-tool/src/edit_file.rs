@@ -267,7 +267,7 @@ fn write_if_approved(
     let preview = tolerant.then(|| format!("Whitespace-tolerant match\n\n{diff}"));
     if !(ctx.approve)(rel, preview.as_deref().unwrap_or(&diff)) {
         return ToolResult {
-            ok: false,
+            approval_denied: true,
             output: format!("the user declined the change to {rel}; do not retry it, tell the user instead"),
             diff: Some(diff),
             ..Default::default()

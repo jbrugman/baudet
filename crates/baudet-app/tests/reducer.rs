@@ -277,6 +277,8 @@ fn a_truncated_turn_leaves_a_row_that_says_so() {
             response_id: None,
             usage: None,
             final_event: Some("response.incomplete".into()),
+            end_turn: None,
+            message_phase: None,
             incomplete_reason: Some("max_output_tokens".into()),
         },
     );
@@ -301,6 +303,8 @@ fn a_clean_completion_invents_no_error_row() {
             response_id: Some("r".into()),
             usage: Some(Usage::new(Some(1), Some(2), Some(3))),
             final_event: Some("response.completed".into()),
+            end_turn: None,
+            message_phase: None,
             incomplete_reason: None,
         },
     );

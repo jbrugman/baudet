@@ -74,6 +74,46 @@ fn mentions_exact(state: &AppState, tekst: &str) -> usize {
 }
 
 #[test]
+fn given_a_completion_marker_split_across_chat_events_when_the_reply_finishes_then_only_the_answer_is_published_and_saved(
+) {
+    let root = scratch("hidden-completion-marker");
+    let mut events = answer("tu_1", "Ready.\n[[BAUDET_");
+    events.insert(
+        2,
+        ThreadEvent::ItemDelta {
+            thread_id: "th_1".into(),
+            turn_id: "tu_1".into(),
+            item_id: "tu_1/msg".into(),
+            kind: ItemKind::AgentMessage,
+            delta: "DONE]]".into(),
+        },
+    );
+    if let ThreadEvent::ItemCompleted { item: Item::AgentMessage(message), .. } = &mut events[3] {
+        message.text = "Ready.\n[[BAUDET_DONE]]".into();
+    }
+    let (_, state) = persistent(&root, vec![events]);
+    let sent = state.send("Check the result.").unwrap();
+    let handle = sent.take_reader().unwrap();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    pump(&handle, |event| state.apply(event), &tx);
+    drop(tx);
+    let mut streamed = String::new();
+    while let Some(event) = rx.blocking_recv() {
+        match event {
+            ThreadEvent::ItemDelta { kind: ItemKind::AgentMessage, delta, .. } => streamed.push_str(&delta),
+            ThreadEvent::ItemCompleted { item: Item::AgentMessage(message), .. } => assert_eq!(message.text, "Ready."),
+            _ => {}
+        }
+    }
+    assert_eq!(streamed.trim_end(), "Ready.");
+    state.finish();
+    assert_eq!(state.persist(), None);
+    let session = state.build_session().unwrap();
+    assert_eq!(session.messages.last().unwrap().content, "Ready.");
+    assert_eq!(mentions_exact(&state, "Ready."), 1);
+}
+
+#[test]
 fn given_chat_messages_when_an_answer_streams_and_is_reloaded_then_both_timestamps_are_preserved() {
     let root = scratch("message-timestamps");
     let (_, state) = persistent(&root, vec![]);
@@ -389,6 +429,8 @@ fn summary_terminal(final_event: Option<&str>, reason: Option<&str>) -> ThreadEv
         response_id: None,
         usage: None,
         final_event: final_event.map(str::to_owned),
+        end_turn: None,
+        message_phase: None,
         incomplete_reason: reason.map(str::to_owned),
     }
 }
@@ -488,13 +530,19 @@ fn given_an_unfinished_model_reply_when_the_retry_stalls_then_status_reports_it_
             response_id: None,
             usage: None,
             final_event: Some("response.completed".into()),
+            end_turn: Some(false),
+            message_phase: None,
             incomplete_reason: None,
         });
         events
     };
     let (_, state) = persistent(
         &root,
-        vec![completed_reply("tu_1", "Ik lees het bestand."), completed_reply("tu_2", "Ik ga het bestand zo lezen.")],
+        vec![
+            completed_reply("tu_1", "Ik lees het bestand."),
+            completed_reply("tu_2", "Ik ga het bestand zo lezen."),
+            completed_reply("tu_3", "Ik zal het bestand openen."),
+        ],
     );
     let mut project = Project::new("p-1".into(), "Fixture", 0);
     project.folder_path = Some(root.to_string_lossy().into_owned());
@@ -537,6 +585,8 @@ fn auto_compact_keeps_a_running_tool_turn_and_persists_the_checkpoint() {
             response_id: None,
             usage: None,
             final_event: Some("response.completed".into()),
+            end_turn: None,
+            message_phase: None,
             incomplete_reason: None,
         });
         events
@@ -611,6 +661,8 @@ fn auto_compact_retries_plain_chat_after_an_unknown_window_rejects_the_request()
         response_id: None,
         usage: None,
         final_event: Some(if failure.is_some() { "response.failed" } else { "response.completed" }.into()),
+        end_turn: None,
+        message_phase: None,
         incomplete_reason: failure.map(str::to_owned),
     };
     let root = scratch("auto-compact-server-limit");
@@ -747,6 +799,8 @@ fn plain_read_edit_and_command_calls_use_the_existing_tool_checks() {
             response_id: None,
             usage: None,
             final_event: Some("response.completed".into()),
+            end_turn: None,
+            message_phase: None,
             incomplete_reason: None,
         });
         events
@@ -835,6 +889,8 @@ fn given_a_read_and_edit_in_one_batch_when_a_new_instruction_scope_is_found_then
             response_id: None,
             usage: None,
             final_event: Some("response.completed".into()),
+            end_turn: None,
+            message_phase: None,
             incomplete_reason: None,
         });
         events
@@ -926,6 +982,8 @@ fn plain_git_calls_reach_approval_before_staging_and_committing() {
             response_id: None,
             usage: None,
             final_event: Some("response.completed".into()),
+            end_turn: None,
+            message_phase: None,
             incomplete_reason: None,
         });
         events
@@ -1023,6 +1081,8 @@ fn mcp_is_advertised_and_approved_without_project_write_access() {
             response_id: None,
             usage: None,
             final_event: Some("response.completed".into()),
+            end_turn: None,
+            message_phase: None,
             incomplete_reason: None,
         });
         events
@@ -1074,4 +1134,182 @@ fn mcp_is_advertised_and_approved_without_project_write_access() {
     settings.tool_mode = ToolMode::Off;
     assert!(!AppState::tools_active(&settings, Some(&project)));
     assert!(!AppState::tools_active(&settings, None));
+}
+
+#[test]
+fn given_two_native_tool_calls_when_responses_continues_then_the_verification_tool_runs_in_the_same_turn() {
+    use baudet_app::session::tool_turn::ToolTurn;
+    use baudet_backend::protocol::Protocol;
+    use baudet_backend::transport::{Credential, Endpoint, ResponsesBackend};
+    use baudet_projects::{FolderPermission, Permissions, Project};
+    use baudet_tool::mcp::McpServers;
+    use serde_json::{json, Value};
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+
+    for chained in [false, true] {
+        let root = scratch(if chained { "native-chained" } else { "native-replay" });
+        std::fs::create_dir_all(&root).unwrap();
+        for (file, content) in [
+            ("docs.txt", "docs fixture"),
+            ("values.txt", "values fixture"),
+            ("verification.txt", "verification fixture"),
+        ] {
+            std::fs::write(root.join(file), content).unwrap();
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        listener.set_nonblocking(true).unwrap();
+        let server = std::thread::spawn(move || {
+            let function = |id: &str, file: &str| {
+                json!({
+                    "type": "function_call", "call_id": id, "name": "read_file",
+                    "arguments": json!({"file": file}).to_string()
+                })
+            };
+            let replies = [
+                json!([function("call_docs", "docs.txt"), function("call_values", "values.txt")]),
+                json!([function("call_verify", "verification.txt")]),
+                json!([{"type":"message", "role":"assistant", "phase":"final_answer",
+                    "content":[{"type":"output_text","text":"Verificatie afgerond."}]}]),
+            ];
+            let mut requests = Vec::new();
+            for (index, output) in replies.into_iter().enumerate() {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                let mut socket = loop {
+                    match listener.accept() {
+                        Ok((socket, _)) => break socket,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(error) => panic!("expected HTTP request {}: {error}", index + 1),
+                    }
+                };
+                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut request = BufReader::new(&mut socket);
+                let mut line = String::new();
+                request.read_line(&mut line).unwrap();
+                assert!(line.starts_with("POST /responses "));
+                let mut content_length = None;
+                loop {
+                    line.clear();
+                    assert_ne!(request.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        content_length = Some(value.trim().parse::<usize>().unwrap());
+                    }
+                }
+                let mut body = vec![0; content_length.unwrap()];
+                request.read_exact(&mut body).unwrap();
+                requests.push(serde_json::from_slice::<Value>(&body).unwrap());
+
+                let response = json!({
+                    "type": "response.completed",
+                    "response": {"id": format!("resp_{}", index + 1), "output": output}
+                });
+                let sse = format!("data: {response}\n\n");
+                write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{sse}", sse.len()).unwrap();
+            }
+            requests
+        });
+
+        let endpoint = Endpoint {
+            base_url,
+            credential: Credential::none(),
+            protocol: Protocol::Responses,
+            model: "fixture".into(),
+            store: chained,
+            thinking_template: false,
+        };
+        let state = AppState::new(Arc::new(ResponsesBackend::new(endpoint, None).unwrap()), "");
+        if chained {
+            state.apply(&ThreadEvent::TurnCompleted {
+                thread_id: "th_1".into(),
+                turn_id: "seed".into(),
+                response_id: Some("resp_seed".into()),
+                usage: None,
+                final_event: Some("response.completed".into()),
+                end_turn: None,
+                message_phase: None,
+                incomplete_reason: None,
+            });
+        }
+        let mut project = Project::new("fixture".into(), "Fixture", 0);
+        project.folder_path = Some(root.to_string_lossy().into_owned());
+        project.permissions = Permissions::encode([FolderPermission::Read]);
+        let settings = baudet_settings::Settings {
+            context_strategy: baudet_settings::config::ContextStrategy::StopAtLimit,
+            use_server_session: chained,
+            use_responses_api: true,
+            store_responses: chained,
+            ..Default::default()
+        };
+        let status = state
+            .run_tools(
+                "Lees de bestanden en voer de verificatie uit.",
+                None,
+                ToolTurn {
+                    project: Some(&project),
+                    settings: &settings,
+                    servers: &mut McpServers::default(),
+                    approval: Arc::new(|_| panic!("read-only tools do not need approval")),
+                    cancelled: Arc::default(),
+                },
+            )
+            .unwrap();
+        let requests = server.join().unwrap();
+        assert_eq!(status, None);
+        assert_eq!(mentions_exact(&state, "Verificatie afgerond."), 1);
+        let wire_ids = |request: &Value, kind: &str| -> Vec<String> {
+            request["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["type"] == kind)
+                .map(|item| item["call_id"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(wire_ids(&requests[1], "function_call_output"), ["call_docs", "call_values"]);
+        let input = requests[1]["input"].as_array().unwrap();
+        for (id, expected) in [("call_docs", "docs fixture"), ("call_values", "values fixture")] {
+            assert!(input.iter().any(|item| item["type"] == "function_call_output"
+                && item["call_id"] == id
+                && item["output"].as_str().unwrap().contains(expected)));
+        }
+        assert!(input.iter().all(|item| !item["content"].as_str().unwrap_or_default().contains("Tool observation")));
+        assert!(requests[2]["input"].as_array().unwrap().iter().any(|item| item["type"] == "function_call_output"
+            && item["call_id"] == "call_verify"
+            && item["output"].as_str().unwrap().contains("verification fixture")));
+        if chained {
+            assert_eq!(requests[1]["previous_response_id"], "resp_1");
+            assert_eq!(requests[2]["previous_response_id"], "resp_2");
+            assert!(wire_ids(&requests[1], "function_call").is_empty());
+            assert_eq!(wire_ids(&requests[2], "function_call_output"), ["call_verify"]);
+        } else {
+            assert!(requests[1].get("previous_response_id").is_none());
+            assert_eq!(wire_ids(&requests[1], "function_call"), ["call_docs", "call_values"]);
+            assert_eq!(wire_ids(&requests[2], "function_call"), ["call_docs", "call_values", "call_verify"]);
+            let tool_items = requests[2]["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|item| Some((item["type"].as_str()?, item["call_id"].as_str()?)))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                tool_items,
+                [
+                    ("function_call", "call_docs"),
+                    ("function_call", "call_values"),
+                    ("function_call_output", "call_docs"),
+                    ("function_call_output", "call_values"),
+                    ("function_call", "call_verify"),
+                    ("function_call_output", "call_verify"),
+                ]
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

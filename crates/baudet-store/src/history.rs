@@ -1,7 +1,13 @@
 use baudet_core::Msg;
 
 pub fn cost_chars(msg: &Msg) -> usize {
-    msg.content.chars().count() + msg.role.chars().count() + PER_TURN_OVERHEAD
+    let call_cost = msg.native_call.as_ref().map_or(0, |call| {
+        call.name.chars().count()
+            + call.arguments.chars().count()
+            + call.call_id.as_deref().map_or(0, |id| id.chars().count())
+            + PER_TURN_OVERHEAD
+    });
+    msg.content.chars().count() + msg.role.chars().count() + PER_TURN_OVERHEAD + call_cost
 }
 
 pub const PER_TURN_OVERHEAD: usize = 8;

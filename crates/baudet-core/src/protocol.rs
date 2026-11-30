@@ -10,6 +10,14 @@ pub struct FunctionCall {
     pub arguments: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessagePhase {
+    Commentary,
+    PartialAnswer,
+    FinalAnswer,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Turn {
     pub text: String,
@@ -19,6 +27,10 @@ pub struct Turn {
     pub usage: Option<Usage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub final_event: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_turn: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_phase: Option<MessagePhase>,
     #[serde(default)]
     pub events: Vec<(String, u32)>,
     #[serde(default)]
@@ -34,7 +46,7 @@ pub struct Turn {
 impl Turn {
     // An explicit successful terminal event is required for compaction.
     pub fn completed(&self) -> bool {
-        self.final_event.as_deref() == Some("response.completed")
+        self.final_event.as_deref() == Some("response.completed") && self.end_turn != Some(false)
     }
 
     pub fn text(text: impl Into<String>) -> Turn {
@@ -43,6 +55,8 @@ impl Turn {
             response_id: None,
             usage: None,
             final_event: Some("response.completed".to_string()),
+            end_turn: None,
+            message_phase: None,
             events: Vec::new(),
             samples: Vec::new(),
             reasoning: String::new(),

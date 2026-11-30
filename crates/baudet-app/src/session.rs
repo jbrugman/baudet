@@ -5,6 +5,8 @@ use baudet_backend::{Backend, SendRequest, TurnHandle};
 use baudet_core::{Item, ItemKind, ItemStatus, Msg, ThreadEvent, Turn};
 use baudet_store::session::Session;
 use baudet_store::Transcript;
+use baudet_tool::tool_loop::{filter_completion_delta, hide_completion_markers};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -78,19 +80,71 @@ pub fn pump(
     mut apply: impl FnMut(&ThreadEvent) -> bool,
     forward: &mpsc::UnboundedSender<ThreadEvent>,
 ) {
+    let mut pending = BTreeMap::<String, ThreadEvent>::new();
+    let mut publish = |event| {
+        apply(&event);
+        let _ = forward.send(event);
+    };
     loop {
         let next = {
             let mut guard = handle.lock().unwrap();
             guard.events().try_recv()
         };
         match next {
-            Ok(event) => {
-                apply(&event);
-                let _ = forward.send(event);
+            Ok(mut event) => {
+                match &mut event {
+                    ThreadEvent::ItemDelta { thread_id, turn_id, item_id, kind, delta }
+                        if matches!(kind, ItemKind::AgentMessage | ItemKind::Reasoning) =>
+                    {
+                        let mut suffix = match pending.remove(item_id) {
+                            Some(ThreadEvent::ItemDelta { delta, .. }) => delta,
+                            _ => String::new(),
+                        };
+                        *delta = filter_completion_delta(delta, &mut suffix);
+                        if !suffix.is_empty() {
+                            pending.insert(
+                                item_id.clone(),
+                                ThreadEvent::ItemDelta {
+                                    thread_id: thread_id.clone(),
+                                    turn_id: turn_id.clone(),
+                                    item_id: item_id.clone(),
+                                    kind: *kind,
+                                    delta: suffix,
+                                },
+                            );
+                        }
+                        if delta.is_empty() {
+                            continue;
+                        }
+                    }
+                    ThreadEvent::ItemStarted { item, .. } => sanitize_model_item(item),
+                    ThreadEvent::ItemCompleted { item, .. } => {
+                        if let Some(suffix) = pending.remove(item.item_id()) {
+                            if crate::reducer::streamed_text(item).is_empty() {
+                                publish(suffix);
+                            }
+                        }
+                        sanitize_model_item(item);
+                    }
+                    ThreadEvent::TurnCompleted { .. } => {
+                        std::mem::take(&mut pending).into_values().for_each(&mut publish);
+                    }
+                    _ => {}
+                }
+                publish(event);
             }
             Err(mpsc::error::TryRecvError::Empty) => std::thread::sleep(std::time::Duration::from_millis(1)),
             Err(mpsc::error::TryRecvError::Disconnected) => break,
         }
+    }
+    pending.into_values().for_each(publish);
+}
+
+fn sanitize_model_item(item: &mut Item) {
+    match item {
+        Item::AgentMessage(message) => hide_completion_markers(&mut message.text),
+        Item::Reasoning(reasoning) => hide_completion_markers(&mut reasoning.text),
+        _ => {}
     }
 }
 
@@ -127,13 +181,23 @@ pub(crate) fn receive_turn(
             Ok(ThreadEvent::ItemCompleted { item: Item::AgentMessage(message), .. }) if !message.text.is_empty() => {
                 turn.text = message.text;
             }
-            Ok(ThreadEvent::TurnCompleted { response_id, usage, final_event, incomplete_reason, .. }) => {
+            Ok(ThreadEvent::TurnCompleted {
+                response_id,
+                usage,
+                final_event,
+                end_turn,
+                message_phase,
+                incomplete_reason,
+                ..
+            }) => {
                 if let Some(result) = handle.take_result() {
                     return result;
                 }
                 turn.response_id = response_id;
                 turn.usage = usage;
                 turn.final_event = final_event;
+                turn.end_turn = end_turn;
+                turn.message_phase = message_phase;
                 turn.incomplete_reason = incomplete_reason;
                 return turn;
             }
@@ -412,6 +476,7 @@ impl AppState {
             system,
             user_text: user_text.to_string(),
             history,
+            responses_input: None,
             previous_response_id: None,
             tools: None,
             image,
@@ -561,7 +626,8 @@ impl AppState {
             active.oldest_loaded_seq = older_seq;
             return 0;
         }
-        for row in older.into_iter().rev() {
+        for mut row in older.into_iter().rev() {
+            sanitize_model_item(&mut row);
             active.items.insert(0, row);
         }
         active.oldest_loaded_seq = older_seq;
@@ -574,8 +640,12 @@ impl AppState {
         added
     }
 
-    pub fn adopt(&self, session: Session) {
+    pub fn adopt(&self, mut session: Session) {
         *self.last_turn.lock().unwrap() = None;
+        session.items.iter_mut().for_each(sanitize_model_item);
+        for message in session.messages.iter_mut().filter(|message| message.role == "assistant") {
+            hide_completion_markers(&mut message.content);
+        }
         let items = session.items.clone();
         *self.active.lock().unwrap() = session;
         self.draw(&items);

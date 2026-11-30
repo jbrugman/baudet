@@ -294,6 +294,8 @@ impl TranscriptApp {
                 usage: None,
                 response_id: None,
                 final_event: None,
+                end_turn: None,
+                message_phase: None,
                 incomplete_reason: None,
             });
         let echo = Script::new()
@@ -311,6 +313,8 @@ impl TranscriptApp {
                 usage: None,
                 response_id: None,
                 final_event: None,
+                end_turn: None,
+                message_phase: None,
                 incomplete_reason: None,
             });
         Arc::new(ScriptedBackend::new(vec![answer, echo]))
@@ -491,6 +495,15 @@ impl TranscriptApp {
             self.status = match (&report.reason, &self.fell_back, report.busy, report.loading) {
                 (Some(reason), _, _, _) if reason == baudet_tool::tool_loop::MISSING_COMPLETION => {
                     Texts::get(Key::ModelTurnUnfinished).to_owned()
+                }
+                (Some(reason), _, _, _) if reason == baudet_tool::tool_loop::MAX_ITERATIONS_REASON => {
+                    Texts::get(Key::ToolIterationLimit).to_owned()
+                }
+                (Some(reason), _, _, _) if reason == baudet_tool::tool_loop::APPROVAL_DENIED_REASON => {
+                    Texts::get(Key::ToolApprovalDeclined).to_owned()
+                }
+                (Some(reason), _, _, _) if baudet_core::error::looks_like_context_overflow(Some(reason)) => {
+                    Texts::get(Key::ContextOverflow).to_owned()
                 }
                 (Some(reason), _, _, _) => reason.clone(),
                 (None, Some(reason), false, false) if !reason.is_empty() => reason.clone(),
@@ -1971,6 +1984,8 @@ mod geometry_tests {
             response_id: Some("resp_current".into()),
             usage: Some(baudet_core::Usage::new(Some(48), None, None)),
             final_event: Some("response.completed".into()),
+            end_turn: None,
+            message_phase: None,
             incomplete_reason: None,
         });
         let line = TranscriptApp::status_line(&state.context_status(&settings, true));
@@ -2403,6 +2418,8 @@ fn the_worker_learns_from_the_endpoint_and_model_that_received_the_turn() {
         response_id: None,
         usage: None,
         final_event: None,
+        end_turn: None,
+        message_phase: None,
         incomplete_reason: Some("Maximum context length is 8,192 tokens".into()),
     });
     let folder = tempfile::tempdir().unwrap();

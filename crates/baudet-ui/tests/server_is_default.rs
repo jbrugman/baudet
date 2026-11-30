@@ -37,6 +37,7 @@ fn een_venster_kiest_zonder_vlag_de_server_en_met_demo_het_script() {
             system: "test".to_string(),
             user_text: "toets of dit de vervoerder is".to_string(),
             history: Vec::new(),
+            responses_input: None,
             previous_response_id: None,
             tools: None,
             image: None,

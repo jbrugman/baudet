@@ -15,6 +15,7 @@ pub struct SendRequest {
     pub system: String,
     pub user_text: String,
     pub history: Vec<ThreadEvent>,
+    pub responses_input: Option<Vec<baudet_core::Msg>>,
     pub previous_response_id: Option<String>,
     pub tools: Option<String>,
     pub image: Option<String>,

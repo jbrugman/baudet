@@ -218,7 +218,7 @@ impl Tool for GitTool {
             let allowed = ctx.auto_allow();
             let pinned = allowed.contains(&pin) || allowed.contains(&command_signature::pinned(&summary));
             if !pinned && !(ctx.approve_command)(&summary, &cwd, TIMEOUT_SECONDS as u32, &pin) {
-                return fail("the user declined this git write");
+                return ToolResult::declined("git: the user declined this git write");
             }
             if !same_file::Handle::from_path(root).is_ok_and(|current| current == approved_root)
                 || !same_file::Handle::from_path(&canonical_root).is_ok_and(|current| current == approved_root)
@@ -350,7 +350,7 @@ fn execute_network(command: &str, arguments: &[String], writes: GitWrites, ctx: 
         let root_label = root.to_string_lossy();
         let pin = command_signature::workspace_pin("git-network", &root_label, &summary);
         if !(ctx.approve_command)(&summary, &root_label, TIMEOUT_SECONDS as u32, &pin) {
-            return Ok(fail("the user declined Git network access to this remote"));
+            return Ok(ToolResult::declined("git: the user declined Git network access to this remote"));
         }
         if same_file::Handle::from_path(&root)? != identity {
             return Err("the project folder changed after approval".into());

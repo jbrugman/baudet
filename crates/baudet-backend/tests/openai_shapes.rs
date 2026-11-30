@@ -83,6 +83,20 @@ fn chat_completions_assembles_indexed_tool_calls_only_after_completion() {
 }
 
 #[test]
+fn given_malformed_chat_tool_arguments_when_the_stream_finishes_then_the_attempt_remains_visible() {
+    let mut turn = TurnAccumulator::new();
+    turn.feed(
+        None,
+        r#"{"object":"chat.completion.chunk","choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"read_file","arguments":"{"}}]},"finish_reason":"tool_calls"}]}"#,
+    );
+    let turn = turn.finish();
+
+    assert!(turn.function_calls.is_empty());
+    assert_eq!(turn.final_event.as_deref(), Some("tool_calls"));
+    assert!(turn.incomplete_reason.is_none());
+}
+
+#[test]
 fn each_protocol_can_send_a_thinking_override() {
     use baudet_backend::{openai::RequestShape, protocol::chat_request_body};
 
@@ -317,6 +331,41 @@ fn a_stream_that_closed_is_reported_as_such_rather_than_as_a_completion() {
     let finished = turn.finish();
     assert_eq!(finished.final_event.as_deref(), Some("stream_end_after_1 events"));
     assert!(!finished.completed());
+}
+
+#[test]
+fn given_phased_output_when_the_response_completes_then_the_last_assistant_phase_is_preserved() {
+    use baudet_core::protocol::MessagePhase;
+
+    let mut accumulator = TurnAccumulator::new();
+    accumulator.feed(
+        None,
+        r#"{"type":"response.output_item.done","item":{"type":"message","role":"assistant","phase":"commentary"}}"#,
+    );
+    accumulator.feed(None, r#"{"type":"response.completed","response":{"id":"resp_1","end_turn":false,"output":[]}}"#);
+    let progress = accumulator.finish();
+    assert_eq!(progress.message_phase, Some(MessagePhase::Commentary));
+    assert_eq!(progress.end_turn, Some(false));
+
+    let mut accumulator = TurnAccumulator::new();
+    accumulator.feed(
+        None,
+        r#"{"type":"response.output_item.done","item":{"type":"message","role":"assistant","phase":"partial_answer"}}"#,
+    );
+    accumulator.feed(None, r#"{"type":"response.completed","response":{"id":"resp_2","output":[{"type":"message","role":"assistant","phase":"final_answer"}]}}"#);
+    let final_reply = accumulator.finish();
+    assert_eq!(final_reply.message_phase, Some(MessagePhase::FinalAnswer));
+    assert_eq!(final_reply.end_turn, None);
+}
+
+#[test]
+fn given_a_completed_response_when_end_turn_is_optional_then_the_provider_value_is_preserved() {
+    for (field, expected) in [("", None), (r#","end_turn":false"#, Some(false)), (r#","end_turn":true"#, Some(true))] {
+        let payload = format!(r#"{{"type":"response.completed","response":{{"id":"resp_1"{field}}}}}"#);
+        let mut accumulator = TurnAccumulator::new();
+        accumulator.feed(Some("response.completed"), &payload);
+        assert_eq!(accumulator.finish().end_turn, expected);
+    }
 }
 
 #[test]

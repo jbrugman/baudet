@@ -83,6 +83,8 @@ fn every_event_scopes_itself_by_thread_and_turn() {
             response_id: Some("resp_1".into()),
             usage: None,
             final_event: Some("response.completed".into()),
+            end_turn: None,
+            message_phase: None,
             incomplete_reason: None,
         },
     ];

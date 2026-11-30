@@ -53,17 +53,20 @@ pub fn fit(prior: &[Msg], max_chars: usize) -> Vec<Msg> {
     kept
 }
 
+pub fn current_tail(history: &[Msg]) -> &[Msg] {
+    let last_assistant = history.iter().rposition(|msg| msg.role == "assistant");
+    match last_assistant {
+        Some(index) => &history[index + 1..],
+        None if !history.is_empty() => &history[history.len() - 1..],
+        None => &[],
+    }
+}
+
 pub fn current_input(history: &[Msg], under_server_session: bool) -> String {
     if !under_server_session {
         return history.last().map(|msg| scrub(&msg.content)).unwrap_or_default();
     }
-    let last_assistant = history.iter().rposition(|msg| msg.role == "assistant");
-    let tail: &[Msg] = match last_assistant {
-        Some(index) => &history[index + 1..],
-        None if !history.is_empty() => &history[history.len() - 1..],
-        None => &[],
-    };
-    let joined = tail.iter().map(|msg| scrub(&msg.content)).collect::<Vec<_>>().join("\n\n");
+    let joined = current_tail(history).iter().map(|msg| scrub(&msg.content)).collect::<Vec<_>>().join("\n\n");
     if joined.trim().is_empty() {
         return history.last().map(|msg| scrub(&msg.content)).unwrap_or_default();
     }

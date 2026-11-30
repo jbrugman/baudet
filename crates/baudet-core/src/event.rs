@@ -69,6 +69,10 @@ pub enum ThreadEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         final_event: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        end_turn: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message_phase: Option<crate::protocol::MessagePhase>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         incomplete_reason: Option<String>,
     },
 

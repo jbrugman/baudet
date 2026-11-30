@@ -144,6 +144,8 @@ impl Shared {
                     response_id: turn.response_id,
                     usage: turn.usage,
                     final_event: turn.final_event,
+                    end_turn: turn.end_turn,
+                    message_phase: turn.message_phase,
                     incomplete_reason: turn.incomplete_reason,
                 });
             }
@@ -156,6 +158,8 @@ impl Shared {
                     response_id: None,
                     usage: None,
                     final_event: Some(format!("error: {detail}")),
+                    end_turn: None,
+                    message_phase: None,
                     incomplete_reason: Some(detail),
                 });
             }
@@ -182,6 +186,7 @@ impl Shared {
             model,
             system: &request.system,
             history: &history,
+            responses_input: request.responses_input.as_deref(),
             user_text: &request.user_text,
             previous_response_id: request.previous_response_id.as_deref(),
             tools: request.tools.as_deref(),

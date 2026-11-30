@@ -66,6 +66,8 @@ fn answer(thread: &str, turn: &str) -> Vec<ThreadEvent> {
             response_id: Some("resp_1".into()),
             usage: Some(Usage::new(Some(11), Some(4), Some(15))),
             final_event: Some("response.completed".into()),
+            end_turn: None,
+            message_phase: None,
             incomplete_reason: None,
         },
     ]

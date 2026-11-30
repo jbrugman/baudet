@@ -10,11 +10,13 @@ pub struct Msg {
     pub response_id: Option<String>,
     #[serde(default, rename = "promptTokens", skip_serializing_if = "Option::is_none")]
     pub prompt_tokens: Option<u64>,
+    #[serde(default, rename = "nativeCall", skip_serializing_if = "Option::is_none")]
+    pub native_call: Option<crate::FunctionCall>,
 }
 
 impl Msg {
     pub fn new(role: impl Into<String>, content: impl Into<String>) -> Msg {
-        Msg { role: role.into(), content: content.into(), response_id: None, prompt_tokens: None }
+        Msg { role: role.into(), content: content.into(), response_id: None, prompt_tokens: None, native_call: None }
     }
 
     pub fn user(content: impl Into<String>) -> Msg {
@@ -48,6 +50,7 @@ mod tests {
             content: "antwoord".into(),
             response_id: Some("resp_7".into()),
             prompt_tokens: Some(1234),
+            native_call: None,
         };
         let json = serde_json::to_string(&msg).unwrap();
         assert!(json.contains("\"responseId\":\"resp_7\""), "{json}");
