@@ -26,7 +26,10 @@ lipo -create -output "$binary" \
     "$target_dir/aarch64-apple-darwin/release/baudet-ui" \
     "$target_dir/x86_64-apple-darwin/release/baudet-ui"
 # lipo "$binary" -verify_arch arm64 x86_64
-lipo -verify_arch arm64 x86_64 "$binary"
+for arch in arm64 x86_64; do
+    lipo "$binary" -verify_arch "$arch"
+done
+
 cp LICENSE packaging/FONT-LICENSES.txt packaging/baudet.icns "$app/Contents/Resources/"
 
 cat > "$app/Contents/Info.plist" <<PLIST
