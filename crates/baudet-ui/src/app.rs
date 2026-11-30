@@ -126,6 +126,8 @@ pub struct TranscriptApp {
     dividers: Dividers,
     side_widths: Option<[f32; 2]>,
     geometry_saved: bool,
+    #[cfg(target_os = "macos")]
+    native_menu: Option<crate::macos_menu::NativeMenu>,
 }
 
 impl TranscriptApp {
@@ -217,6 +219,8 @@ impl TranscriptApp {
             dividers,
             side_widths: None,
             geometry_saved: false,
+            #[cfg(target_os = "macos")]
+            native_menu: None,
         }
     }
 
@@ -353,6 +357,31 @@ impl TranscriptApp {
         }
     }
 
+    fn apply_appearance(&mut self, ctx: &egui::Context, appearance: Appearance) {
+        if self.settings.appearance() != appearance {
+            self.settings.set_appearance(appearance);
+            ctx.set_theme(theme_preference(appearance));
+            let _ = self.settings_tx.send(SettingsCommand::SaveAppearance(appearance));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn handle_native_menu(&mut self, ctx: &egui::Context) {
+        use crate::macos_menu::Action;
+
+        while let Some(action) = self.native_menu.as_ref().and_then(|menu| menu.next_action()) {
+            match action {
+                Action::Guide => self.help = Some(false),
+                Action::Appearance(appearance) => self.apply_appearance(ctx, appearance),
+                Action::ZoomIn => egui::gui_zoom::zoom_in(ctx),
+                Action::ZoomOut => egui::gui_zoom::zoom_out(ctx),
+            }
+        }
+        if let Some(menu) = &mut self.native_menu {
+            menu.sync(self.settings.appearance());
+        }
+    }
+
     fn paint_layout(&mut self, ui: &mut egui::Ui) {
         let mut menu_frame = egui::Frame::side_top_panel(ui.style());
         if ui.visuals().dark_mode {
@@ -360,42 +389,44 @@ impl TranscriptApp {
         }
         Panel::top("menu-bar").frame(menu_frame).show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
-                ui.menu_button(Texts::get(Key::MenuHelp), |ui| {
-                    if ui.button(Texts::get(Key::HelpGuide)).clicked() {
-                        self.help = Some(false);
-                        ui.close();
-                    }
-                    if ui.button(Texts::get(Key::AboutTitle)).clicked() {
-                        self.help = Some(true);
-                        ui.close();
-                    }
-                });
-                ui.menu_button(Texts::get(Key::MenuAppearance), |ui| {
-                    for (appearance, label) in [
-                        (Appearance::System, Key::AppearanceSystem),
-                        (Appearance::Light, Key::AppearanceLight),
-                        (Appearance::Dark, Key::AppearanceDark),
-                    ] {
-                        let selected = self.settings.appearance() == appearance;
-                        if ui.selectable_label(selected, Texts::get(label)).clicked() {
-                            if !selected {
-                                self.settings.set_appearance(appearance);
-                                ui.ctx().set_theme(theme_preference(appearance));
-                                let _ = self.settings_tx.send(SettingsCommand::SaveAppearance(appearance));
-                            }
+                #[cfg(target_os = "macos")]
+                let in_window = self.native_menu.is_none();
+                #[cfg(not(target_os = "macos"))]
+                let in_window = true;
+                if in_window {
+                    ui.menu_button(Texts::get(Key::MenuHelp), |ui| {
+                        if ui.button(Texts::get(Key::HelpGuide)).clicked() {
+                            self.help = Some(false);
                             ui.close();
                         }
-                    }
-                    ui.separator();
-                    if ui.button(Texts::get(Key::ZoomIn)).clicked() {
-                        egui::gui_zoom::zoom_in(ui.ctx());
-                        ui.close();
-                    }
-                    if ui.button(Texts::get(Key::ZoomOut)).clicked() {
-                        egui::gui_zoom::zoom_out(ui.ctx());
-                        ui.close();
-                    }
-                });
+                        if ui.button(Texts::get(Key::AboutTitle)).clicked() {
+                            self.help = Some(true);
+                            ui.close();
+                        }
+                    });
+                    ui.menu_button(Texts::get(Key::MenuAppearance), |ui| {
+                        for (appearance, label) in [
+                            (Appearance::System, Key::AppearanceSystem),
+                            (Appearance::Light, Key::AppearanceLight),
+                            (Appearance::Dark, Key::AppearanceDark),
+                        ] {
+                            let selected = self.settings.appearance() == appearance;
+                            if ui.selectable_label(selected, Texts::get(label)).clicked() {
+                                self.apply_appearance(ui.ctx(), appearance);
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                        if ui.button(Texts::get(Key::ZoomIn)).clicked() {
+                            egui::gui_zoom::zoom_in(ui.ctx());
+                            ui.close();
+                        }
+                        if ui.button(Texts::get(Key::ZoomOut)).clicked() {
+                            egui::gui_zoom::zoom_out(ui.ctx());
+                            ui.close();
+                        }
+                    });
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let messages = self
                         .rows
@@ -1228,6 +1259,8 @@ fn theme_preference(appearance: Appearance) -> egui::ThemePreference {
 impl eframe::App for TranscriptApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        #[cfg(target_os = "macos")]
+        self.handle_native_menu(&ctx);
         self.remember_zoom_factor(&ctx);
         if self.shot.is_some() {
             ctx.request_repaint();
@@ -3567,6 +3600,10 @@ pub fn run_from(startup: Startup) -> eframe::Result {
         Box::new(move |cc| {
             palette::install(&cc.egui_ctx);
             let mut app = TranscriptApp::new_inner(backend, !demo, screenshot.is_some());
+            #[cfg(target_os = "macos")]
+            {
+                app.native_menu = crate::macos_menu::NativeMenu::install(&cc.egui_ctx, app.settings.appearance());
+            }
             cc.egui_ctx.set_theme(theme_preference(app.settings.appearance()));
             cc.egui_ctx.set_zoom_factor(app.settings.zoom_factor());
             let balk = status_balk(
