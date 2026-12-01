@@ -263,7 +263,9 @@ impl AppState {
             let outcome = Compactor::fold(plan, &messages, summary.as_deref(), |source, cap| {
                 Ok(summarize(&*backend, model.clone(), source, cap, || false))
             })?;
-            if let CompactionOutcome::Compacted { summary, folded } = &outcome {
+            if let CompactionOutcome::Compacted { summary, folded }
+            | CompactionOutcome::PartiallyCompacted { summary, folded, .. } = &outcome
+            {
                 self.commit_compacted_context(&messages[*folded..], summary)?;
             }
             Ok(outcome)
@@ -276,7 +278,7 @@ impl AppState {
         let mut transcript = self.transcript.lock().unwrap();
         let mut active = self.active.lock().unwrap();
         if let Some(transcript) = transcript.as_mut() {
-            transcript.compact_context(retained, summary).map_err(|error| error.to_string())?;
+            transcript.compact_context(&mut active, retained, summary).map_err(|error| error.to_string())?;
             active.persisted_messages = retained.len();
         }
         active.messages = retained.to_vec();

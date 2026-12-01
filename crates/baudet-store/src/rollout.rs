@@ -189,28 +189,58 @@ impl Rollout {
     }
 
     pub fn messages(&self) -> std::io::Result<Vec<Msg>> {
-        self.context().map(|(messages, _)| messages)
+        self.context().map(|(messages, _, _)| messages)
     }
 
-    pub(crate) fn context(&self) -> std::io::Result<(Vec<Msg>, Option<String>)> {
+    pub(crate) fn context(&self) -> std::io::Result<(Vec<Msg>, Option<String>, Option<u64>)> {
         let mut messages = Vec::new();
         let mut summary = None;
+        let mut generation = None;
         for record in read_records(&self.dir, HISTORY_FILE)? {
             match record {
                 Record::Msg(msg) => messages.push(msg),
                 Record::CompactionCheckpoint(text) => summary = Some(text),
+                Record::CheckpointGeneration(value) => generation = Some(value),
                 _ => {}
             }
         }
-        Ok((messages, summary))
+        Ok((messages, summary, generation))
+    }
+
+    pub(crate) fn restore_context(
+        &self,
+        session: &mut crate::session::Session,
+        detail: Option<&SessionDetail>,
+    ) -> std::io::Result<()> {
+        let (messages, checkpoint, generation) = self.context()?;
+        // A legacy checkpoint cannot prove that the detail belongs to this history.
+        session.previous_response_id = detail
+            .filter(|detail| {
+                detail.checkpoint_generation == generation
+                    && (checkpoint.is_none() || (generation.is_some() && detail.seq == messages.len() as u64))
+            })
+            .and_then(|detail| detail.prev_response_id.clone());
+        session.summary = checkpoint.or_else(|| detail.and_then(|detail| detail.summary.clone()));
+        session.messages = messages;
+        session.checkpoint_generation = generation;
+        Ok(())
     }
 
     // Replace the retained context and summary together. The display trail is independent.
-    pub(crate) fn compact_context(&mut self, messages: &[Msg], summary: &str) -> std::io::Result<()> {
+    pub(crate) fn compact_context(&mut self, messages: &[Msg], summary: &str) -> std::io::Result<u64> {
+        let (_, _, previous_generation) = self.context()?;
+        let detail_generation = self.detail()?.and_then(|detail| detail.checkpoint_generation);
+        let generation = previous_generation
+            .max(detail_generation)
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(|| std::io::Error::other("checkpoint generation exhausted"))?;
         let path = self.dir.join(HISTORY_FILE);
         let temp = path.with_extension("compact.tmp");
         let mut file = fs::OpenOptions::new().create(true).write(true).truncate(true).open(&temp)?;
         write_line(&mut file, &Record::CompactionCheckpoint(summary.to_owned()))?;
+        // Keep the text checkpoint readable by older versions.
+        write_line(&mut file, &Record::CheckpointGeneration(generation))?;
         for msg in messages {
             write_line(&mut file, &Record::Msg(msg.clone()))?;
         }
@@ -218,7 +248,7 @@ impl Rollout {
         let append = fs::OpenOptions::new().append(true).open(&temp)?;
         fs::rename(&temp, &path)?;
         self.history_file = append;
-        Ok(())
+        Ok(generation)
     }
 
     pub fn sessions(root: &Path) -> std::io::Result<Vec<Session>> {
@@ -447,6 +477,31 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn given_a_legacy_checkpoint_when_reopening_then_its_summary_is_kept_and_its_response_id_is_cleared() {
+        let root = Root::new("legacy-checkpoint");
+        let mut rollout = Rollout::create(&root.0, &SessionMeta::new("session")).unwrap();
+        write_line(&mut rollout.history_file, &Record::CompactionCheckpoint("legacy summary".into())).unwrap();
+        rollout.append_msg(&Msg::user("retained context")).unwrap();
+        rollout
+            .write_detail(&SessionDetail {
+                session_id: "session".into(),
+                model: None,
+                prev_response_id: Some("resp_legacy".into()),
+                seq: 1,
+                checkpoint_generation: None,
+                summary: Some("legacy summary".into()),
+                project_id: None,
+            })
+            .unwrap();
+        rollout.flush().unwrap();
+
+        let session = crate::Repository.build(&root.0, "session", "model").unwrap();
+        assert_eq!(session.summary.as_deref(), Some("legacy summary"));
+        assert_eq!(session.messages, [Msg::user("retained context")]);
+        assert_eq!(session.previous_response_id, None);
     }
 
     fn user(text: &str) -> Item {

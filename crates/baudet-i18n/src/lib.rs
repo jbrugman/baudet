@@ -147,6 +147,7 @@ pub enum Key {
     CompactionOversizedTurn,
     CompactionRefused,
     CompactionDone,
+    CompactionPartial,
     CompactionFailed,
     YouLabel,
     BaudetLabel,
@@ -526,10 +527,11 @@ fn en(k: Key) -> &'static str {
         Key::TooFewTurns => r"too few turns to compact",
         Key::Summarising => r"summarising...",
         Key::CompactionOversizedTurn => {
-            r"oldest turn does not fit one {0}-character summary call: nothing was compacted"
+            r"the message and its existing summary ran out of room in the {0}-character budget"
         }
         Key::CompactionRefused => r"model returned no usable summary ({0}): nothing was compacted",
         Key::CompactionDone => r"compacted into a summary of {0} characters",
+        Key::CompactionPartial => r"Partially compacted. Messages still to summarise: {0}. Reason: {1}",
         Key::CompactionFailed => r"compaction failed: {0}",
         Key::YouLabel => r"you: ",
         Key::BaudetLabel => r"baudet: ",
@@ -999,10 +1001,11 @@ fn nl(k: Key) -> &'static str {
         Key::TooFewTurns => r"te weinig beurten om te compacten",
         Key::Summarising => r"samenvatten...",
         Key::CompactionOversizedTurn => {
-            r"oudste turn past niet in één samenvattingscall van {0} tekens: er is niets gecompackt"
+            r"onvoldoende ruimte voor het bericht en de bestaande samenvatting binnen {0} tekens"
         }
         Key::CompactionRefused => r"model gaf geen bruikbare samenvatting ({0}): er is niets gecompackt",
         Key::CompactionDone => r"compact naar {0} tekens samenvatting",
+        Key::CompactionPartial => r"Gedeeltelijk gecompacteerd. Nog samen te vatten berichten: {0}. Reden: {1}",
         Key::CompactionFailed => r"compaction mislukt: {0}",
         Key::YouLabel => r"jij: ",
         Key::BaudetLabel => r"baudet: ",
@@ -1482,10 +1485,11 @@ fn fr(k: Key) -> &'static str {
         Key::TooFewTurns => r"trop peu de tours à compresser",
         Key::Summarising => r"résumé en cours...",
         Key::CompactionOversizedTurn => {
-            r"le plus ancien tour dépasse un appel de résumé de {0} caractères : rien n'a été compressé"
+            r"le budget de {0} caractères est insuffisant pour le message et le résumé existant"
         }
         Key::CompactionRefused => r"le modèle n'a renvoyé aucun résumé exploitable ({0}) : rien n'a été compressé",
         Key::CompactionDone => r"compressé en un résumé de {0} caractères",
+        Key::CompactionPartial => r"Compression partielle. Messages restant à résumer : {0}. Motif : {1}",
         Key::CompactionFailed => r"échec de la compression : {0}",
         Key::YouLabel => r"vous : ",
         Key::BaudetLabel => r"baudet : ",
@@ -1975,10 +1979,11 @@ fn de(k: Key) -> &'static str {
         Key::TooFewTurns => r"zu wenige Runden zum Kompaktieren",
         Key::Summarising => r"Zusammenfassung...",
         Key::CompactionOversizedTurn => {
-            r"ältester Turn passt nicht in einen {0}-Zeichen-Zusammenfassungsaufruf: nichts wurde kompaktiert"
+            r"das Budget von {0} Zeichen reicht für die Nachricht und die vorhandene Zusammenfassung nicht aus"
         }
         Key::CompactionRefused => r"Modell lieferte keine verwendbare Zusammenfassung ({0}): nichts wurde kompaktiert",
         Key::CompactionDone => r"kompaktiert zu einer Zusammenfassung von {0} Zeichen",
+        Key::CompactionPartial => r"Teilweise kompaktiert. Noch zusammenzufassende Nachrichten: {0}. Grund: {1}",
         Key::CompactionFailed => r"Kompaktierung fehlgeschlagen: {0}",
         Key::YouLabel => r"Sie: ",
         Key::BaudetLabel => r"baudet: ",
