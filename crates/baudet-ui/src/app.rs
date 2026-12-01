@@ -2613,6 +2613,9 @@ fn worker_loop(
                         Ok(CompactionOutcome::Compacted { summary, .. }) => {
                             Texts::fmt(Key::CompactionDone, &[&summary.chars().count()])
                         }
+                        Ok(CompactionOutcome::PartiallyCompacted { remaining, reason, .. }) => {
+                            Texts::fmt(Key::CompactionPartial, &[&remaining, &reason])
+                        }
                         Ok(CompactionOutcome::OversizedTurn { max_chars }) => {
                             Texts::fmt(Key::CompactionOversizedTurn, &[&max_chars])
                         }

@@ -432,7 +432,7 @@ struct Source<'a> {
 }
 
 impl Source<'_> {
-    fn compact(&self, replay: &mut Replay, history: &[Msg]) -> Result<(), String> {
+    fn compact(&self, replay: &mut Replay, history: &[Msg]) -> Result<Option<String>, String> {
         let remaining = &history[replay.folded..];
         if remaining.len() < 2 {
             return Err(baudet_core::error::CONTEXT_LIMIT_REASON.to_owned());
@@ -452,28 +452,28 @@ impl Source<'_> {
         if self.cancelled.load(Ordering::Relaxed) {
             return Err("cancelled".into());
         }
-        match outcome? {
-            CompactionOutcome::Compacted { summary, folded } => {
-                replay.folded += folded;
-                replay.prefix = history[..replay.folded]
-                    .iter()
-                    .enumerate()
-                    .filter(|(index, msg)| {
-                        *index < replay.initial_len
-                            || (keep_tool_history_message(msg, history.get(index + 1))
-                                && !baudet_tool::tool_loop::is_retry_nudge(msg))
-                    })
-                    .map(|(_, msg)| msg.clone())
-                    .collect();
-                replay.summary = Some(summary);
-                Ok(())
-            }
-            CompactionOutcome::NothingToFold => Err(baudet_core::error::CONTEXT_LIMIT_REASON.to_owned()),
+        let (summary, folded, reason) = match outcome? {
+            CompactionOutcome::Compacted { summary, folded } => (summary, folded, None),
+            CompactionOutcome::PartiallyCompacted { summary, folded, reason, .. } => (summary, folded, Some(reason)),
+            CompactionOutcome::NothingToFold => return Err(baudet_core::error::CONTEXT_LIMIT_REASON.to_owned()),
             CompactionOutcome::OversizedTurn { .. } => {
-                Err("Automatic compaction could not fit the oldest message".into())
+                return Err("Automatic compaction ran out of room for the message and summary".into());
             }
-            CompactionOutcome::SummaryRefused(reason) => Err(format!("Automatic compaction failed: {reason}")),
-        }
+            CompactionOutcome::SummaryRefused(reason) => return Err(format!("Automatic compaction failed: {reason}")),
+        };
+        replay.folded += folded;
+        replay.prefix = history[..replay.folded]
+            .iter()
+            .enumerate()
+            .filter(|(index, msg)| {
+                *index < replay.initial_len
+                    || (keep_tool_history_message(msg, history.get(index + 1))
+                        && !baudet_tool::tool_loop::is_retry_nudge(msg))
+            })
+            .map(|(_, msg)| msg.clone())
+            .collect();
+        replay.summary = Some(summary);
+        Ok(reason)
     }
 }
 
@@ -484,6 +484,7 @@ impl TurnSource for Source<'_> {
             let auto = self.limits.strategy == ContextStrategy::AutoCompact;
             let tools = request.tools.map(serde_json::Value::to_string);
             let mut retried = false;
+            let mut partial_reason: Option<String> = None;
             loop {
                 if self.cancelled.load(Ordering::Relaxed) {
                     return failed("cancelled");
@@ -529,16 +530,25 @@ impl TurnSource for Source<'_> {
                     let tokens = chars.div_ceil(3) as u64;
                     let over = self.limits.over(tokens, self.limits.hard_ceiling());
                     if auto
+                        && partial_reason.is_none()
                         && (over
                             || (request.history.len() - replay.folded > self.limits.keep_recent_messages.max(1)
                                 && self.limits.over(tokens, self.limits.fold_ceiling())))
                     {
                         match self.compact(&mut replay, request.history) {
-                            Ok(()) => continue,
+                            Ok(reason) => {
+                                partial_reason = reason;
+                                continue;
+                            }
                             Err(error) => return failed(error),
                         }
                     }
                     if over {
+                        if let Some(reason) = partial_reason {
+                            return failed(format!(
+                                "Request still exceeds the context budget after partial compaction: {reason}"
+                            ));
+                        }
                         return failed(baudet_core::error::CONTEXT_LIMIT_REASON);
                     }
                 }
@@ -574,12 +584,14 @@ impl TurnSource for Source<'_> {
                 if auto
                     && overflow
                     && !retried
+                    && partial_reason.is_none()
                     && !emitted.get()
                     && turn.text.is_empty()
                     && request.history.len() - replay.folded > 1
                 {
-                    if let Err(error) = self.compact(&mut replay, request.history) {
-                        return failed(error);
+                    match self.compact(&mut replay, request.history) {
+                        Ok(reason) => partial_reason = reason,
+                        Err(error) => return failed(error),
                     }
                     retried = true;
                     continue;

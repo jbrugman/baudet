@@ -25,17 +25,7 @@ impl Repository {
                 .or_else(|| rollout.session().model.clone())
                 .unwrap_or_else(|| fallback_model.to_string()),
         );
-        session.previous_response_id = detail.as_ref().and_then(|d| d.prev_response_id.clone());
-        let (messages, checkpoint) = rollout.context()?;
-        session.messages = messages;
-        if checkpoint.as_ref().is_some_and(|summary| {
-            !detail.as_ref().is_some_and(|detail| {
-                detail.summary.as_ref() == Some(summary) && detail.seq == session.messages.len() as u64
-            })
-        }) {
-            session.previous_response_id = None;
-        }
-        session.summary = checkpoint.or_else(|| detail.and_then(|d| d.summary));
+        rollout.restore_context(&mut session, detail.as_ref())?;
         let window = self.items_window(root, session_id, page::INITIAL, None)?;
         session.items = window.items;
         session.oldest_loaded_seq = if window.has_more_older { window.older_seq } else { None };
@@ -70,6 +60,7 @@ impl Repository {
             model: Some(session.model.clone()),
             prev_response_id: session.previous_response_id.clone(),
             seq: session.messages.len() as u64,
+            checkpoint_generation: session.checkpoint_generation,
             summary: session.summary.clone(),
             project_id: session.project_id.clone(),
         })?;

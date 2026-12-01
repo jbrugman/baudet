@@ -40,18 +40,7 @@ impl Transcript {
                 .or_else(|| self.rollout.session().model.clone())
                 .unwrap_or_else(|| fallback_model.to_owned()),
         );
-        session.previous_response_id = detail.as_ref().and_then(|d| d.prev_response_id.clone());
-        let (messages, checkpoint) = self.rollout.context()?;
-        session.messages = messages;
-        // The old server-side chain may still contain the turns replaced by the checkpoint.
-        if checkpoint.as_ref().is_some_and(|summary| {
-            !detail.as_ref().is_some_and(|detail| {
-                detail.summary.as_ref() == Some(summary) && detail.seq == session.messages.len() as u64
-            })
-        }) {
-            session.previous_response_id = None;
-        }
-        session.summary = checkpoint.or_else(|| detail.as_ref().and_then(|d| d.summary.clone()));
+        self.rollout.restore_context(&mut session, detail.as_ref())?;
         session.project_id = detail.as_ref().and_then(|d| d.project_id.clone());
         let window = self.items_window(page::INITIAL, None)?;
         session.items = window.items;
@@ -86,6 +75,7 @@ impl Transcript {
             model: Some(session.model.clone()),
             prev_response_id: session.previous_response_id.clone(),
             seq: session.messages.len() as u64,
+            checkpoint_generation: session.checkpoint_generation,
             summary: session.summary.clone(),
             project_id: session.project_id.clone(),
         })?;
@@ -96,8 +86,15 @@ impl Transcript {
         self.rollout.item_count()
     }
 
-    pub fn compact_context(&mut self, messages: &[baudet_core::Msg], summary: &str) -> std::io::Result<()> {
-        self.rollout.compact_context(messages, summary)
+    pub fn compact_context(
+        &mut self,
+        session: &mut Session,
+        messages: &[baudet_core::Msg],
+        summary: &str,
+    ) -> std::io::Result<()> {
+        session.checkpoint_generation = Some(self.rollout.compact_context(messages, summary)?);
+        session.previous_response_id = None;
+        Ok(())
     }
 
     pub fn items_window(&self, limit: usize, before_seq: Option<u64>) -> std::io::Result<ItemWindow> {
@@ -107,5 +104,55 @@ impl Transcript {
 
     pub fn message_count(&self) -> std::io::Result<usize> {
         Ok(self.rollout.messages()?.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::repository::Repository;
+    use baudet_core::Msg;
+
+    #[test]
+    fn given_stale_detail_when_the_checkpoint_changes_with_the_same_summary_and_count_then_both_loaders_replay() {
+        let root = tempfile::tempdir().unwrap();
+        let mut transcript = Transcript::open_or_create(root.path(), "session", None, None).unwrap();
+        let mut session = transcript.build("model").unwrap();
+        let old = [Msg::user("old context")];
+        transcript.compact_context(&mut session, &old, "same summary").unwrap();
+        session.messages = old.to_vec();
+        session.persisted_messages = old.len();
+        session.summary = Some("same summary".into());
+        session.previous_response_id = Some("resp_old".into());
+        transcript.persist(&mut session).unwrap();
+
+        let replacement = [Msg::user("replacement context")];
+        transcript.compact_context(&mut session, &replacement, "same summary").unwrap();
+        // Simulate exit after replacing history but before updating detail.
+        drop(transcript);
+
+        let transcript = Transcript::open_or_create(root.path(), "session", None, None).unwrap();
+        for reopened in [transcript.build("model"), Repository.build(root.path(), "session", "model")] {
+            let reopened = reopened.unwrap();
+            assert_eq!(reopened.messages, replacement);
+            assert_eq!(reopened.summary.as_deref(), Some("same summary"));
+            assert_eq!(reopened.previous_response_id, None);
+        }
+    }
+
+    #[test]
+    fn given_a_compacted_session_when_a_new_response_is_persisted_then_it_is_reused_after_reopening() {
+        let root = tempfile::tempdir().unwrap();
+        let mut transcript = Transcript::open_or_create(root.path(), "session", None, None).unwrap();
+        let mut session = transcript.build("model").unwrap();
+        transcript.compact_context(&mut session, &[], "summary").unwrap();
+        session.messages.push(Msg::user("new context"));
+        session.summary = Some("summary".into());
+        session.previous_response_id = Some("resp_new".into());
+        transcript.persist(&mut session).unwrap();
+        drop(transcript);
+
+        let reopened = Repository.build(root.path(), "session", "model").unwrap();
+        assert_eq!(reopened.previous_response_id.as_deref(), Some("resp_new"));
     }
 }

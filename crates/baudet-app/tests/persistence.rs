@@ -436,6 +436,35 @@ fn summary_terminal(final_event: Option<&str>, reason: Option<&str>) -> ThreadEv
 }
 
 #[test]
+fn given_two_batches_when_the_second_summary_is_refused_then_only_the_first_is_replaced_on_disk() {
+    use baudet_app::compaction::{CompactionOutcome, CompactionPlan};
+
+    let root = scratch("partial-compaction");
+    let mut first = answer("first", "retained facts");
+    first.push(summary_terminal(Some("response.completed"), None));
+    let refused = vec![summary_terminal(Some("response.failed"), Some("model overloaded"))];
+    let (_, state) = persistent(&root, vec![answer("tu_1", "second batch"), first, refused]);
+    let question = "q".repeat(40);
+    run_turn(&state, &question);
+    let plan = CompactionPlan { keep_recent: 0, max_chars: 60, max_tokens: 512 };
+
+    assert_eq!(
+        state.compact(&plan).unwrap(),
+        CompactionOutcome::PartiallyCompacted {
+            summary: "retained facts".into(),
+            folded: 1,
+            remaining: 1,
+            reason: "model overloaded".into(),
+        }
+    );
+    let reopened = state.build_session().unwrap();
+    assert_eq!(reopened.summary.as_deref(), Some("retained facts"));
+    assert_eq!(reopened.messages.iter().map(|message| message.content.as_str()).collect::<Vec<_>>(), ["second batch"]);
+    assert_eq!(reopened.items, state.rows());
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn manual_compact_preserves_history_when_a_summary_is_unusable() {
     use baudet_app::compaction::{CompactionOutcome, CompactionPlan};
 
@@ -566,6 +595,56 @@ fn given_an_unfinished_model_reply_when_the_retry_stalls_then_status_reports_it_
     assert_eq!(mentions_exact(&state, "Ik lees het bestand."), 1);
     assert_eq!(mentions_exact(&state, "Ik ga het bestand zo lezen."), 0);
     assert!(!state.rows().iter().any(|item| matches!(item, Item::Error(_))));
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn given_partial_automatic_compaction_when_the_request_fits_then_it_continues_with_the_retained_context() {
+    use baudet_app::session::tool_turn::ToolTurn;
+    use baudet_settings::config::ContextStrategy;
+    use baudet_tool::mcp::McpServers;
+    use std::sync::atomic::AtomicBool;
+
+    let root = scratch("partial-auto-compaction");
+    let retained = "b".repeat(8_000);
+    let mut summary = answer("summary", "retained facts");
+    summary.push(summary_terminal(Some("response.completed"), None));
+    let refused = vec![summary_terminal(Some("response.failed"), Some("model overloaded"))];
+    let mut response = answer("response", "Review complete");
+    response.push(summary_terminal(Some("response.completed"), None));
+    let (backend, state) = persistent(&root, vec![answer("old", &retained), summary, refused, response]);
+    run_turn(&state, &"a".repeat(10_000));
+    let settings = baudet_settings::Settings {
+        context_strategy: ContextStrategy::AutoCompact,
+        context_budget_tokens: 4_000,
+        context_keep_recent_messages: 1,
+        model: Some("unknown-fixture-model".into()),
+        ..Default::default()
+    };
+
+    let result = state
+        .run_auto_chat(
+            "Continue the review",
+            None,
+            ToolTurn {
+                project: None,
+                settings: &settings,
+                servers: &mut McpServers::default(),
+                approval: Arc::new(|_| ApprovalDecision::Decline),
+                cancelled: Arc::new(AtomicBool::new(false)),
+            },
+        )
+        .unwrap();
+
+    assert_eq!(result, None);
+    assert_eq!(backend.turns_started(), 4);
+    let (request, _) = backend.last_request().unwrap();
+    assert!(request.system.contains("retained facts"));
+    assert!(baudet_backend::protocol::wire_history(&request.history).iter().any(|message| message.content == retained));
+    assert_eq!(state.persist(), None);
+    let reopened = state.build_session().unwrap();
+    assert_eq!(reopened.summary.as_deref(), Some("retained facts"));
+    assert!(reopened.messages.iter().any(|message| message.content == retained));
     std::fs::remove_dir_all(&root).unwrap();
 }
 

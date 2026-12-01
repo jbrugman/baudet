@@ -28,6 +28,7 @@ pub(crate) fn summarize(
 #[derive(Debug, PartialEq, Eq)]
 pub enum CompactionOutcome {
     Compacted { summary: String, folded: usize },
+    PartiallyCompacted { summary: String, folded: usize, remaining: usize, reason: String },
     NothingToFold,
     OversizedTurn { max_chars: usize },
     SummaryRefused(String),
@@ -43,11 +44,16 @@ impl From<&ContextLimits> for CompactionPlan {
     fn from(limits: &ContextLimits) -> Self {
         let window = limits.context_window();
         let budget = limits.typed_budget().map_or(48_000, |tokens| tokens.saturating_mul(3));
-        let source = window.map_or(48_000, |tokens| (tokens / 2).saturating_mul(3));
+        let max_tokens = window.map_or(2_048, |tokens| (tokens / 4).clamp(1_536, 2_048).min((tokens / 2).max(1)));
+        let source = window.map_or(48_000, |tokens| {
+            let prompt_tokens =
+                (SUMMARY_PROMPT.len() as u32).div_ceil(3) + baudet_store::history::PER_TURN_OVERHEAD as u32 * 2;
+            (tokens / 2).min(tokens.saturating_sub(max_tokens).saturating_sub(prompt_tokens)).saturating_mul(3)
+        });
         Self {
             keep_recent: limits.keep_recent_messages,
-            max_chars: 48_000.min(budget).min(source).max(4_000) as usize,
-            max_tokens: window.map_or(2_048, |tokens| (tokens / 4).clamp(1_536, 2_048)),
+            max_chars: 48_000.min(budget).min(source) as usize,
+            max_tokens,
         }
     }
 }
@@ -82,15 +88,20 @@ fn summary_cost(summary: Option<&str>) -> usize {
     summary.map_or(0, |summary| SUMMARY_PREFIX.len() + chars(summary) + 2)
 }
 
-fn accepted(turn: Turn) -> Result<String, CompactionOutcome> {
+enum FoldStop {
+    Refused(String),
+    NoRoom,
+}
+
+fn accepted(turn: Turn) -> Result<String, FoldStop> {
     if let Some(reason) = &turn.incomplete_reason {
-        return Err(CompactionOutcome::SummaryRefused(reason.clone()));
+        return Err(FoldStop::Refused(reason.clone()));
     }
     if !turn.completed() {
-        return Err(CompactionOutcome::SummaryRefused("missing successful completion event".into()));
+        return Err(FoldStop::Refused("missing successful completion event".into()));
     }
     if turn.text.trim().is_empty() {
-        return Err(CompactionOutcome::SummaryRefused("the model returned no summary text".into()));
+        return Err(FoldStop::Refused("the model returned no summary text".into()));
     }
     Ok(turn.text.trim().to_owned())
 }
@@ -128,17 +139,30 @@ impl Compactor {
             } else {
                 Self::fold_large(plan, first, summary.as_deref(), &mut summarize)
             };
-            match result {
+            let reason = match result {
                 Ok(Ok(next)) => {
                     summary = Some(next);
                     let count = count.max(1);
                     folded += count;
                     remaining = &remaining[count..];
+                    continue;
                 }
-                Ok(Err(outcome)) if folded == 0 => return Ok(outcome),
+                Ok(Err(FoldStop::Refused(reason))) if folded == 0 => {
+                    return Ok(CompactionOutcome::SummaryRefused(reason));
+                }
+                Ok(Err(FoldStop::NoRoom)) if folded == 0 => {
+                    return Ok(CompactionOutcome::OversizedTurn { max_chars: plan.max_chars });
+                }
                 Err(err) if folded == 0 => return Err(err),
-                _ => break,
-            }
+                Ok(Err(FoldStop::Refused(reason))) | Err(reason) => reason,
+                Ok(Err(FoldStop::NoRoom)) => "No room for the next message and its existing summary".into(),
+            };
+            return Ok(CompactionOutcome::PartiallyCompacted {
+                summary: summary.expect("a successful fold has a summary"),
+                folded,
+                remaining: remaining.len(),
+                reason,
+            });
         }
         Ok(CompactionOutcome::Compacted { summary: summary.expect("a successful fold has a summary"), folded })
     }
@@ -148,18 +172,17 @@ impl Compactor {
         message: &Msg,
         previous: Option<&str>,
         summarize: &mut impl FnMut(&str, u32) -> Result<Turn, String>,
-    ) -> Result<Result<String, CompactionOutcome>, String> {
+    ) -> Result<Result<String, FoldStop>, String> {
         let mut text = message.content.as_str();
         let mut summary = previous.map(str::to_owned);
-        let oversized = || CompactionOutcome::OversizedTurn { max_chars: plan.max_chars };
         if text.is_empty() {
-            return Ok(Err(oversized()));
+            return Ok(Err(FoldStop::NoRoom));
         }
         // Commit a replacement summary only after every slice succeeds.
         while !text.is_empty() {
             let room = plan.max_chars.saturating_sub(summary_cost(summary.as_deref()) + chars(&message.role) + 4);
             if room == 0 {
-                return Ok(Err(oversized()));
+                return Ok(Err(FoldStop::NoRoom));
             }
             let end = text.char_indices().nth(room).map_or(text.len(), |(end, _)| end);
             let piece = Msg::new(&message.role, &text[..end]);
@@ -178,7 +201,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn refusal_during_an_oversized_message_keeps_that_whole_message() {
+    fn given_a_successful_batch_when_a_later_slice_is_refused_then_only_the_first_batch_is_compacted() {
         let messages = [Msg::user("short"), Msg::user("é".repeat(140)), Msg::user("recent")];
         let plan = CompactionPlan { keep_recent: 1, max_chars: 60, max_tokens: 512 };
         let mut calls = 0;
@@ -194,7 +217,32 @@ mod tests {
             }
         })
         .unwrap();
-        assert_eq!(result, CompactionOutcome::Compacted { summary: "summary 1".into(), folded: 1 });
+        assert_eq!(
+            result,
+            CompactionOutcome::PartiallyCompacted {
+                summary: "summary 1".into(),
+                folded: 1,
+                remaining: 1,
+                reason: "length".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn given_a_small_context_window_when_planning_compaction_then_prompt_input_and_output_fit() {
+        let limits = ContextLimits {
+            learned_context_window: 2_000,
+            ..ContextLimits::for_model("http://localhost", "unknown-model")
+        };
+        let plan = CompactionPlan::from(&limits);
+        assert!(plan.max_chars > 0, "there is still room to summarize a message");
+        assert!(
+            (SUMMARY_PROMPT.len() + plan.max_chars).div_ceil(3)
+                + baudet_store::history::PER_TURN_OVERHEAD * 2
+                + plan.max_tokens as usize
+                <= 2_000,
+            "estimated input, framing, and reserved output must fit the known window"
+        );
     }
 
     #[test]

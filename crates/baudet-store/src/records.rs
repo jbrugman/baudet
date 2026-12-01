@@ -54,6 +54,7 @@ pub enum Record {
     Item(Item),
     Msg(Msg),
     CompactionCheckpoint(String),
+    CheckpointGeneration(u64),
     SessionDetail(SessionDetail),
 }
 
@@ -66,6 +67,8 @@ pub struct SessionDetail {
     pub prev_response_id: Option<String>,
     #[serde(default)]
     pub seq: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_generation: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -81,6 +84,7 @@ mod tests {
             model: None,
             prev_response_id: None,
             seq: 0,
+            checkpoint_generation: None,
             summary: None,
             project_id: None,
         };
@@ -95,6 +99,7 @@ mod tests {
             model: Some("gemma".into()),
             prev_response_id: Some("resp-9".into()),
             seq: 12,
+            checkpoint_generation: Some(2),
             summary: Some("samenvatting".into()),
             project_id: Some("p-1".into()),
         };
@@ -109,6 +114,7 @@ mod tests {
             serde_json::from_str(r#"{"type":"session_detail","payload":{"session_id":"s-x","seq":3}}"#).unwrap();
         let Record::SessionDetail(detail) = record else { panic!("verwacht een detail-regel") };
         assert_eq!(detail.seq, 3);
+        assert_eq!(detail.checkpoint_generation, None);
         assert_eq!(detail.summary, None);
         assert_eq!(detail.prev_response_id, None);
         assert_eq!(detail.project_id, None);

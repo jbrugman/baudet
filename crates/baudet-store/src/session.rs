@@ -13,6 +13,7 @@ pub struct Session {
     pub persisted_messages: usize,
     pub persisted_items_tail_id: Option<String>,
     pub summary: Option<String>,
+    pub(crate) checkpoint_generation: Option<u64>,
     pub project_id: Option<String>,
 }
 
@@ -28,6 +29,7 @@ impl Session {
             persisted_messages: 0,
             persisted_items_tail_id: None,
             summary: None,
+            checkpoint_generation: None,
             project_id: None,
         }
     }
