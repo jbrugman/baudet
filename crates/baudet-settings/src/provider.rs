@@ -380,7 +380,10 @@ mod tests {
         // When the listing is parsed
         let models = parse_listing(body).unwrap();
         // Then nothing is hidden, so a working chat model is never silently dropped
-        assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec!["chat", "gpt-whisper", "some-embeddings"]);
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            vec!["chat", "gpt-whisper", "some-embeddings"]
+        );
     }
 
     #[test]

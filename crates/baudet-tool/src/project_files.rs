@@ -467,7 +467,8 @@ mod tests {
     #[test]
     fn given_a_file_with_many_matches_when_searching_then_several_lines_are_reported() {
         let project = tempfile::tempdir().unwrap();
-        fs::write(project.path().join("lines.txt"), "needle\nfiller\nneedle\nfiller\nneedle\nfiller\nneedle\n").unwrap();
+        fs::write(project.path().join("lines.txt"), "needle\nfiller\nneedle\nfiller\nneedle\nfiller\nneedle\n")
+            .unwrap();
         let context = ToolContext::for_folder(project.path(), true, false, false);
 
         let result = ProjectFilesTool.execute(&json!({"query":"needle"}), &context).output;
