@@ -268,6 +268,7 @@ fn stop_releases_a_silent_stream_and_the_next_turn_uses_the_saved_connection() {
         assert_eq!(body["reasoning"]["summary"], "auto");
         assert_eq!(body["chat_template_kwargs"]["enable_thinking"], true);
         assert_eq!(body["temperature"], 0.3);
+        assert_eq!(body["max_output_tokens"], 321);
         assert!(body.get("top_p").is_none());
         start_stream(&mut socket, r#"{"type":"response.output_text.delta","delta":"partial answer"}"#);
         let disconnected = match socket.read(&mut [0]) {
@@ -297,6 +298,7 @@ fn stop_releases_a_silent_stream_and_the_next_turn_uses_the_saved_connection() {
         thinking_template: true,
         api_key: Some("first-test-key".into()),
         temperature: 0.3,
+        max_output_tokens: Some(321),
         ..Default::default()
     };
     file.write(&initial).unwrap();
@@ -317,6 +319,7 @@ fn stop_releases_a_silent_stream_and_the_next_turn_uses_the_saved_connection() {
         worker_loop(worker_state, Some(worker_root), commands, snapshots, Arc::default(), catalog, worker_settings);
     });
 
+    intents.send(Intent::Configure(None, Box::new(initial.clone()))).unwrap();
     intents.send(Intent::LoadSession(session.id)).unwrap();
     intents.send(Intent::Submit("first question".into(), None)).unwrap();
     wait_for_snapshot(&mut frames, |frame| frame.busy && frame.rows.iter().any(|row| row.body == "partial answer"));

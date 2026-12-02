@@ -1719,9 +1719,12 @@ mod geometry_tests {
         assert_eq!(positions.len(), 2);
         assert!(visible(&initial).is_empty());
         for pos in &positions {
-            assert!(initial.shapes.iter().any(|shape| matches!(&shape.shape,
-                egui::Shape::Rect(rect) if rect.fill == palette::BUTTON && rect.rect.contains(*pos)
-            )));
+            assert!(
+                !initial.shapes.iter().any(|shape| matches!(&shape.shape,
+                    egui::Shape::Rect(rect) if rect.fill == palette::BUTTON && rect.rect.contains(*pos)
+                )),
+                "Details has no button background"
+            );
         }
 
         let first_open = click(&app, positions[0]);
@@ -3413,9 +3416,11 @@ fn paint_row(ui: &mut egui::Ui, row: &Row, session: Option<&str>, wrap: bool) {
             progress_indicator(ui);
         }
         if row.collapsed {
-            egui::CollapsingHeader::new("Details")
+            let visuals = ui.visuals();
+            let details_color = visuals.text_color().lerp_to_gamma(visuals.hyperlink_color, 0.55);
+            egui::CollapsingHeader::new(egui::RichText::new("Details").color(details_color))
                 .id_salt(("row-details", session, &row.item_id))
-                .show_background(true)
+                .show_background(false)
                 .icon(panels::compact_chevron)
                 .show(ui, |ui| {
                     let output = (!row.body.is_empty()).then_some(row.body.as_str());
