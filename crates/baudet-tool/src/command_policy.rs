@@ -37,6 +37,10 @@ pub(crate) fn shell_decision<'a>(command: &str, pin: &'a str, ctx: &ToolContext,
         return ShellDecision::Allow;
     }
 
+    if cfg!(any(target_os = "macos", target_os = "linux")) && workspace && ctx.exec_granted && ctx.codex_mode {
+        return ShellDecision::Allow;
+    }
+
     let (_, literal) = shell_segments(command, true);
     let safe = safe_commands::is_safe(command);
     let family = command_signature::trusted_entry(command);
@@ -146,6 +150,55 @@ mod tests {
     use super::forbidden_reason;
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     use super::{shell_decision, ShellDecision, ToolContext};
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn given_codex_mode_with_execute_in_a_workspace_when_shell_syntax_is_complex_then_no_approval_is_needed() {
+        let context = ToolContext { exec_granted: true, codex_mode: true, ..Default::default() };
+        for command in [
+            r#"find crates -name "*.rs" | wc -l; find crates -name "*.rs" -exec wc -l {} + | tail -1"#,
+            r#"echo === LOC PER CRATE ===; for d in crates/*/; do printf "%-24s " "$d"; find "$d" -name "*.rs" -exec wc -l {} +; done"#,
+        ] {
+            assert!(matches!(shell_decision(command, "", &context, true), ShellDecision::Allow), "{command}");
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn given_codex_mode_when_execute_or_workspace_is_missing_then_approval_is_required() {
+        let command = r#"find crates -name "*.rs" | wc -l; find crates -name "*.rs" -exec wc -l {} + | tail -1"#;
+        let without_execute = ToolContext { codex_mode: true, ..Default::default() };
+        assert!(matches!(shell_decision(command, "", &without_execute, true), ShellDecision::Ask { .. }));
+        let with_execute = ToolContext { exec_granted: true, codex_mode: true, ..Default::default() };
+        assert!(matches!(shell_decision(command, "", &with_execute, false), ShellDecision::Ask { .. }));
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn given_read_auto_approval_when_research_uses_verified_pipelines_and_sed_print_ranges_then_no_approval_is_needed()
+    {
+        let context = ToolContext { read_granted: true, auto_approve_safe: true, ..Default::default() };
+        for command in [
+            r#"grep -rn "zenoStartDatum" tools/ | head; echo "=== verwerker test ==="; sed -n '100,150p' src/test/java/mhnl/externalorders/batch/verloning/sharepoint/service/ExportVerwerkerTest.java"#,
+            r#"sed -n '55,125p' tools/mock-verloning.py"#,
+        ] {
+            assert!(matches!(shell_decision(command, "", &context, true), ShellDecision::Allow), "{command}");
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn given_read_auto_approval_when_grep_uses_quoted_regex_alternation_then_no_approval_is_needed() {
+        let context = ToolContext { read_granted: true, auto_approve_safe: true, ..Default::default() };
+        for command in [
+            r#"grep -n "send\|Send\|keydown" crates/baudet-ui/src/app.rs | head -80"#,
+            r#"grep -rn 'SUMMARY_PROMPT\|const.*PROMPT' crates/baudet-app/src | head -30"#,
+        ] {
+            assert!(matches!(shell_decision(command, "", &context, true), ShellDecision::Allow), "{command}");
+        }
+        let unquoted = r#"grep -n send\|Send file"#;
+        assert!(matches!(shell_decision(unquoted, "", &context, true), ShellDecision::Ask { .. }));
+    }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]

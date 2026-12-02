@@ -62,12 +62,27 @@ Project permissions give the model a defined workspace for reading, editing, and
 }
 ```
 
-Select **Baudet** in the AI Chat agent picker. The desktop model is the default, and the model picker changes it for the current chat.
-To use the file tools, link the folder opened in IntelliJ to an active Baudet project and grant **Read**. 
-Grant **Write** to allow IntelliJ to review and approve proposed edits. Baudet works with saved files on disk.
-Each chat keeps its context in memory while the agent process runs. 
-Resource links are sent as references.
-Use `--acp --home <folder>` to select a separate Baudet data directory. The ACP integration currently uses Baudet’s file tools only and ignores MCP servers supplied by IntelliJ.
+Use `baudet-ui --acp` for editor configuration. It is the entry point shipped with the desktop app. The standalone `baudet-acp` binary remains a compatibility launcher for existing source builds.
+
+Select **Baudet** in the AI Chat agent picker.
+The desktop model is the default, and the model picker changes it for the current chat.
+Configure workspace access in the **Baudet desktop app**:
+
+1. In **Settings**, set **Tool mode** to **ask before writing** or **auto (write without asking)**.
+2. Open the project details in Baudet.
+   Link the same root folder you opened in IntelliJ to exactly one active Baudet project and grant **Read**.
+3. Grant **Write** to enable proposed file edits.
+   IntelliJ asks you to approve each edit in either tool mode.
+
+Open a new IDE chat after changing **Tool mode**.
+Baudet uses the workspace directory supplied by the editor.
+It can list, search and read saved project files without a folder attachment.
+If the editor provides a different workspace root, or access is disabled, chat is still available and project tools are unavailable.
+Baudet saves ACP chats using the desktop app’s chat storage. After closing the IDE agent, open the chat in the Baudet project sidebar to continue.
+Chats are assigned by the linked workspace folder, even when **Read** or tool mode is disabled. Chats without a unique linked project appear under **Unassigned**.
+Use `--acp --home <folder>` to use a separate Baudet data directory.
+To share settings, projects and chats, both ACP and the desktop app must use the same data directory.
+The ACP integration ignores MCP servers supplied by IntelliJ.
 See [JetBrains’ custom agent setup](https://www.jetbrains.com/help/ai-assistant/acp.html#add-a-custom-agent) for configuration details.
 
 ## Current state
@@ -213,6 +228,12 @@ project option is enabled.
 Enable this option only for projects whose instructions you trust. Baudet's
 folder permissions and tool approvals apply to any action the model requests.
 Claude and Codex runtime settings, hooks, and plugins are outside this feature.
+
+### Codex mode for trusted projects
+
+On macOS and Linux, enable **Codex mode** in a linked project's folder permissions after granting **Execute**. Shell commands then run in that project's sandbox without a prompt for each command. New and existing projects start with Codex mode off unless you enable it for that project. Linking a different folder or removing Execute revokes the grant.
+
+Parallel shell execution still requires the existing safe-read and auto-approval checks. Commands that can write run sequentially, including in Codex mode.
 
 ### Data directory
 

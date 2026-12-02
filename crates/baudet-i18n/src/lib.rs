@@ -203,6 +203,7 @@ pub enum Key {
     TipSendResponseId,
     TipMaxIterations,
     TipAutoApproveSafe,
+    TipCodexMode,
     StrategyRecent,
     StrategyRolling,
     StrategyStop,
@@ -233,6 +234,10 @@ pub enum Key {
     ApprovalDenied,
     ApprovalCancelled,
     AutoApproveSafe,
+    CodexMode,
+    CodexModeUnsupported,
+    CodexModeNeedsExecute,
+    WarningCodexMode,
     TranscriptWrap,
     TipTranscriptWrap,
     MaxParallelTurnsLabel,
@@ -374,6 +379,12 @@ pub enum Key {
     TipClearTrusted,
     TipClearAlways,
     TrustedDropped,
+    TrustedFamilyPreview,
+    TrustedDuplicateLine,
+    TrustedRejectedLine,
+    TrustedInvalidShell,
+    TrustedUnsupportedFamily,
+    TrustedInvalidArguments,
     McpManagerTitle,
     McpServersLabel,
     McpServersHint,
@@ -657,6 +668,15 @@ fn en(k: Key) -> &'static str {
         Key::ApprovalDenied => r"denied",
         Key::ApprovalCancelled => r"cancelled",
         Key::AutoApproveSafe => r"Auto-approve safe read-only commands",
+        Key::CodexMode => r"Codex mode",
+        Key::CodexModeUnsupported => r"Codex mode is available on macOS and Linux.",
+        Key::CodexModeNeedsExecute => r"Enable Execute for this project to use Codex mode.",
+        Key::WarningCodexMode => {
+            r"WARNING: no approval prompt per command. Use only in trusted projects. Project permissions and the workspace sandbox remain; recursive root removal stays blocked."
+        }
+        Key::TipCodexMode => {
+            r"WARNING: disables the approval prompt for every shell command. Use only in trusted projects. Project permissions and the workspace sandbox remain enforced, and recursive removal of the filesystem root stays blocked."
+        }
         Key::TranscriptWrap => r"wrap long lines in the transcript",
         Key::TipTranscriptWrap => {
             r"On: a line longer than the pane folds to fit. Off: the line stays whole and a horizontal scrollbar appears, which suits diffs and long paths."
@@ -877,6 +897,12 @@ By dropping cloud-first assumptions and putting real telemetry on screen, Baudet
         Key::TipClearTrusted => r"Remove every trusted command family.",
         Key::TipClearAlways => r"Remove every always-allow pin, so every command asks again.",
         Key::TrustedDropped => r"Trusted list applied; {0} line(s) dropped as naming no safe family",
+        Key::TrustedFamilyPreview => r"Line {0}: {1} → trust {2}",
+        Key::TrustedDuplicateLine => r"Line {0}: {1} — {2} is already listed above.",
+        Key::TrustedRejectedLine => r"Line {0}: {1} — skipped. {2}",
+        Key::TrustedInvalidShell => r"Unsupported or incomplete shell syntax.",
+        Key::TrustedUnsupportedFamily => r"The command family is not eligible for trust.",
+        Key::TrustedInvalidArguments => r"Required arguments are missing or an argument is unsafe for this family.",
         Key::McpManagerTitle => r"MCP servers (stdio)",
         Key::McpServersLabel => r"servers (one JSON object per line)",
         Key::McpServersHint => {
@@ -1133,6 +1159,15 @@ fn nl(k: Key) -> &'static str {
         Key::ApprovalDenied => r"geweiger",
         Key::ApprovalCancelled => r"geannuleerd",
         Key::AutoApproveSafe => r"Veilige alleen-lezen commando's automatisch goedkeuren",
+        Key::CodexMode => r"Codex-modus",
+        Key::CodexModeUnsupported => r"Codex-modus is beschikbaar op macOS en Linux.",
+        Key::CodexModeNeedsExecute => r"Geef dit project Execute-rechten om Codex-modus te gebruiken.",
+        Key::WarningCodexMode => {
+            r"WAARSCHUWING: geen prompt per commando. Gebruik alleen in vertrouwde projecten. Projectrechten en de workspace-sandbox blijven; recursieve verwijdering van de systeemwortel blijft geblokkeerd."
+        }
+        Key::TipCodexMode => {
+            r"WAARSCHUWING: dit schakelt de prompt voor elk shell-commando uit. Gebruik dit alleen in vertrouwde projecten. Projectrechten en de workspace-sandbox blijven gelden; recursieve verwijdering van de systeemwortel blijft geblokkeerd."
+        }
         Key::TranscriptWrap => r"lange regels in het transcript afbreken",
         Key::TipTranscriptWrap => {
             r"Aan: een regel breder dan het paneel vouwt zich. Uit: de regel blijft heel en er verschijnt een horizontale scrollbalk, handig voor diffs en lange paden."
@@ -1359,6 +1394,12 @@ Door cloud-first aannames los te laten en echte telemetrie in beeld te brengen, 
         Key::TrustedDropped => {
             r"Vertrouwde lijst toegepast; {0} regel(s) verwijderd omdat ze geen veilige familie noemen"
         }
+        Key::TrustedFamilyPreview => r"Regel {0}: {1} → vertrouw {2}",
+        Key::TrustedDuplicateLine => r"Regel {0}: {1} — {2} staat al hierboven.",
+        Key::TrustedRejectedLine => r"Regel {0}: {1} — wordt overgeslagen. {2}",
+        Key::TrustedInvalidShell => r"Niet-ondersteunde of onvolledige shellsyntaxis.",
+        Key::TrustedUnsupportedFamily => r"Deze commandofamilie kan niet worden vertrouwd.",
+        Key::TrustedInvalidArguments => r"Vereiste argumenten ontbreken of een argument is onveilig voor deze familie.",
         Key::McpManagerTitle => r"MCP-servers (stdio)",
         Key::McpServersLabel => r"servers (één JSON-object per regel)",
         Key::McpServersHint => {
@@ -1619,6 +1660,15 @@ fn fr(k: Key) -> &'static str {
         Key::ApprovalDenied => r"refusé",
         Key::ApprovalCancelled => r"annulé",
         Key::AutoApproveSafe => r"Approuver automatiquement les commandes en lecture seule sûres",
+        Key::CodexMode => r"Mode Codex",
+        Key::CodexModeUnsupported => r"Le mode Codex est disponible sur macOS et Linux.",
+        Key::CodexModeNeedsExecute => r"Accordez le droit Exécuter à ce projet pour utiliser le mode Codex.",
+        Key::WarningCodexMode => {
+            r"AVERTISSEMENT : aucune demande par commande. À utiliser uniquement dans des projets de confiance. Les permissions du projet et la sandbox workspace restent ; la suppression récursive de la racine reste bloquée."
+        }
+        Key::TipCodexMode => {
+            r"AVERTISSEMENT : désactive la demande d'approbation pour chaque commande shell. À utiliser uniquement dans des projets de confiance. Les permissions du projet et la sandbox workspace restent appliquées, et la suppression récursive de la racine du système reste bloquée."
+        }
         Key::TranscriptWrap => r"retourner les lignes longues dans le transcript",
         Key::TipTranscriptWrap => {
             r"Activé : une ligne plus large que le panneau se replie. Désactivé : la ligne reste entière et une barre de défilement horizontale apparaît, adaptée aux diffs et aux chemins longs."
@@ -1846,6 +1896,14 @@ En abandonnant les réflexes cloud-first et en affichant une télémétrie réel
         Key::TipClearAlways => r"Supprimer tous les épinglages toujours autorisés, pour que chaque commande redemande.",
         Key::TrustedDropped => {
             r"Liste fiable appliquée ; {0} ligne(s) écartée(s) car elles ne nomment aucune famille sûre"
+        }
+        Key::TrustedFamilyPreview => r"Ligne {0} : {1} → autoriser {2}",
+        Key::TrustedDuplicateLine => r"Ligne {0} : {1} — {2} figure déjà ci-dessus.",
+        Key::TrustedRejectedLine => r"Ligne {0} : {1} — ignorée. {2}",
+        Key::TrustedInvalidShell => r"Syntaxe shell incomplète ou non prise en charge.",
+        Key::TrustedUnsupportedFamily => r"Cette famille de commandes ne peut pas être autorisée.",
+        Key::TrustedInvalidArguments => {
+            r"Des arguments requis manquent ou un argument est dangereux pour cette famille."
         }
         Key::McpManagerTitle => r"Serveurs MCP (stdio)",
         Key::McpServersLabel => r"serveurs (un objet JSON par ligne)",
@@ -2113,6 +2171,17 @@ fn de(k: Key) -> &'static str {
         Key::ApprovalDenied => r"abgelehnt",
         Key::ApprovalCancelled => r"abgebrochen",
         Key::AutoApproveSafe => r"Sichere schreibgeschützte Befehle automatisch genehmigen",
+        Key::CodexMode => r"Codex-Modus",
+        Key::CodexModeUnsupported => r"Der Codex-Modus ist unter macOS und Linux verfügbar.",
+        Key::CodexModeNeedsExecute => {
+            r"Erteilen Sie diesem Projekt die Berechtigung Ausführen, um den Codex-Modus zu verwenden."
+        }
+        Key::WarningCodexMode => {
+            r"WARNUNG: keine Aufforderung pro Befehl. Nur in vertrauenswürdigen Projekten verwenden. Projektrechte und Workspace-Sandbox bleiben; rekursives Löschen des Wurzelverzeichnisses bleibt blockiert."
+        }
+        Key::TipCodexMode => {
+            r"WARNUNG: Deaktiviert die Freigabeaufforderung für jeden Shell-Befehl. Nur in vertrauenswürdigen Projekten verwenden. Projektrechte und der Workspace-Sandbox bleiben wirksam; rekursives Löschen des Dateisystemwurzels bleibt blockiert."
+        }
         Key::TranscriptWrap => r"Lange Zeilen im Transkript umbrechen",
         Key::TipTranscriptWrap => {
             r"Ein: eine Zeile, die breiter als der Bereich ist, wird umgebrochen. Aus: die Zeile bleibt ganz und ein horizontaler Scrollbalken erscheint, passend für Diffs und lange Pfade."
@@ -2340,6 +2409,14 @@ Indem Baudet Cloud-first-Annahmen ablegt und echte Telemetrie anzeigt, können d
         Key::TipClearAlways => r"Alle Immer-erlauben-Pins entfernen, damit jeder Befehl erneut fragt.",
         Key::TrustedDropped => {
             r"Vertrauensliste angewendet; {0} Zeile(n) verworfen, weil sie keine sichere Familie nennen"
+        }
+        Key::TrustedFamilyPreview => r"Zeile {0}: {1} → {2} vertrauen",
+        Key::TrustedDuplicateLine => r"Zeile {0}: {1} — {2} steht bereits weiter oben.",
+        Key::TrustedRejectedLine => r"Zeile {0}: {1} — übersprungen. {2}",
+        Key::TrustedInvalidShell => r"Nicht unterstützte oder unvollständige Shellsyntax.",
+        Key::TrustedUnsupportedFamily => r"Dieser Befehlsfamilie kann nicht vertraut werden.",
+        Key::TrustedInvalidArguments => {
+            r"Erforderliche Argumente fehlen oder ein Argument ist für diese Familie unsicher."
         }
         Key::McpManagerTitle => r"MCP-Server (stdio)",
         Key::McpServersLabel => r"Server (ein JSON-Objekt pro Zeile)",

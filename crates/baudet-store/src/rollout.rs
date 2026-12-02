@@ -65,6 +65,7 @@ impl Rollout {
         if read_meta(&original)?.is_none_or(|meta| meta.session_id != id) {
             return Err(Error::new(ErrorKind::InvalidData, "conversation metadata does not match its ID"));
         }
+        Self::require_acp_closed(root, id)?;
         let staging = day.join(format!(".{id}.deleting"));
         fs::create_dir(&staging)?;
         if let Err(error) = fs::rename(&original, staging.join("rollout")) {
@@ -72,6 +73,40 @@ impl Rollout {
             return Err(error);
         }
         Ok(Some(StagedRolloutDeletion { original, staging }))
+    }
+
+    pub fn hold_for_acp(root: &Path, session_id: &str) -> std::io::Result<fs::File> {
+        let dir = session_dir(root, session_id);
+        fs::create_dir_all(root.join(sessions_root(session_id)))?;
+        fs::create_dir(&dir)?;
+        let path = dir.join("acp.lock");
+        let file = fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path).inspect_err(|_| {
+            let _ = fs::remove_dir(&dir);
+        })?;
+        if let Err(error) = file.lock() {
+            drop(file);
+            let _ = fs::remove_file(path);
+            let _ = fs::remove_dir(dir);
+            return Err(error);
+        }
+        Ok(file)
+    }
+
+    pub fn require_acp_closed(root: &Path, session_id: &str) -> std::io::Result<()> {
+        let path = session_dir(root, session_id).join("acp.lock");
+        let file = match fs::OpenOptions::new().read(true).write(true).open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        match file.try_lock() {
+            Ok(()) => Ok(()),
+            Err(std::fs::TryLockError::WouldBlock) => Err(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "This chat is open in the IDE. Close the IDE agent before opening it in Baudet.",
+            )),
+            Err(std::fs::TryLockError::Error(error)) => Err(error),
+        }
     }
 
     pub fn create(root: &Path, meta: &SessionMeta) -> Result<Rollout, std::io::Error> {

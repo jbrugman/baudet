@@ -528,6 +528,13 @@ mod tests {
     }
 
     #[test]
+    fn given_old_global_codex_mode_when_settings_are_loaded_then_the_global_setting_is_ignored() {
+        let legacy = serde_json::from_str::<Settings>(r#"{"codex_mode":true}"#).unwrap();
+        assert_eq!(legacy, Settings::default());
+        assert!(!serde_json::to_string(&legacy).unwrap().contains("codex_mode"));
+    }
+
+    #[test]
     fn een_ledige_systeemprompt_is_afwezigheid_en_geen_vergeten_tekst() {
         let default = Settings::default();
         assert!(default.system_prompt.is_empty(), "de default wijst niet af");

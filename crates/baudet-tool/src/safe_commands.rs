@@ -251,32 +251,116 @@ pub(crate) fn is_safe_read_sequence(command: &str) -> bool {
     if command.chars().any(|ch| ch.is_control() && ch != '\t' || ch.is_whitespace() && !matches!(ch, ' ' | '\t')) {
         return false;
     }
-    // Quoted find patterns can contain a literal backslash before a star. Keep
-    // escaped quotes and other escapes out of the top-level splitter.
-    if command.match_indices('\\').any(|(index, _)| !command[index + 1..].starts_with('*')) {
+    if !has_only_read_escapes(command) {
         return false;
     }
     let Some((segments, operators)) = split_top_level(command) else { return false };
     !operators.iter().any(|op| op == "&") && segments.iter().all(|segment| is_safe_read_segment(segment))
 }
 
+// The top-level splitter does not interpret backslashes. Permit only escapes
+// that cannot change its quote or operator boundaries.
+fn has_only_read_escapes(command: &str) -> bool {
+    let mut quote = None;
+    let mut chars = command.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match (quote, ch) {
+            (Some(current), ch) if current == ch => quote = None,
+            (None, '\'' | '"') => quote = Some(ch),
+            (_, '\\') if chars.peek() == Some(&'*') => {}
+            (Some(_), '\\') if chars.peek() == Some(&'|') => {}
+            (_, '\\') => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
 fn is_safe_read_segment(segment: &str) -> bool {
-    let literal = segment.strip_suffix("2>/dev/null").filter(|prefix| prefix.ends_with([' ', '\t'])).unwrap_or(segment);
+    let (literal, trailing_stderr_suppression) = segment
+        .strip_suffix("2>/dev/null")
+        .and_then(|prefix| prefix.ends_with([' ', '\t']).then_some(prefix))
+        .map_or((segment, false), |prefix| (prefix, true));
     let Some(tokens) = shlex::split(literal) else { return false };
     let Some((program, args)) = tokens.split_first() else { return false };
     if has_unsafe_outside_quotes(literal, &UNSAFE_CHARS) {
         let grep_meta = UNSAFE_CHARS.map(|ch| if ch == '*' { '[' } else { ch });
         if program != "grep"
             || has_unsafe_outside_quotes(literal, &grep_meta)
+            || !args.iter().any(|arg| arg.contains('*'))
             || !args.iter().filter(|arg| arg.contains('*')).all(|arg| safe_grep_glob(arg))
         {
             return false;
         }
     }
+    if args.iter().any(|arg| has_numbered_redirection_syntax(arg)) {
+        return false;
+    }
     // Only utilities whose supported arguments are read-only or explicitly
     // screened below qualify for automatic approval of shell sequences.
-    matches!(program.as_str(), "ls" | "pwd" | "cat" | "head" | "tail" | "wc" | "grep" | "rg" | "find" | "echo")
-        && !args.iter().any(|arg| carries_write_or_exec_flag(program, arg))
+    if !matches!(
+        program.as_str(),
+        "ls" | "pwd" | "cat" | "head" | "tail" | "wc" | "grep" | "rg" | "find" | "echo" | "sed"
+    ) || args.iter().any(|arg| carries_write_or_exec_flag(program, arg))
+    {
+        return false;
+    }
+    program != "sed" || (!trailing_stderr_suppression && is_safe_read_sed(args))
+}
+
+fn has_numbered_redirection_syntax(token: &str) -> bool {
+    let mut chars = token.chars().peekable();
+    let mut saw_digits = false;
+    while let Some(ch) = chars.peek().copied() {
+        if ch.is_ascii_digit() {
+            saw_digits = true;
+            chars.next();
+        } else {
+            break;
+        }
+    }
+    matches!(chars.peek(), Some('<' | '>')) && saw_digits
+}
+
+fn is_safe_read_sed(args: &[String]) -> bool {
+    let mut args = args.iter().map(String::as_str).peekable();
+    let mut quiet = false;
+    let mut has_expression = false;
+    while let Some(arg) = args.peek().copied() {
+        let expression = match arg {
+            "-n" => {
+                quiet = true;
+                args.next();
+                continue;
+            }
+            "-e" | "--expression" => {
+                args.next();
+                args.next()
+            }
+            _ if arg.starts_with("--expression=") => args.next().and_then(|arg| arg.strip_prefix("--expression=")),
+            _ if !arg.starts_with('-') && !has_expression => {
+                let script = args.next();
+                if !script.is_some_and(is_print_expression) {
+                    return false;
+                }
+                has_expression = true;
+                break;
+            }
+            _ => break,
+        };
+        if !expression.is_some_and(is_print_expression) {
+            return false;
+        }
+        has_expression = true;
+    }
+    quiet && has_expression && args.all(|arg| arg == "-" || !arg.starts_with('-'))
+}
+
+fn is_print_expression(script: &str) -> bool {
+    let Some(addresses) = script.strip_suffix('p') else { return false };
+    let line = |address: &str| !address.is_empty() && address.bytes().all(|byte| byte.is_ascii_digit());
+    addresses.is_empty()
+        || addresses.split_once(',').map_or_else(|| line(addresses), |(start, end)| line(start) && line(end))
 }
 
 fn safe_grep_glob(arg: &str) -> bool {
@@ -305,34 +389,31 @@ fn is_family_trusted_program(program: &str) -> bool {
     program.strip_prefix("./").is_some_and(|name| !name.contains('/') && is_build_wrapper(name))
 }
 
-fn single_family_key(segment: &str) -> Option<String> {
-    if segment.trim().is_empty() {
-        return None;
-    }
+fn single_family_key(segment: &str) -> Result<String, TrustedEntryError> {
     let tokens: Vec<&str> = segment.split_whitespace().collect();
-    let program = tokens[0];
+    let program = *tokens.first().ok_or(TrustedEntryError::ShellSyntax)?;
     if !is_family_trusted_program(program) || is_blocked_program(program) {
-        return None;
+        return Err(TrustedEntryError::UnsupportedFamily);
     }
     if program == "git" {
-        let subcommand = *tokens.get(1)?;
+        let subcommand = *tokens.get(1).ok_or(TrustedEntryError::Arguments)?;
         if git_unsafe_trust_subcommands().contains(&subcommand) {
-            return None;
+            return Err(TrustedEntryError::Arguments);
         }
         let escapes = tokens.iter().any(|token| {
             let bare = strip_quotes(token);
             git_escape_flags().iter().any(|flag| bare.starts_with(flag))
         });
-        return if escapes { None } else { Some(format!("git {subcommand}")) };
+        return if escapes { Err(TrustedEntryError::Arguments) } else { Ok(format!("git {subcommand}")) };
     }
     let args: Vec<String> = tokens[1..].iter().map(|t| t.to_string()).collect();
     if tokens[1..].iter().any(|t| carries_write_or_exec_flag(program, t)) {
-        return None;
+        return Err(TrustedEntryError::Arguments);
     }
     if writes_to_positional_output(program, &args) {
-        return None;
+        return Err(TrustedEntryError::Arguments);
     }
-    Some(program.to_string())
+    Ok(program.to_string())
 }
 
 fn split_top_level(s: &str) -> Option<(Vec<String>, Vec<String>)> {
@@ -397,20 +478,31 @@ fn split_top_level(s: &str) -> Option<(Vec<String>, Vec<String>)> {
 }
 
 pub fn trusted_key(command: &str) -> Option<String> {
+    inspect_trusted_entry(command).ok()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrustedEntryError {
+    ShellSyntax,
+    UnsupportedFamily,
+    Arguments,
+}
+
+pub fn inspect_trusted_entry(command: &str) -> Result<String, TrustedEntryError> {
     let canonical = fold_spaces(command);
     if canonical.is_empty() {
-        return None;
+        return Err(TrustedEntryError::ShellSyntax);
     }
     if has_unsafe_outside_quotes(&canonical, &NON_SEGMENT_UNSAFE) {
-        return None;
+        return Err(TrustedEntryError::ShellSyntax);
     }
-    let (segments, operators) = split_top_level(&canonical)?;
+    let (segments, operators) = split_top_level(&canonical).ok_or(TrustedEntryError::ShellSyntax)?;
     let mut keys = Vec::with_capacity(segments.len());
     for segment in &segments {
         keys.push(single_family_key(segment)?);
     }
     if keys.len() == 1 {
-        return Some(keys.into_iter().next().unwrap());
+        return Ok(keys.remove(0));
     }
     let mut joined = keys[0].clone();
     for (i, op) in operators.iter().enumerate() {
@@ -419,7 +511,7 @@ pub fn trusted_key(command: &str) -> Option<String> {
         joined.push(' ');
         joined.push_str(&keys[i + 1]);
     }
-    Some(joined)
+    Ok(joined)
 }
 
 pub(crate) fn fold_spaces(command: &str) -> String {
@@ -479,6 +571,40 @@ mod tests {
         assert!(!is_safe("./ls -la"));
         assert!(!is_safe("/bin/cat notes.txt"));
         assert!(!is_safe("subdir/cat notes.txt"));
+    }
+
+    #[test]
+    fn given_research_commands_when_every_top_level_segment_is_static_and_read_only_then_the_sequence_is_allowed() {
+        for command in [
+            r#"grep -rn "zenoStartDatum" tools/ | head; echo "=== verwerker test ==="; sed -n '100,150p' src/test/java/mhnl/externalorders/batch/verloning/sharepoint/service/ExportVerwerkerTest.java"#,
+            r#"sed -n '55,125p' tools/mock-verloning.py"#,
+        ] {
+            assert!(is_safe_read_sequence(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn given_sed_print_expressions_when_they_are_passed_with_expression_flags_then_the_sequence_is_allowed() {
+        for command in ["sed -n -e '1,10p' file", "sed -n --expression '1p' --expression='3,4p' file"] {
+            assert!(is_safe_read_sequence(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn given_sed_invocations_that_can_modify_files_or_run_commands_then_read_auto_approval_is_refused() {
+        for command in [
+            "sed -i 's/a/b/' file",
+            "sed -n '1p' file 2>/dev/null",
+            "sed -e 'p' file",
+            "sed 'p' file",
+            "sed -n '100,150p;w output.txt' file",
+            "sed -n '1e id' file",
+            "sed -n -e '1p' -e 'w output.txt' file",
+            "sed -n --expression='1e id' file",
+            "sed -n '1p' file -i",
+        ] {
+            assert!(!is_safe_read_sequence(command), "{command}");
+        }
     }
 
     #[test]

@@ -77,6 +77,8 @@ pub struct PermissionState {
 #[derive(Debug, Clone)]
 pub struct SidebarModel {
     catalog: Catalog,
+    next_catalog_refresh: std::time::Instant,
+    catalog_refresh_error: Option<String>,
     selection: Option<Selection>,
     pub ask_name: Option<NameAsk>,
     pub name_entry: String,
@@ -85,9 +87,20 @@ pub struct SidebarModel {
 }
 
 impl SidebarModel {
+    pub fn refresh_catalog(&mut self) -> Option<&str> {
+        let now = std::time::Instant::now();
+        if now >= self.next_catalog_refresh {
+            self.next_catalog_refresh = now + std::time::Duration::from_secs(1);
+            self.catalog_refresh_error = self.catalog.refresh().err().map(|error| error.to_string());
+        }
+        self.catalog_refresh_error.as_deref()
+    }
+
     pub fn new(catalog: Catalog) -> SidebarModel {
         SidebarModel {
             catalog,
+            next_catalog_refresh: std::time::Instant::now(),
+            catalog_refresh_error: None,
             selection: None,
             ask_name: None,
             name_entry: String::new(),

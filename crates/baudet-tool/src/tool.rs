@@ -92,6 +92,7 @@ pub struct ToolContext {
     pub approve_shell: Option<ShellApproval>,
     pub auto_allow_provider: Box<dyn Fn() -> Vec<String> + Send>,
     pub auto_approve_safe: bool,
+    pub codex_mode: bool,
     pub trusted_commands_provider: Box<dyn Fn() -> Vec<String> + Send>,
 }
 
@@ -103,6 +104,7 @@ impl std::fmt::Debug for ToolContext {
             .field("write_granted", &self.write_granted)
             .field("exec_granted", &self.exec_granted)
             .field("auto_approve_safe", &self.auto_approve_safe)
+            .field("codex_mode", &self.codex_mode)
             .finish_non_exhaustive()
     }
 }
@@ -120,6 +122,7 @@ impl Default for ToolContext {
             approve_shell: None,
             auto_allow_provider: Box::new(Vec::new),
             auto_approve_safe: false,
+            codex_mode: false,
             trusted_commands_provider: Box::new(Vec::new),
         }
     }
@@ -328,6 +331,7 @@ mod tests {
         assert!(ctx.root.is_none());
         assert!(!ctx.read_granted && !ctx.write_granted && !ctx.exec_granted);
         assert!(!ctx.auto_approve_safe);
+        assert!(!ctx.codex_mode);
         assert!(!(ctx.approve)("a.txt", "diff"));
         assert!(!(ctx.approve_command)("rm -rf build", "/tmp", 30, ""));
         assert!(ctx.auto_allow().is_empty());

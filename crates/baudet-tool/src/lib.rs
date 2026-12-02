@@ -14,6 +14,7 @@ pub mod git_tool;
 pub mod mcp;
 pub mod patch;
 pub mod process_runner;
+pub mod project_files;
 pub mod read_file;
 pub mod safe_commands;
 pub mod tool;

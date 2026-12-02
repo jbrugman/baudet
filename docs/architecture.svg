@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1240" height="775" viewBox="0 0 1240 775" role="img" aria-labelledby="title description">
   <title id="title">Baudet system architecture</title>
-  <desc id="description">Baudet is a Rust desktop app with nine crates. The egui interface uses the application layer, which owns conversation state and turn orchestration and uses the project, tool and backend crates. The project layer discovers scoped file guidance. The tool layer handles retry and repetition checks, file edits and sandboxed shell execution. Settings store context windows reported by model endpoints. The backend connects to an OpenAI-compatible model endpoint, and the tool crate can connect to configured MCP servers outside the app. Arrows show selected dependencies and external connections. The diagram does not show execution order.</desc>
+  <desc id="description">Baudet is a Rust desktop app with nine crates. An editor such as JetBrains AI Chat launches baudet-ui with --acp and connects over standard input and output to the ACP server in baudet-app. The egui interface also uses the application layer, which owns conversation state and turn orchestration and uses the project, tool and backend crates. The project layer discovers scoped file guidance. The tool layer handles retry and repetition checks, file edits and sandboxed shell execution. Settings store context windows reported by model endpoints. The backend connects to an OpenAI-compatible model endpoint, and the tool crate can connect to configured MCP servers outside the app. Arrows show selected dependencies and external connections. The diagram does not show execution order.</desc>
   <defs>
     <marker id="dependency" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
       <path d="M0 0L10 5L0 10Z" fill="#52647d"/>
@@ -24,25 +24,25 @@
 
   <rect width="1240" height="775" fill="#f7f9fc"/>
   <text x="28" y="51" class="title">Baudet architecture</text>
-  <text x="28" y="78" class="body">Desktop components, responsibilities and system boundaries</text>
+  <text x="28" y="78" class="body">Desktop and editor entry points, responsibilities and system boundaries</text>
 
   <rect x="28" y="105" width="924" height="601" rx="18" fill="#eef3f9" stroke="#a7b8ce" stroke-width="1.5"/>
   <text x="52" y="139" class="section">Baudet desktop app</text>
   <text x="928" y="139" text-anchor="end" class="body">Rust workspace · egui</text>
-  <text x="1000" y="139" class="section">External services</text>
+  <text x="1000" y="139" class="section">External connections</text>
 
   <g id="application">
     <rect x="52" y="160" width="876" height="76" rx="10" class="card"/>
     <text x="70" y="189" class="name">baudet-ui</text>
-    <text x="70" y="213" class="body">Desktop interface</text>
+    <text x="70" y="213" class="body">Desktop interface and --acp entry</text>
     <text x="340" y="189" class="body">Chat, project navigation, settings and approvals</text>
-    <text x="340" y="213" class="body">Background worker connects the interface to the application</text>
+    <text x="340" y="213" class="body">egui worker or ACP launch connects to the application</text>
 
     <path d="M490 236V266" class="dependency"/>
 
     <rect x="52" y="268" width="876" height="76" rx="10" fill="#e0ebf9" stroke="#9eb5d1"/>
     <text x="70" y="297" class="name">baudet-app</text>
-    <text x="70" y="321" class="body">Conversation state and orchestration</text>
+    <text x="70" y="321" class="body">Conversation runtime and ACP server</text>
     <text x="340" y="297" class="body">Session lifecycle, context management and compaction</text>
     <text x="340" y="321" class="body">Runs model and tool turns and reduces events into chat state</text>
   </g>
@@ -69,6 +69,13 @@
   </g>
 
   <g id="external-services">
+    <path d="M1000 306H930" class="external"/>
+    <text x="965" y="295" text-anchor="middle" class="label">ACP</text>
+    <rect x="1000" y="268" width="212" height="76" rx="10" fill="#edf6f5" stroke="#8db0b2"/>
+    <text x="1017" y="294" class="name">Editor / ACP host</text>
+    <text x="1017" y="316" class="body">e.g. JetBrains AI Chat</text>
+    <text x="1017" y="334" class="body">Launches baudet-ui --acp</text>
+
     <path d="M928 431H998" class="external"/>
     <path d="M490 478V533H998" class="external"/>
     <text x="745" y="521" text-anchor="middle" class="label">MCP connection</text>

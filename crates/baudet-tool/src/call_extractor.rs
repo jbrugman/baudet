@@ -97,7 +97,7 @@ pub fn protocol_for(enabled: &[&str], extra: &[ExtraTool], git_writes: bool) -> 
     let can_run = enabled.contains(&"run_command");
     let can_git = enabled.contains(&"git");
     let mut advertised: Vec<&str> = Vec::new();
-    for name in ["read_file", "edit_file", "run_command", "git"] {
+    for name in ["read_file", "project_files", "edit_file", "run_command", "git"] {
         if enabled.contains(&name) {
             advertised.push(name);
         }
@@ -121,6 +121,10 @@ pub fn protocol_for(enabled: &[&str], extra: &[ExtraTool], git_writes: bool) -> 
         );
     }
 
+    if enabled.contains(&"project_files") {
+        out.push_str("The current IDE project is available without an attachment. Use project_files to discover paths or find text before reading a specific file:\n");
+        out.push_str("```baudet-tool\n{\"tool\":\"project_files\",\"arguments\":{\"directory\":\".\",\"query\":\"optional literal text\"}}\n```\nOmit query to list a directory.\n\n");
+    }
     if can_edit {
         out.push_str("Change a file by replacing text you saw in that read:\n");
         out.push_str("```baudet-tool\n{\"tool\": \"edit_file\", \"arguments\": {\"file\": \"relative/path\", \"edits\": [{\"old_text\": \"...\", \"new_text\": \"...\"}]}}\n```\n\n");

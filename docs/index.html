@@ -39,10 +39,10 @@
                 <figure class="card diagram">
                     <figcaption>
                         <h3>System architecture</h3>
-                        <p>The desktop app, its main Rust components, and its connections to the model server and MCP servers.</p>
+                        <p>Baudet’s Rust components and their connections to an ACP editor, the model server, and MCP servers.</p>
                     </figcaption>
                     <a href="architecture.svg" aria-label="Open the full-size system architecture diagram">
-                        <img src="architecture.svg" width="1240" height="775" loading="lazy" alt="Diagram of the app's UI, application, project, tool, and backend layers and their external connections">
+                        <img src="architecture.svg" width="1240" height="775" loading="lazy" alt="Baudet architecture showing the desktop UI, the editor's ACP connection to baudet-app, and connections to model and MCP servers">
                     </a>
                 </figure>
 
@@ -82,6 +82,35 @@
                 </div>
                 <p>To try the desktop interface without a running model server, use the prerecorded demo from a source checkout with the build prerequisites installed:</p>
                 <pre><code>cargo run --locked -p baudet-ui -- --demo</code></pre>
+            </section>
+
+            <section id="acp">
+                <h2>Use Baudet in your editor (ACP)</h2>
+                <p>Baudet runs inside JetBrains AI Chat and other editors that support custom Agent Client Protocol agents.</p>
+                <div class="card">
+                    <h3>Connect IntelliJ IDEA</h3>
+                    <p>Open <strong>Add Custom Agent</strong> in AI Chat and add Baudet to <code>~/.jetbrains/acp.json</code>. If the file already has other agents, add Baudet under the existing <code>agent_servers</code> object.</p>
+                    <pre><code>{
+  "default_mcp_settings": {},
+  "agent_servers": {
+    "Baudet": {
+      "command": "/Applications/Baudet.app/Contents/MacOS/baudet-ui",
+      "args": ["--acp"]
+    }
+  }
+}</code></pre>
+                    <p>This example uses the macOS app path. On Linux and Windows, use the absolute path to the installed executable. Select <strong>Baudet</strong> in AI Chat. The standalone <code>baudet-acp</code> executable remains available as a compatibility launcher for source builds.</p>
+                    <p><a href="https://www.jetbrains.com/help/ai-assistant/acp.html#add-a-custom-agent">JetBrains instructions for adding a custom agent</a></p>
+                </div>
+                <h3>Give Baudet access to the project</h3>
+                <ol>
+                    <li>In Baudet desktop <strong>Settings</strong>, set <strong>Tool mode</strong> to <strong>ask before writing</strong> or <strong>auto (write without asking)</strong>. Open a new IDE chat after changing this setting.</li>
+                    <li>Link the editor’s workspace root to exactly one active Baudet project. Grant <strong>Read</strong> to let Baudet browse, search and read saved project files without attaching the folder.</li>
+                    <li>Grant <strong>Write</strong> to let Baudet propose file edits. The editor asks you to approve each proposed edit.</li>
+                </ol>
+                <h3>Continue a chat in Baudet desktop</h3>
+                <p>Chats appear under the Baudet project linked to the editor’s workspace folder, or under <strong>Unassigned</strong> if there is no unique match. After closing the IDE agent, open the chat in the Baudet sidebar to continue.</p>
+                <p>ACP and the desktop app share settings, projects and chats when they use the same data directory. To give ACP a separate directory, launch with <code>--acp --home &lt;folder&gt;</code>. ACP ignores MCP servers supplied by the editor.</p>
             </section>
 
             <section id="project-sidebar">
@@ -201,6 +230,7 @@ After applying changes:
                 <li><a href="#why">Why Baudet?</a></li>
                 <li><a href="#architecture">Architecture diagrams</a></li>
                 <li><a href="#help">Quickstart</a></li>
+                <li><a href="#acp">Use Baudet in your editor (ACP)</a></li>
                 <li><a href="#project-sidebar">Project sidebar</a></li>
                 <li><a href="#config">Project configuration</a></li>
                 <li><a href="#git">Git</a></li>

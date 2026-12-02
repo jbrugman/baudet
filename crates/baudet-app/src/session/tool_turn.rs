@@ -15,6 +15,7 @@ use baudet_tool::{
     folder_boundary::{FolderBoundary, Resolved},
     git_tool::GitTool,
     mcp::McpServers,
+    project_files::ProjectFilesTool,
     read_file::ReadFileTool,
     tool::{Tool, ToolCall, ToolContext, ToolRegistry},
     tool_loop::{ItemSink, LoopOutcome, LoopRun, ToolLoop},
@@ -166,6 +167,9 @@ impl AppState {
         let mut tools: Vec<Box<dyn Tool + Send + Sync>> = Vec::new();
         if read {
             tools.push(Box::new(ReadFileTool));
+            if local_replay {
+                tools.push(Box::new(ProjectFilesTool));
+            }
             if full_tools {
                 tools.push(Box::new(git));
             }
@@ -196,7 +200,8 @@ impl AppState {
         }
         let registry = ToolRegistry::new(tools);
         let instructions = project.and_then(AgentInstructions::open);
-        let ctx = tool_context(run, root, read, write, exec);
+        let codex_mode = exec && project.is_some_and(Project::codex_mode_enabled);
+        let ctx = tool_context(run, root, read, write, exec, codex_mode);
         let choices = self.choices.lock().unwrap().clone();
         let backend = self.backend();
         let limits = Self::context_limits(&*backend, s, &choices);
@@ -368,6 +373,7 @@ fn tool_context(
     read: bool,
     write: bool,
     exec: bool,
+    codex_mode: bool,
 ) -> (ToolContext, Arc<AtomicBool>) {
     let mut ctx = root.map_or_else(ToolContext::default, |root| ToolContext::for_folder(root, read, write, exec));
     let s = run.settings;
@@ -440,6 +446,7 @@ fn tool_context(
         }
     });
     ctx.auto_approve_safe = s.auto_approve_safe_commands;
+    ctx.codex_mode = codex_mode;
     ctx.auto_allow_provider = Box::new(move || pinned.lock().unwrap().clone());
     let trusted = s.trusted_commands.clone();
     ctx.trusted_commands_provider = Box::new(move || trusted.clone());

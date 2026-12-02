@@ -904,6 +904,35 @@ fn command_rows(ui: &mut Ui, view: &mut SettingsView, commands: &mut Vec<Setting
         )
         .on_hover_text(Texts::get(Key::TrustedPrefixesHint));
     });
+    let mut families = std::collections::HashSet::new();
+    for (line, entry) in view.trusted_text.lines().enumerate() {
+        let entry = entry.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        let line = line + 1;
+        use baudet_tool::safe_commands::{inspect_trusted_entry, TrustedEntryError};
+        match inspect_trusted_entry(entry) {
+            Ok(family) => {
+                if !families.insert(family.clone()) {
+                    ui.label(Texts::fmt(Key::TrustedDuplicateLine, &[&line, &entry, &family]));
+                } else if family != entry {
+                    ui.label(Texts::fmt(Key::TrustedFamilyPreview, &[&line, &entry, &family]));
+                }
+            }
+            Err(error) => {
+                let reason = Texts::get(match error {
+                    TrustedEntryError::ShellSyntax => Key::TrustedInvalidShell,
+                    TrustedEntryError::UnsupportedFamily => Key::TrustedUnsupportedFamily,
+                    TrustedEntryError::Arguments => Key::TrustedInvalidArguments,
+                });
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    Texts::fmt(Key::TrustedRejectedLine, &[&line, &entry, &reason]),
+                );
+            }
+        }
+    }
     form_row_with_gap(ui, ROW_GAP, Texts::get(Key::AlwaysAllowLabel), |ui| {
         ui.add_enabled(
             false,
@@ -1186,6 +1215,40 @@ mod tests {
     };
     use baudet_settings::{ListingError, Model};
     use std::path::PathBuf;
+
+    #[test]
+    fn given_changed_duplicate_and_rejected_trusted_rules_when_rendered_then_the_outcomes_are_visible_before_apply() {
+        let ctx = egui::Context::default();
+        let mut view = SettingsView::new();
+        view.trusted_text = "grep -rn needle .\ngrep\ngrep needle > file".into();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 800.0))),
+            ..Default::default()
+        };
+        let mut commands = Vec::new();
+
+        let output = ctx.run_ui(input, |ui| command_rows(ui, &mut view, &mut commands));
+
+        let labels: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .collect();
+        let reason = Texts::get(Key::TrustedInvalidShell);
+        let expected = [
+            Texts::fmt(Key::TrustedFamilyPreview, &[&1, &"grep -rn needle .", &"grep"]),
+            Texts::fmt(Key::TrustedDuplicateLine, &[&2, &"grep", &"grep"]),
+            Texts::fmt(Key::TrustedRejectedLine, &[&3, &"grep needle > file", &reason]),
+        ];
+        for label in &expected {
+            assert!(labels.contains(&label.as_str()), "missing preview {label:?}: {labels:?}");
+        }
+        assert!(commands.is_empty());
+        output.drop_without_applying_deltas();
+    }
 
     #[test]
     fn given_either_theme_when_settings_actions_are_drawn_then_their_button_frames_have_a_gap() {
