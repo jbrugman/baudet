@@ -2194,6 +2194,31 @@ mod geometry_tests {
     }
 
     #[test]
+    fn given_stale_settings_when_saving_after_trusted_families_change_then_the_latest_families_are_preserved() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = baudet_settings::SettingsFile::at(folder.path().join("settings.json"));
+        let original = baudet_settings::Settings::default();
+        file.write(&original).unwrap();
+        let (commands, pending) = mpsc::channel();
+        let (report, events) = mpsc::channel();
+        let trusted = vec!["git diff".to_owned(), "mvn".to_owned()];
+
+        let enabled = !original.honesty_footer;
+        commands.send(SettingsCommand::ApplyTrusted(trusted.clone())).unwrap();
+        commands
+            .send(SettingsCommand::Save(Box::new(baudet_settings::Settings { honesty_footer: enabled, ..original })))
+            .unwrap();
+        drop(commands);
+        super::settings_worker_loop(pending, report, None, file.clone());
+
+        assert!(matches!(events.try_recv(), Ok(SettingsEvent::TrustedApplied { outcome: Ok(()), .. })));
+        assert!(matches!(events.try_recv(), Ok(SettingsEvent::Saved(Ok(())))));
+        let saved = file.read();
+        assert_eq!(saved.settings().trusted_commands, trusted);
+        assert_eq!(saved.settings().honesty_footer, enabled);
+    }
+
+    #[test]
     fn the_composer_footer_follows_the_setting() {
         let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
         let folder = tempfile::tempdir().unwrap();
@@ -3053,9 +3078,10 @@ fn settings_worker_loop(
             }
             SettingsCommand::Save(mut settings) => {
                 let current = file.read();
-                // MCP settings have dedicated commands on this worker. Preserve their latest values.
+                // Preserve the latest values written by dedicated settings commands.
                 settings.mcp_servers = current.settings().mcp_servers.clone();
                 settings.mcp_allow_servers = current.settings().mcp_allow_servers.clone();
+                settings.trusted_commands = current.settings().trusted_commands.clone();
                 settings.auto_allow_commands = current.settings().auto_allow_commands.clone();
                 settings.show_reasoning = current.settings().show_reasoning;
                 settings.appearance = current.settings().appearance;
@@ -3107,10 +3133,13 @@ fn settings_worker_loop(
                         }
                     }
                 }
-                mutate_and_save(&|settings| settings.trusted_commands = kept.clone(), afgevallen, &report);
+                mutate_and_save(&file, &|settings| settings.trusted_commands = kept.clone(), afgevallen, &report);
             }
-            SettingsCommand::ClearTrusted => mutate_and_save(&|settings| settings.trusted_commands.clear(), 0, &report),
+            SettingsCommand::ClearTrusted => {
+                mutate_and_save(&file, &|settings| settings.trusted_commands.clear(), 0, &report)
+            }
             SettingsCommand::AllowCommand(key) => mutate_and_save(
+                &file,
                 &|settings| {
                     if !settings.auto_allow_commands.contains(&key) {
                         settings.auto_allow_commands.push(key.clone());
@@ -3120,7 +3149,7 @@ fn settings_worker_loop(
                 &report,
             ),
             SettingsCommand::ClearAlways => {
-                mutate_and_save(&|settings| settings.auto_allow_commands.clear(), 0, &report)
+                mutate_and_save(&file, &|settings| settings.auto_allow_commands.clear(), 0, &report)
             }
         }
     }
@@ -3190,11 +3219,11 @@ fn update_mcp(command: SettingsCommand, report: &mpsc::Sender<SettingsEvent>) {
 }
 
 fn mutate_and_save(
+    file: &baudet_settings::SettingsFile,
     change: &dyn Fn(&mut baudet_settings::Settings),
     dropped: usize,
     report: &mpsc::Sender<SettingsEvent>,
 ) {
-    let file = baudet_settings::SettingsFile::default_location();
     let mut settings = file.read().settings().clone();
     change(&mut settings);
     let outcome = file.write(&settings);
