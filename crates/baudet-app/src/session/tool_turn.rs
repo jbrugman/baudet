@@ -15,6 +15,7 @@ use baudet_tool::{
     folder_boundary::{FolderBoundary, Resolved},
     git_tool::GitTool,
     mcp::McpServers,
+    project_files::ProjectFilesTool,
     read_file::ReadFileTool,
     tool::{Tool, ToolCall, ToolContext, ToolRegistry},
     tool_loop::{ItemSink, LoopOutcome, LoopRun, ToolLoop},
@@ -166,6 +167,9 @@ impl AppState {
         let mut tools: Vec<Box<dyn Tool + Send + Sync>> = Vec::new();
         if read {
             tools.push(Box::new(ReadFileTool));
+            if local_replay {
+                tools.push(Box::new(ProjectFilesTool));
+            }
             if full_tools {
                 tools.push(Box::new(git));
             }

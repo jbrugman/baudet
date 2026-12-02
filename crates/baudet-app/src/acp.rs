@@ -4,7 +4,7 @@ use crate::session::{
     tool_turn::{ObservedTurn, ToolTurn},
 };
 use crate::AppState;
-use baudet_core::{ApprovalDecision, ApprovalRequest, Item, ItemKind, ItemStatus, ThreadEvent};
+use baudet_core::{ApprovalDecision, ApprovalRequest, Item, ItemKind, ItemStatus, Msg, ThreadEvent};
 use baudet_projects::{Catalog, FolderPermission, Project};
 use baudet_settings::{
     config::{ContextStrategy, ToolMode},
@@ -68,6 +68,9 @@ struct Session {
     app: AppState,
     settings: Settings,
     cwd: PathBuf,
+    project_id: Option<String>,
+    storage_lock: Mutex<Option<std::fs::File>>,
+    registered: AtomicBool,
     models: Vec<Model>,
     model: Mutex<Option<String>>,
     turn: Mutex<Option<ActiveTurn>>,
@@ -99,8 +102,19 @@ impl Session {
                 models.insert(0, Model { id: id.clone(), label: None, context_window: None });
             }
         }
+        let project_id = Self::linked_project(&cwd).map(|project| project.id);
         app.set_request_choices(model.clone(), settings.reasoning.clone(), settings.max_output_tokens);
-        Ok(Self { app, settings, cwd, models, model: Mutex::new(model), turn: Mutex::new(None) })
+        Ok(Self {
+            app,
+            settings,
+            cwd,
+            project_id,
+            storage_lock: Mutex::new(None),
+            registered: AtomicBool::new(false),
+            models,
+            model: Mutex::new(model),
+            turn: Mutex::new(None),
+        })
     }
 
     fn cancel(&self) {
@@ -123,22 +137,56 @@ impl Session {
     }
 
     fn project(&self) -> Option<Project> {
-        if self.settings.tool_mode == ToolMode::Off {
-            return None;
-        }
-        let cwd = self.cwd.canonicalize().ok()?;
+        (self.settings.tool_mode != ToolMode::Off)
+            .then(|| Self::linked_project(&self.cwd))
+            .flatten()
+            .filter(|project| project.is_granted(FolderPermission::Read))
+    }
+
+    fn linked_project(cwd: &std::path::Path) -> Option<Project> {
+        let cwd = cwd.canonicalize().ok()?;
         let mut matches = Catalog::open_default().ok()?.list_projects().into_iter().filter(|project| {
             !project.archived
                 && project.folder_path.as_ref().and_then(|path| PathBuf::from(path).canonicalize().ok()).as_ref()
                     == Some(&cwd)
         });
         let mut project = matches.next()?;
-        if matches.next().is_some() || !project.is_granted(FolderPermission::Read) {
+        if matches.next().is_some() {
             return None;
         }
         // Use the canonical path validated against the IDE workspace.
         project.folder_path = Some(cwd.to_str()?.to_owned());
         Some(project)
+    }
+
+    fn initialize_storage(&self, id: &str) -> Result<(), String> {
+        if self.app.persists() {
+            return Ok(());
+        }
+        let root = baudet_store::data_dir();
+        let mut lock = self.storage_lock.lock().unwrap();
+        if lock.is_none() {
+            *lock = Some(baudet_store::Rollout::hold_for_acp(&root, id).map_err(|error| error.to_string())?);
+        }
+        self.app.attach_acp_storage(&root, id, self.project_id.as_deref())
+    }
+
+    fn save_turn(&self, id: &str, text: &str) -> Result<(), String> {
+        if let Some(reason) = self.app.persist() {
+            return Err(reason);
+        }
+        let catalog = Catalog::open_default().map_err(|error| error.to_string())?;
+        let (_, messages) = self.app.transcript_len();
+        let last_seq = i32::try_from(messages).unwrap_or(i32::MAX);
+        if self.registered.load(Ordering::SeqCst) {
+            catalog.update_session_progress(id, &self.app.model(), last_seq)
+        } else {
+            let title = Catalog::derived_title(Some(&Msg::user(text)), id);
+            catalog.save_acp_session(id, &self.app.model(), self.app.project().as_deref(), last_seq, title)
+        }
+        .map_err(|error| error.to_string())?;
+        self.registered.store(true, Ordering::SeqCst);
+        Ok(())
     }
 
     fn local_context_turn(
@@ -170,12 +218,13 @@ impl Session {
                 }),
                 ObservedTurn::Compacted { .. } => return,
                 ObservedTurn::Thread(event) => match event {
+                    ThreadEvent::PlanUpdated { entries, .. } => legacy_plan_update(entries),
                     ThreadEvent::ItemDelta { kind: ItemKind::AgentMessage, item_id, delta, .. } => {
                         streamed.lock().unwrap().insert(item_id.clone());
                         message_chunk(delta)
                     }
                     ThreadEvent::ItemCompleted { item: Item::AgentMessage(item), .. }
-                        if !item.text.is_empty() && !streamed.lock().unwrap().contains(&item.item_id) =>
+                        if !item.text.is_empty() && streamed.lock().unwrap().insert(item.item_id.clone()) =>
                     {
                         message_chunk(&item.text)
                     }
@@ -184,7 +233,7 @@ impl Session {
                         thought_chunk(delta)
                     }
                     ThreadEvent::ItemCompleted { item: Item::Reasoning(item), .. }
-                        if !item.text.is_empty() && !streamed.lock().unwrap().contains(&item.item_id) =>
+                        if !item.text.is_empty() && streamed.lock().unwrap().insert(item.item_id.clone()) =>
                     {
                         thought_chunk(&item.text)
                     }
@@ -201,6 +250,7 @@ impl Session {
                         let (title, kind) = match item.tool.as_str() {
                             "read_file" if !item.detail.is_empty() => (format!("Read {}", item.detail), "read"),
                             "read_file" => ("Read file".to_owned(), "read"),
+                            "project_files" => ("Explore project files".to_owned(), "search"),
                             _ => (item.tool.clone(), "other"),
                         };
                         json!({"sessionUpdate":"tool_call","toolCallId":item.item_id,"name":item.tool,
@@ -262,6 +312,7 @@ impl Session {
         pump_events(&reader, |event| {
             self.app.apply(&event);
             let update = match event {
+                ThreadEvent::PlanUpdated { entries, .. } => Some(legacy_plan_update(&entries)),
                 ThreadEvent::ItemDelta { kind: ItemKind::AgentMessage, item_id, delta, .. } => {
                     streamed.insert(item_id);
                     Some(message_chunk(&delta))
@@ -277,7 +328,7 @@ impl Session {
                     Some(thought_chunk(&delta))
                 }
                 ThreadEvent::ItemCompleted { item: Item::Reasoning(item), .. }
-                    if !item.text.is_empty() && !thoughts.contains(&item.item_id) =>
+                    if !item.text.is_empty() && thoughts.insert(item.item_id.clone()) =>
                 {
                     Some(thought_chunk(&item.text))
                 }
@@ -304,6 +355,22 @@ impl Session {
         self.app.finish();
         output_error.map_or(result, Err)
     }
+}
+
+fn legacy_plan_update(entries: &[baudet_core::PlanEntry]) -> Value {
+    let entries: Vec<_> = entries
+        .iter()
+        .map(|entry| {
+            use baudet_core::PlanEntryStatus;
+            let status = match entry.status {
+                PlanEntryStatus::Pending => "pending",
+                PlanEntryStatus::InProgress => "in_progress",
+                PlanEntryStatus::Completed => "completed",
+            };
+            json!({"content": entry.content, "status": status, "priority": "medium"})
+        })
+        .collect();
+    json!({"sessionUpdate": "plan", "entries": entries})
 }
 
 fn message_chunk(text: &str) -> Value {
@@ -397,7 +464,6 @@ fn error(id: &Value, code: i32, message: impl AsRef<str>) -> io::Result<()> {
 struct Agent {
     initialized: bool,
     compaction_updates: bool,
-    next_session: usize,
     sessions: Arc<Mutex<HashMap<String, Arc<Session>>>>,
     permissions: Arc<Permissions>,
 }
@@ -450,8 +516,7 @@ impl Agent {
                 if !cwd.is_absolute() {
                     return error(&id, -32602, "cwd must be an absolute path");
                 }
-                self.next_session += 1;
-                let session_id = format!("baudet-{}", self.next_session);
+                let session_id = baudet_projects::new_session_id();
                 let sessions = Arc::clone(&self.sessions);
                 let worker_id = id.clone();
                 let worker = std::thread::Builder::new().name("baudet-acp-session".into()).spawn(move || {
@@ -484,7 +549,7 @@ impl Agent {
                 }
                 let turn = session.turn.lock().unwrap();
                 if turn.is_some() {
-                    return error(&id, -32603, "Stop the current prompt before changing the model");
+                    return error(&id, -32602, "Stop the current prompt before changing the model");
                 }
                 session.app.set_request_choices(
                     Some(value.clone()),
@@ -524,6 +589,7 @@ impl Agent {
                 let compaction_updates = self.compaction_updates;
                 let worker_id = id.clone();
                 let worker = std::thread::Builder::new().name("baudet-acp-prompt".into()).spawn(move || {
+                    let storage = worker_session.initialize_storage(&session_id);
                     let project = worker_session.project();
                     let result = if project.is_some()
                         || worker_session.settings.context_strategy == ContextStrategy::AutoCompact
@@ -538,8 +604,24 @@ impl Agent {
                     } else {
                         worker_session.stream(&session_id, &text)
                     };
+                    if let Err(reason) = storage.and_then(|()| worker_session.save_turn(&session_id, &text)) {
+                        eprintln!("Baudet ACP: could not save chat {session_id}: {reason}");
+                    }
                     let mut turn = worker_session.turn.lock().unwrap();
                     let cancelled = turn.take().is_some_and(|active| active.cancelled.load(Ordering::SeqCst));
+                    if result.is_ok() && !cancelled {
+                        let context = worker_session.app.context_status(&worker_session.settings, project.is_some());
+                        if let Some(size) = context.context_window.filter(|size| *size > 0) {
+                            if let Err(error) = notify(
+                                &session_id,
+                                json!({
+                                    "sessionUpdate": "usage_update", "used": context.reading.used, "size": size
+                                }),
+                            ) {
+                                eprintln!("Baudet ACP: {error}");
+                            }
+                        }
+                    }
                     let response = match result {
                         _ if cancelled => reply(&worker_id, json!({"stopReason": "cancelled"})),
                         Ok(reason) => reply(&worker_id, json!({"stopReason": reason})),
@@ -620,4 +702,22 @@ fn run_stdio() -> io::Result<()> {
         session.cancel();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use baudet_core::{PlanEntry, PlanEntryStatus};
+
+    #[test]
+    fn given_a_plan_in_progress_when_reported_to_acp_then_its_entry_uses_acp_status_and_priority() {
+        let update = legacy_plan_update(&[PlanEntry::new("Check the result", PlanEntryStatus::InProgress)]);
+
+        assert_eq!(
+            update,
+            json!({"sessionUpdate":"plan","entries":[
+                {"content":"Check the result","status":"in_progress","priority":"medium"}
+            ]})
+        );
+    }
 }

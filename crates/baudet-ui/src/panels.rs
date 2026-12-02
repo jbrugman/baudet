@@ -305,6 +305,10 @@ pub fn project_sidebar(
 ) -> Vec<SidebarIntent> {
     let mut intents = Vec::new();
     side_panel(ui, Panel::left("projects"), "projects", width, visible, max, |ui| {
+        if let Some(error) = model.refresh_catalog() {
+            ui.colored_label(ui.visuals().warn_fg_color, error);
+        }
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
         let root = crate::app::root_ui_id(ui.ctx());
         if ui
             .scope_builder(

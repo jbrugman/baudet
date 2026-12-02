@@ -274,6 +274,7 @@ dependencies = [
  "baudet-core",
  "baudet-store",
  "cap-std",
+ "libc",
  "same-file",
  "serde",
  "serde_json",

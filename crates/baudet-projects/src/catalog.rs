@@ -71,14 +71,7 @@ impl Catalog {
 
     pub fn open(directory: &Path) -> Result<Catalog, CatalogError> {
         let path = directory.join("projects.json");
-        let data = match fs::read(&path) {
-            Ok(bytes) if bytes.iter().any(u8::is_ascii_whitespace) || !bytes.is_empty() => {
-                serde_json::from_slice(&bytes)?
-            }
-            Ok(_) => Data::default(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Data::default(),
-            Err(error) => return Err(error.into()),
-        };
+        let data = read_data(&path)?;
         Ok(Catalog { shared: Arc::new(Mutex::new(State { path, data })) })
     }
 
@@ -93,14 +86,14 @@ impl Catalog {
 
     pub fn create_project(&self, name: &str) -> Result<Project, CatalogError> {
         let project = Project::new(new_project_id(), name, now_millis());
-        let mut state = self.lock();
+        let (mut state, _file_lock) = self.lock_for_write()?;
         state.data.projects.push(project.clone());
         self.write(&mut state)?;
         Ok(project)
     }
 
     pub fn rename_project(&self, id: &str, name: &str) -> Result<(), CatalogError> {
-        let mut state = self.lock();
+        let (mut state, _file_lock) = self.lock_for_write()?;
         let project = Self::project_mut(&mut state.data, id)?;
         project.name = name.trim().to_owned();
         self.write(&mut state)
@@ -108,7 +101,7 @@ impl Catalog {
 
     // Changing the linked folder replaces its permission grant as one update.
     pub fn set_folder(&self, id: &str, path: Option<&str>, permissions: i32) -> Result<(), CatalogError> {
-        let mut state = self.lock();
+        let (mut state, _file_lock) = self.lock_for_write()?;
         let project = Self::project_mut(&mut state.data, id)?;
         let folder = path.map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned);
         if project.folder_path != folder {
@@ -123,20 +116,20 @@ impl Catalog {
     }
 
     pub fn set_agent_instructions(&self, id: &str, enabled: bool) -> Result<(), CatalogError> {
-        let mut state = self.lock();
+        let (mut state, _file_lock) = self.lock_for_write()?;
         let project = Self::project_mut(&mut state.data, id)?;
         project.agent_instructions = enabled && project.can_load_agent_instructions();
         self.write(&mut state)
     }
 
     pub fn set_archived(&self, id: &str, archived: bool) -> Result<(), CatalogError> {
-        let mut state = self.lock();
+        let (mut state, _file_lock) = self.lock_for_write()?;
         Self::project_mut(&mut state.data, id)?.archived = archived;
         self.write(&mut state)
     }
 
     pub fn delete_project(&self, id: &str) -> Result<(), CatalogError> {
-        let mut state = self.lock();
+        let (mut state, _file_lock) = self.lock_for_write()?;
         if Self::project_mut(&mut state.data, id).is_err() {
             return Err(CatalogError::NotFound {
                 path: state.path.display().to_string(),
@@ -155,11 +148,33 @@ impl Catalog {
         project_id: Option<&str>,
         last_seq: i32,
     ) -> Result<(), CatalogError> {
-        let mut state = self.lock();
+        self.save_session(id, model, project_id, last_seq, None)
+    }
+
+    pub fn save_acp_session(
+        &self,
+        id: &str,
+        model: &str,
+        project_id: Option<&str>,
+        last_seq: i32,
+        initial_title: String,
+    ) -> Result<(), CatalogError> {
+        self.save_session(id, Some(model), project_id, last_seq, Some(initial_title))
+    }
+
+    fn save_session(
+        &self,
+        id: &str,
+        model: Option<&str>,
+        project_id: Option<&str>,
+        last_seq: i32,
+        initial_title: Option<String>,
+    ) -> Result<(), CatalogError> {
+        let (mut state, _file_lock) = self.lock_for_write()?;
         let existing = state.data.sessions.iter().position(|session| session.id == id);
         if let Some(index) = existing {
             let session = &mut state.data.sessions[index];
-            if let Some(project_id) = project_id {
+            if let Some(project_id) = project_id.filter(|_| initial_title.is_none()) {
                 session.project_id = Some(project_id.to_owned());
             }
             if let Some(model) = model {
@@ -167,10 +182,12 @@ impl Catalog {
             }
             session.last_seq = last_seq;
         } else {
+            let project_id = project_id
+                .filter(|id| initial_title.is_none() || state.data.projects.iter().any(|project| project.id == *id));
             state.data.sessions.push(SessionRecord {
                 id: id.to_owned(),
                 project_id: project_id.map(str::to_owned),
-                title: None,
+                title: initial_title,
                 model: model.map(str::to_owned),
                 last_seq,
                 updated_at: now_millis(),
@@ -181,7 +198,7 @@ impl Catalog {
     }
 
     pub fn update_session_progress(&self, id: &str, model: &str, last_seq: i32) -> Result<(), CatalogError> {
-        let mut state = self.lock();
+        let (mut state, _file_lock) = self.lock_for_write()?;
         let session = Self::session_mut(&mut state.data, id)?;
         session.model = Some(model.to_owned());
         session.last_seq = last_seq;
@@ -189,7 +206,7 @@ impl Catalog {
     }
 
     pub fn rename_session(&self, id: &str, title: &str) -> Result<(), CatalogError> {
-        let mut state = self.lock();
+        let (mut state, _file_lock) = self.lock_for_write()?;
         let session = Self::session_mut(&mut state.data, id)?;
         let title = title.trim();
         session.title = (!title.is_empty()).then(|| title.to_owned());
@@ -198,7 +215,7 @@ impl Catalog {
     }
 
     pub fn delete_session(&self, id: &str, rollout_root: &Path) -> Result<(), CatalogError> {
-        let mut state = self.lock();
+        let (mut state, _file_lock) = self.lock_for_write()?;
         let index =
             state.data.sessions.iter().position(|session| session.id == id).ok_or_else(|| CatalogError::NotFound {
                 path: state.path.display().to_string(),
@@ -275,6 +292,24 @@ impl Catalog {
         }
     }
 
+    pub fn refresh(&self) -> Result<(), CatalogError> {
+        let mut state = self.lock();
+        state.data = read_data(&state.path)?;
+        Ok(())
+    }
+
+    fn lock_for_write(&self) -> Result<(std::sync::MutexGuard<'_, State>, File), CatalogError> {
+        let mut state = self.lock();
+        let lock_path = state.path.with_extension("lock");
+        if let Some(parent) = lock_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(lock_path)?;
+        lock.lock()?;
+        state.data = read_data(&state.path)?;
+        Ok((state, lock))
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -298,6 +333,15 @@ impl Catalog {
         let bytes = serde_json::to_vec_pretty(&state.data)?;
         write_atomic(&state.path, &bytes)?;
         Ok(())
+    }
+}
+
+fn read_data(path: &Path) -> Result<Data, CatalogError> {
+    match fs::read(path) {
+        Ok(bytes) if !bytes.is_empty() => Ok(serde_json::from_slice(&bytes)?),
+        Ok(_) => Ok(Data::default()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Data::default()),
+        Err(error) => Err(error.into()),
     }
 }
 

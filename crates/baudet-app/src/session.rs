@@ -684,6 +684,7 @@ impl AppState {
         model: &str,
         project_id: Option<&str>,
     ) -> Result<(Transcript, Session), String> {
+        baudet_store::Rollout::require_acp_closed(root, session_id).map_err(|error| error.to_string())?;
         let opened =
             Transcript::open_or_create(root, session_id, Some(model), None).map_err(|error| error.to_string())?;
         let mut session = match opened.build(model) {
@@ -784,6 +785,25 @@ impl AppState {
                 );
             }
         }
+    }
+
+    pub(crate) fn attach_acp_storage(
+        &self,
+        root: &std::path::Path,
+        session_id: &str,
+        project_id: Option<&str>,
+    ) -> Result<(), String> {
+        let model = self.model();
+        let opened =
+            Transcript::open_or_create(root, session_id, Some(&model), None).map_err(|error| error.to_string())?;
+        let mut transcript = self.transcript.lock().unwrap();
+        let mut active = self.active.lock().unwrap();
+        active.session_id = session_id.to_owned();
+        active.model = model;
+        active.project_id = project_id.map(str::to_owned);
+        *self.project.lock().unwrap() = active.project_id.clone();
+        *transcript = Some(opened);
+        Ok(())
     }
 
     pub fn with_persistence(self, root: &std::path::Path, model: &str) -> Result<AppState, String> {
