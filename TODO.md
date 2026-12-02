@@ -23,7 +23,7 @@ Source is [Harness Engineering, §16](https://arxiv.org/pdf/2609.00006#page=67).
 10. **OS sandbox and audit trail — Partial.** Platform isolation plus local session and tool records. **Remaining** Verify full policy and audit coverage for shared or automated deployments.
 11. **Declarative safety and a non-overridable floor — Partial.** A bundled hard-rule table takes precedence over approval, recognized read-only commands and saved grants. **Remaining** Expand policy coverage based on observed needs and add independently configurable rules if a shared deployment requires them.
 12. **Single-agent first — Done.** One agent per turn with parallel execution of eligible tool calls. **Follow-up** Require evidence of a context-isolated workflow before adding delegation.
-13. **ACP host integration — Open.** The desktop app uses the internal Rust runtime. **Remaining** Expose an ACP server so editors and other hosts can run Baudet.
+13. **ACP host integration — Done.** Editors can launch the ACP server with `baudet-ui --acp` and use the shared Rust runtime for chat and project file tools.
 14. **Skills and MCP — Done.** Project Skills provide workflows and MCP connects external tools. **Follow-up** Add provenance and trust management if Baudet adds third-party skill installation.
 15. **Avoid generic agent frameworks — Done.** The Rust runtime owns streaming, turns, policies and tool execution. **Follow-up** Retain direct visibility into requests and responses as integrations grow.
 16. **Avoid a vector index for code — Done.** Code retrieval uses deterministic tools. **Follow-up** Reconsider only if a held-out local task set shows a measurable benefit.
