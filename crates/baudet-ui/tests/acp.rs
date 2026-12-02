@@ -1,0 +1,423 @@
+use baudet_settings::{Settings, SettingsFile};
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
+
+const TIMEOUT: Duration = Duration::from_secs(10);
+
+struct Client {
+    child: Child,
+    input: ChildStdin,
+    output: Receiver<Value>,
+    root: PathBuf,
+}
+
+impl Client {
+    fn start(endpoint: String) -> Self {
+        Self::with_settings(endpoint, |_| {})
+    }
+
+    fn with_settings(endpoint: String, configure: impl FnOnce(&mut Settings)) -> Self {
+        let root = std::env::temp_dir().join(baudet_projects::new_session_id());
+        let mut settings = Settings {
+            base_url: endpoint,
+            protocol: Some("chat_completions".into()),
+            model: Some("fixture-model".into()),
+            tool_mode: baudet_settings::config::ToolMode::Auto,
+            ..Default::default()
+        };
+        configure(&mut settings);
+        SettingsFile::at(root.join("settings.json")).write(&settings).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_baudet-ui"))
+            .arg("--acp")
+            .arg("--home")
+            .arg(&root)
+            .env("BAUDET_HOME", root.join("unused"))
+            .env_remove(baudet_settings::DEFAULT_KEY_ENV_VAR)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (sender, output) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let message = serde_json::from_str(&line.unwrap()).expect("stdout must contain only ACP messages");
+                if sender.send(message).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { child, input, output, root }
+    }
+
+    fn send(&mut self, message: Value) {
+        writeln!(self.input, "{message}").unwrap();
+    }
+
+    fn receive(&self) -> Value {
+        self.output.recv_timeout(TIMEOUT).expect("Baudet must answer over stdio")
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn serve_models(listener: &TcpListener) {
+    let (mut socket, _) = listener.accept().unwrap();
+    socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let mut reader = BufReader::new(&mut socket);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    assert!(line.starts_with("GET /v1/models "));
+    while line != "\r\n" {
+        line.clear();
+        assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+    }
+    let body = r#"{"data":[{"id":"fixture-model"},{"id":"alternate-model"}]}"#;
+    write!(
+        socket,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+}
+
+fn accept_request(listener: &TcpListener) -> (TcpStream, Value) {
+    let (mut socket, _) = listener.accept().unwrap();
+    socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let mut reader = BufReader::new(&mut socket);
+    let mut length: usize = 0;
+    loop {
+        let mut line = String::new();
+        assert_ne!(reader.read_line(&mut line).unwrap(), 0, "HTTP headers must end before EOF");
+        if line == "\r\n" {
+            break;
+        }
+        if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+            length = value.trim().parse().unwrap();
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).unwrap();
+    let request = serde_json::from_slice(&body).unwrap();
+    socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").unwrap();
+    (socket, request)
+}
+
+fn response_chunk(socket: &mut TcpStream, text: &str) {
+    let data = json!({"object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"content": text}}]});
+    write!(socket, "data: {data}\n\n").unwrap();
+}
+
+#[test]
+fn given_an_acp_chat_when_prompts_are_sent_and_stopped_then_text_streams_and_the_active_turn_is_cancelled() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = Client::start(format!("http://{}", listener.local_addr().unwrap()));
+    let provider = std::thread::spawn(move || {
+        serve_models(&listener);
+        let (mut socket, request) = accept_request(&listener);
+        assert_eq!(request["model"], "alternate-model");
+        assert!(request["messages"].to_string().contains("file:///example.rs"));
+        reasoning_chunk(&mut socket);
+        response_chunk(&mut socket, "Hello");
+        socket.write_all(b"data: [DONE]\n\n").unwrap();
+        drop(socket);
+
+        let (mut socket, request) = accept_request(&listener);
+        assert!(request["messages"].to_string().contains("Hello"), "the follow-up includes the earlier reply");
+        response_chunk(&mut socket, "Working");
+        assert_eq!(socket.read(&mut [0]).unwrap(), 0, "Stop must close the still-open HTTP stream");
+    });
+
+    client.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}));
+    let initialized = client.receive();
+    assert_eq!(initialized["result"]["protocolVersion"], 1);
+    assert_eq!(initialized["result"]["agentInfo"]["name"], "baudet");
+    client.send(json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":client.root,"mcpServers":[]}}));
+    let created = client.receive();
+    let session_id = created["result"]["sessionId"].as_str().expect("a session ID");
+    assert_eq!(created["result"]["configOptions"][0]["currentValue"], "fixture-model");
+    client.send(json!({"jsonrpc":"2.0","id":9,"method":"session/set_config_option","params":{
+        "sessionId":session_id,"configId":"model","value":"alternate-model"
+    }}));
+    assert_eq!(client.receive()["result"]["configOptions"][0]["currentValue"], "alternate-model");
+
+    client.send(json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{
+        "sessionId":session_id,"prompt":[{"type":"text","text":"Hello?"},
+        {"type":"resource_link","name":"example.rs","uri":"file:///example.rs"}]
+    }}));
+    let thought = client.receive();
+    assert_eq!(thought["params"]["update"]["sessionUpdate"], "agent_thought_chunk");
+    assert_eq!(thought["params"]["update"]["content"]["text"], "A visible thought");
+    let update = client.receive();
+    assert_eq!(update["method"], "session/update");
+    assert_eq!(update["params"]["sessionId"], session_id);
+    assert_eq!(update["params"]["update"]["sessionUpdate"], "agent_message_chunk");
+    assert_eq!(update["params"]["update"]["content"]["text"], "Hello");
+    assert_eq!(client.receive(), json!({"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}));
+
+    client.send(json!({"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{
+        "sessionId":session_id,"prompt":[{"type":"text","text":"Continue"}]
+    }}));
+    assert_eq!(client.receive()["params"]["update"]["content"]["text"], "Working");
+    client.send(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":session_id}}));
+    assert_eq!(client.receive(), json!({"jsonrpc":"2.0","id":4,"result":{"stopReason":"cancelled"}}));
+
+    provider.join().unwrap();
+}
+
+#[test]
+fn given_a_linked_project_when_the_ide_accepts_an_edit_then_only_the_previewed_file_is_updated() {
+    check_file_turn(Some("accept"));
+}
+
+#[test]
+fn given_a_linked_project_when_the_ide_rejects_an_edit_then_the_file_is_unchanged() {
+    check_file_turn(Some("decline"));
+}
+
+#[test]
+fn given_an_edit_awaiting_approval_when_the_ide_stops_then_the_turn_is_cancelled_and_the_file_is_unchanged() {
+    check_file_turn(None);
+}
+
+fn check_file_turn(decision: Option<&str>) {
+    use baudet_projects::{Catalog, FolderPermission, Permissions};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = Client::start(format!("http://{}", listener.local_addr().unwrap()));
+    let workspace = client.root.join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    let file = workspace.join("note.txt");
+    std::fs::write(&file, "before\n").unwrap();
+    std::fs::write(client.root.join("outside.txt"), "not-in-project\n").unwrap();
+    let catalog = Catalog::open(&client.root).unwrap();
+    let project = catalog.create_project("Fixture").unwrap();
+    catalog
+        .set_folder(
+            &project.id,
+            workspace.to_str(),
+            Permissions::encode([FolderPermission::Read, FolderPermission::Write, FolderPermission::Execute]),
+        )
+        .unwrap();
+    let accepted = decision == Some("accept");
+    let finishes = decision.is_some();
+    let provider = std::thread::spawn(move || {
+        serve_models(&listener);
+        let (mut socket, request) = accept_request(&listener);
+        let body = request["messages"].to_string();
+        assert!(body.contains("read_file") && body.contains("edit_file"));
+        assert!(!body.contains("run_command"));
+        let reads = json!([
+            {"tool":"read_file","arguments":{"file":"note.txt"}},
+            {"tool":"read_file","arguments":{"file":"../outside.txt"}}
+        ]);
+        reasoning_chunk(&mut socket);
+        finish_chat(&mut socket, &format!("```{}\n{reads}\n```", baudet_tool::turn_source::FENCE_TAG));
+        drop(socket);
+
+        let (mut socket, request) = accept_request(&listener);
+        let body = request["messages"].to_string();
+        assert!(body.contains("before") && !body.contains("not-in-project"));
+        finish_chat(
+            &mut socket,
+            r#"{"tool":"edit_file","arguments":{"file":"note.txt","edits":[{"old_text":"before","new_text":"after"}]}}"#,
+        );
+        drop(socket);
+        if finishes {
+            let (mut socket, _) = accept_request(&listener);
+            let final_text = if accepted { "Updated." } else { "The edit was declined." };
+            finish_chat(&mut socket, final_text);
+        }
+    });
+    client.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}));
+    assert_eq!(client.receive()["result"]["protocolVersion"], 1);
+    client.send(json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":workspace,"mcpServers":[]}}));
+    let created = client.receive();
+    let id = created["result"]["sessionId"].as_str().unwrap();
+    client.send(json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{
+        "sessionId":id,"prompt":[{"type":"text","text":"Read and update note.txt"}]
+    }}));
+    let mut trace = Vec::new();
+    let permission = loop {
+        let message = client.receive();
+        trace.push(message.clone());
+        assert_ne!(message["id"], 3, "turn ended before approval: {trace:?}");
+        if message["method"] == "session/request_permission" {
+            break message;
+        }
+    };
+    assert!(permission["params"]["toolCall"]["content"].to_string().contains("+after"));
+    assert!(trace.iter().any(|message| {
+        let update = &message["params"]["update"];
+        update["sessionUpdate"] == "agent_thought_chunk" && update["content"]["text"] == "A visible thought"
+    }));
+    for (name, title) in [("read_file", "Read note.txt"), ("edit_file", "Edit note.txt")] {
+        assert!(trace.iter().any(|message| {
+            let update = &message["params"]["update"];
+            update["sessionUpdate"] == "tool_call" && update["name"] == name && update["title"] == title
+        }));
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "before\n");
+    if let Some(decision) = decision {
+        client.send(json!({"jsonrpc":"2.0","id":permission["id"],"result":{
+            "outcome":{"outcome":"selected","optionId":decision}
+        }}));
+    } else {
+        client.send(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":id}}));
+    }
+    let completed = loop {
+        let message = client.receive();
+        if message["id"] == 3 {
+            break message;
+        }
+    };
+    assert_eq!(
+        completed["result"]["stopReason"],
+        if decision.is_none() { "cancelled" } else { "end_turn" },
+        "{completed}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), if accepted { "after\n" } else { "before\n" });
+    provider.join().unwrap();
+}
+
+fn reasoning_chunk(socket: &mut TcpStream) {
+    let data = json!({"object":"chat.completion.chunk","choices":[{"index":0,
+        "delta":{"reasoning_content":"A visible thought"}}]});
+    write!(socket, "data: {data}\n\n").unwrap();
+}
+
+#[test]
+fn given_acp_mode_when_an_unsupported_cli_option_is_passed_then_it_is_rejected() {
+    let output = Command::new(env!("CARGO_BIN_EXE_baudet-ui")).args(["--acp", "--home", "--demo"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--acp [--home <folder>]"));
+}
+
+#[test]
+fn given_auto_compaction_when_part_of_the_history_is_folded_then_only_supporting_clients_are_notified() {
+    use baudet_settings::config::ContextStrategy;
+    for supported in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = Client::with_settings(format!("http://{}", listener.local_addr().unwrap()), |settings| {
+            settings.context_strategy = ContextStrategy::AutoCompact;
+            settings.context_budget_tokens = 4_000;
+            settings.context_keep_recent_messages = 1;
+        });
+        let provider = std::thread::spawn(move || {
+            serve_models(&listener);
+            let (mut socket, _) = accept_request(&listener);
+            finish_chat(&mut socket, &"b".repeat(8_000));
+            drop(socket);
+            let (mut socket, _) = accept_request(&listener);
+            finish_chat(&mut socket, "retained facts");
+            drop(socket);
+            let (mut socket, _) = accept_request(&listener);
+            let refusal =
+                json!({"object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"length"}]});
+            write!(socket, "data: {refusal}\n\ndata: [DONE]\n\n").unwrap();
+            drop(socket);
+            let (mut socket, request) = accept_request(&listener);
+            assert!(request["messages"].to_string().contains("retained facts"));
+            finish_chat(&mut socket, "Done");
+        });
+        let capabilities = if supported { json!({"session":{"compaction":{}}}) } else { json!({}) };
+        client.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":capabilities}}));
+        assert_eq!(client.receive()["id"], 1);
+        client.send(json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":client.root}}));
+        let created = client.receive();
+        let session = created["result"]["sessionId"].as_str().unwrap();
+        for (id, text) in [(3, "a".repeat(10_000)), (4, "Continue".to_owned())] {
+            client.send(json!({"jsonrpc":"2.0","id":id,"method":"session/prompt","params":{
+                "sessionId":session,"prompt":[{"type":"text","text":text}]
+            }}));
+            let mut observed = false;
+            loop {
+                let response = client.receive();
+                if response["id"] == id {
+                    assert_eq!(response["result"]["stopReason"], "end_turn", "{response}");
+                    break;
+                }
+                let update = &response["params"]["update"];
+                if update["sessionUpdate"] == "compaction_update" {
+                    assert!(!observed);
+                    assert_eq!(update["_meta"]["baudet.dev/partial"], true);
+                    assert_eq!(update["status"], "completed");
+                    observed = true;
+                }
+            }
+            assert_eq!(observed, id == 4 && supported);
+        }
+        provider.join().unwrap();
+    }
+}
+
+fn finish_chat(socket: &mut TcpStream, text: &str) {
+    response_chunk(socket, text);
+    let finish = json!({"object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]});
+    write!(socket, "data: {finish}\n\ndata: [DONE]\n\n").unwrap();
+}
+
+#[test]
+fn given_two_overlapping_session_requests_when_both_chats_send_prompts_then_updates_keep_their_session_ids() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = Client::start(format!("http://{}", listener.local_addr().unwrap()));
+    let provider = std::thread::spawn(move || {
+        serve_models(&listener);
+        serve_models(&listener);
+        for _ in 0..2 {
+            let (mut socket, request) = accept_request(&listener);
+            let text = request["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap();
+            finish_chat(&mut socket, text);
+        }
+    });
+    client.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}));
+    assert_eq!(client.receive()["id"], 1);
+
+    for id in [2, 3] {
+        client
+            .send(json!({"jsonrpc":"2.0","id":id,"method":"session/new","params":{"cwd":client.root,"mcpServers":[]}}));
+    }
+    let mut sessions = std::collections::BTreeMap::new();
+    for _ in 0..2 {
+        let response = client.receive();
+        sessions.insert(response["id"].as_u64().unwrap(), response["result"]["sessionId"].as_str().unwrap().to_owned());
+    }
+    assert_ne!(sessions[&2], sessions[&3]);
+
+    for (id, text) in [(2, "first chat"), (3, "second chat")] {
+        client.send(json!({"jsonrpc":"2.0","id":id+2,"method":"session/prompt","params":{
+            "sessionId":sessions[&id],"prompt":[{"type":"text","text":text}]
+        }}));
+    }
+    let mut chunks = std::collections::BTreeMap::new();
+    let mut completed = std::collections::BTreeSet::new();
+    while completed.len() < 2 {
+        let response = client.receive();
+        if response["method"] == "session/update" {
+            let params = &response["params"];
+            let id = params["sessionId"].as_str().unwrap().to_owned();
+            let text = params["update"]["content"]["text"].as_str().unwrap();
+            chunks.entry(id).or_insert_with(String::new).push_str(text);
+        } else {
+            assert_eq!(response["result"]["stopReason"], "end_turn", "{response}");
+            let id = response["id"].as_u64().unwrap();
+            assert!(chunks.contains_key(&sessions[&(id - 2)]));
+            assert!(completed.insert(id));
+        }
+    }
+    assert_eq!(chunks[&sessions[&2]], "first chat");
+    assert_eq!(chunks[&sessions[&3]], "second chat");
+    provider.join().unwrap();
+}

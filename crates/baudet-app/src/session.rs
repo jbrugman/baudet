@@ -80,11 +80,14 @@ pub fn pump(
     mut apply: impl FnMut(&ThreadEvent) -> bool,
     forward: &mpsc::UnboundedSender<ThreadEvent>,
 ) {
-    let mut pending = BTreeMap::<String, ThreadEvent>::new();
-    let mut publish = |event| {
+    pump_events(handle, |event| {
         apply(&event);
         let _ = forward.send(event);
-    };
+    });
+}
+
+pub fn pump_events(handle: &Arc<Mutex<TurnHandle>>, mut publish: impl FnMut(ThreadEvent)) {
+    let mut pending = BTreeMap::<String, ThreadEvent>::new();
     loop {
         let next = {
             let mut guard = handle.lock().unwrap();

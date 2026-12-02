@@ -13,11 +13,12 @@ use crate::panels::{self, Changes, SidebarIntent, Workspace, NO_FOLDER, NO_READ}
 use crate::rows::Row;
 use crate::settings::{self, SettingsCommand, SettingsEvent, SettingsView};
 use crate::sidebar::SidebarModel;
+use baudet_app::provider::{configured_backend, endpoint_from_settings};
 use baudet_app::session::{pump, ContextStatus};
 use baudet_app::AppState;
 use baudet_backend::protocol::Protocol;
 use baudet_backend::scripted::{Script, ScriptedBackend};
-use baudet_backend::transport::{Endpoint, ResponsesBackend};
+use baudet_backend::transport::Endpoint;
 use baudet_backend::Backend;
 use baudet_core::{AgentMessageItem, Item, ItemStatus, ThreadEvent};
 use baudet_i18n::{Key, Texts};
@@ -2194,6 +2195,31 @@ mod geometry_tests {
     }
 
     #[test]
+    fn given_stale_settings_when_saving_after_trusted_families_change_then_the_latest_families_are_preserved() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = baudet_settings::SettingsFile::at(folder.path().join("settings.json"));
+        let original = baudet_settings::Settings::default();
+        file.write(&original).unwrap();
+        let (commands, pending) = mpsc::channel();
+        let (report, events) = mpsc::channel();
+        let trusted = vec!["git diff".to_owned(), "mvn".to_owned()];
+
+        let enabled = !original.honesty_footer;
+        commands.send(SettingsCommand::ApplyTrusted(trusted.clone())).unwrap();
+        commands
+            .send(SettingsCommand::Save(Box::new(baudet_settings::Settings { honesty_footer: enabled, ..original })))
+            .unwrap();
+        drop(commands);
+        super::settings_worker_loop(pending, report, None, file.clone());
+
+        assert!(matches!(events.try_recv(), Ok(SettingsEvent::TrustedApplied { outcome: Ok(()), .. })));
+        assert!(matches!(events.try_recv(), Ok(SettingsEvent::Saved(Ok(())))));
+        let saved = file.read();
+        assert_eq!(saved.settings().trusted_commands, trusted);
+        assert_eq!(saved.settings().honesty_footer, enabled);
+    }
+
+    #[test]
     fn the_composer_footer_follows_the_setting() {
         let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
         let folder = tempfile::tempdir().unwrap();
@@ -3053,9 +3079,10 @@ fn settings_worker_loop(
             }
             SettingsCommand::Save(mut settings) => {
                 let current = file.read();
-                // MCP settings have dedicated commands on this worker. Preserve their latest values.
+                // Preserve the latest values written by dedicated settings commands.
                 settings.mcp_servers = current.settings().mcp_servers.clone();
                 settings.mcp_allow_servers = current.settings().mcp_allow_servers.clone();
+                settings.trusted_commands = current.settings().trusted_commands.clone();
                 settings.auto_allow_commands = current.settings().auto_allow_commands.clone();
                 settings.show_reasoning = current.settings().show_reasoning;
                 settings.appearance = current.settings().appearance;
@@ -3107,10 +3134,13 @@ fn settings_worker_loop(
                         }
                     }
                 }
-                mutate_and_save(&|settings| settings.trusted_commands = kept.clone(), afgevallen, &report);
+                mutate_and_save(&file, &|settings| settings.trusted_commands = kept.clone(), afgevallen, &report);
             }
-            SettingsCommand::ClearTrusted => mutate_and_save(&|settings| settings.trusted_commands.clear(), 0, &report),
+            SettingsCommand::ClearTrusted => {
+                mutate_and_save(&file, &|settings| settings.trusted_commands.clear(), 0, &report)
+            }
             SettingsCommand::AllowCommand(key) => mutate_and_save(
+                &file,
                 &|settings| {
                     if !settings.auto_allow_commands.contains(&key) {
                         settings.auto_allow_commands.push(key.clone());
@@ -3120,7 +3150,7 @@ fn settings_worker_loop(
                 &report,
             ),
             SettingsCommand::ClearAlways => {
-                mutate_and_save(&|settings| settings.auto_allow_commands.clear(), 0, &report)
+                mutate_and_save(&file, &|settings| settings.auto_allow_commands.clear(), 0, &report)
             }
         }
     }
@@ -3190,11 +3220,11 @@ fn update_mcp(command: SettingsCommand, report: &mpsc::Sender<SettingsEvent>) {
 }
 
 fn mutate_and_save(
+    file: &baudet_settings::SettingsFile,
     change: &dyn Fn(&mut baudet_settings::Settings),
     dropped: usize,
     report: &mpsc::Sender<SettingsEvent>,
 ) {
-    let file = baudet_settings::SettingsFile::default_location();
     let mut settings = file.read().settings().clone();
     change(&mut settings);
     let outcome = file.write(&settings);
@@ -3521,12 +3551,13 @@ impl Startup {
 }
 
 const USAGE: &str =
-    "usage: baudet-ui [--screenshot=<file.png>] [--workspace=<folder>] [--home=<folder>] [--settings] [--fetch-models] [--endpoint=<address>] [--demo] [--send=<question>] [--discover]";
+    "usage: baudet-ui [--screenshot=<file.png>] [--workspace=<folder>] [--home=<folder>] [--settings] [--fetch-models] [--endpoint=<address>] [--demo] [--send=<question>] [--discover] | baudet-ui --acp [--home=<folder>]";
 const HELP: &str = "
 Baudet - a local-first coding assistant
 
 usage: baudet-ui [option]
 
+  --acp                 serve the Agent Client Protocol over stdin and stdout
   --screenshot <file>   draw the window, save a picture of it to <file> and exit,
   --screenshot=<file>   without taking focus from what you are doing
   --workspace <folder>  open <folder> in the filetree panel on startup
@@ -3715,33 +3746,6 @@ fn live_backend(
         Ok(backend) => (backend, notice),
         Err(error) => (TranscriptApp::demo_backend(), Some(format!("scripted player: {error}"))),
     }
-}
-
-fn configured_backend(settings: &baudet_settings::Settings, endpoint: Endpoint) -> Result<Arc<dyn Backend>, String> {
-    ResponsesBackend::with_sampling(endpoint, settings.reasoning.clone(), Some(settings.temperature), settings.top_p)
-        .map(|backend| Arc::new(backend) as Arc<dyn Backend>)
-        .map_err(|error| error.to_string())
-}
-
-fn endpoint_from_settings(settings: &baudet_settings::Settings) -> Result<Endpoint, String> {
-    let key = settings.resolved_key();
-    let provider =
-        baudet_settings::Provider::with_key(&settings.base_url, key.clone()).map_err(|error| error.to_string())?;
-    let dialect = settings
-        .protocol_word()
-        .and_then(Protocol::from_word)
-        .ok_or("no protocol chosen; use Scan endpoint in settings")?;
-    Ok(Endpoint {
-        base_url: provider.base_url().to_string(),
-        credential: match key {
-            Some(value) => baudet_backend::transport::Credential::typed(value),
-            None => baudet_backend::transport::Credential::none(),
-        },
-        protocol: dialect,
-        model: settings.model.clone().unwrap_or_default(),
-        store: false,
-        thinking_template: settings.thinking_template,
-    })
 }
 
 fn write_png(path: &std::path::Path, picture: &ColorImage) -> Result<(), String> {

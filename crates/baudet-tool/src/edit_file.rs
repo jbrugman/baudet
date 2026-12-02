@@ -443,7 +443,7 @@ mod tests {
     }
 
     #[test]
-    fn it_shows_a_unified_diff_and_asks_before_writing() {
+    fn given_a_file_when_an_edit_is_approved_then_the_preview_matches_the_written_change() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("notes.txt"), "eerste regel\n").unwrap();
         let (result, recorder) = edit_with(
@@ -454,7 +454,10 @@ mod tests {
 
         assert!(result.ok);
         assert_eq!(result.output, "wrote notes.txt");
-        assert_eq!(result.diff.as_deref(), Some("--- a/notes.txt\n+++ b/notes.txt\n-eerste regel\n+tweede regel\n \n"));
+        assert_eq!(
+            result.diff.as_deref(),
+            Some("--- a/notes.txt\n+++ b/notes.txt\n@@ -1,2 +1,2 @@\n-eerste regel\n+tweede regel\n \n")
+        );
         let asked = recorder.asked.lock().unwrap();
         assert_eq!(asked.len(), 1, "één vraag per schrijfbare run");
         assert_eq!(asked[0].0, "notes.txt");

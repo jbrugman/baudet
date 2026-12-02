@@ -10,13 +10,18 @@ It is a local-first desktop assistant built to talk to local Large Language Mode
 This is the Rust and egui version of [the original Kotlin Baudet](https://github.com/jbrugman/Baudet_kotlin).
 Baudet is a local-first desktop assistant built to talk to local Large Language Models (served through APIs like oMLX) without the sugarcoating.
 
-In French, a baudet is a donkey - the ultimate beast of burden. Where frontier-model clients assume cheap tokens, huge contexts and flawless tool calls, Baudet is built for the reality of local hardware. It treats your local model like a hardworking donkey: highly capable and industrious, but in need of the right harness to stay efficient, transparent and honest.
+In French, a baudet is a donkey - the ultimate beast of burden. 
+Where frontier-model clients assume cheap tokens, huge contexts and flawless tool calls, Baudet is built for the reality of local hardware. 
+It treats your local model like a hardworking donkey: highly capable and industrious, but in need of the right harness to stay efficient, transparent and honest.
 
 The name is a layered inside joke and a working metaphor for local AI developers:
 
-- The sound of IA: in French, Artificial Intelligence is abbreviated IA (pronounced ee-yah). Fittingly, IA - written Hi-Han - is the onomatopoeia for a donkey's bray.
-- The beast of burden: local models do the heavy lifting on your own machine. Baudet manages server-side sessions, tracks token metrics and handles client-side compaction, so local inference is practical for day-to-day work.
-- Taming the stubborn donkey: local backends are unpredictable - they deviate from event names, invent budgets, or burn the context window on reasoning before any answer. Like an experienced handler harnessing a clever but stubborn donkey, Baudet enforces honest token accounting, isolates reasoning tokens and absorbs parsing quirks without crashing.
+- The sound of IA: in French, Artificial Intelligence is abbreviated IA (pronounced ee-yah). 
+  Fittingly, IA - written Hi-Han - is the onomatopoeia for a donkey's bray.
+- The beast of burden: local models do the heavy lifting on your own machine. 
+  Baudet manages server-side sessions, tracks token metrics and handles client-side compaction, so local inference is practical for day-to-day work.
+- Taming the stubborn donkey: local backends are unpredictable - they deviate from event names, invent budgets, or burn the context window on reasoning before any answer. 
+  Like an experienced handler harnessing a clever but stubborn donkey, Baudet enforces honest token accounting, isolates reasoning tokens and absorbs parsing quirks without crashing.
 
 By dropping cloud-first assumptions and putting real telemetry on screen, Baudet lets you and your local model push through heavy workloads together.
 
@@ -29,13 +34,41 @@ Local-first here means removing those assumptions, and that shows up as concrete
 - Honest token accounting. response_id, prompt/completion tokens and the finish reason are always on screen, because they are the only evidence of whether the server-side session and the prefix cache actually work.
 - Truncation is named, not implied. "No answer" and "budget exhausted before the answer started" look identical otherwise, and only one of them is fixed by raising the budget.
 - Reasoning output is kept. Reasoning models spend most of a small budget on the summary before any answer exists. Baudet shows it separately and keeps it out of the prompt.
-- Tolerant parsing. Local backends deviate from the documented event names. An unknown event is counted and sampled, never fatal, and the census stays visible so a silently missed delta cannot hide.
+- Tolerant parsing. Local backends deviate from the documented event names. 
+  An unknown event is counted and sampled, never fatal, and the census stays visible so a silently missed delta cannot hide.
 - Client-side compaction, because there is no compact endpoint to call.
 
 Local models often have smaller context windows, and servers vary in what they report about tokens, reasoning, and tool calls.
 Baudet was started to make those differences manageable in everyday coding.
 It lets you choose how much chat history to send, compact older context on the client, and keep streamed reasoning separate from the answer.
 Project permissions give the model a defined workspace for reading, editing, and running commands.
+
+## Use Baudet in JetBrains AI Chat
+
+1. Configure your endpoint, model, and API protocol in Baudet’s desktop settings.
+2. In JetBrains AI Chat, select **Add Custom Agent** and add the following entry to `~/.jetbrains/acp.json`. 
+3. The example assumes Baudet is installed in `/Applications` on macOS. 
+4. On Linux and Windows, use the absolute path to your installed Baudet executable.
+
+```json
+{
+  "default_mcp_settings": {},
+  "agent_servers": {
+    "Baudet": {
+      "command": "/Applications/Baudet.app/Contents/MacOS/baudet-ui",
+      "args": ["--acp"]
+    }
+  }
+}
+```
+
+Select **Baudet** in the AI Chat agent picker. The desktop model is the default, and the model picker changes it for the current chat.
+To use the file tools, link the folder opened in IntelliJ to an active Baudet project and grant **Read**. 
+Grant **Write** to allow IntelliJ to review and approve proposed edits. Baudet works with saved files on disk.
+Each chat keeps its context in memory while the agent process runs. 
+Resource links are sent as references.
+Use `--acp --home <folder>` to select a separate Baudet data directory. The ACP integration currently uses Baudet’s file tools only and ignores MCP servers supplied by IntelliJ.
+See [JetBrains’ custom agent setup](https://www.jetbrains.com/help/ai-assistant/acp.html#add-a-custom-agent) for configuration details.
 
 ## Current state
 
@@ -59,23 +92,43 @@ See [TODO.md](TODO.md) for the remaining work and verification steps.
 
 ### If the AI model itself has a backdoor
 
-Microsoft Research describes a model-weight backdoor technique called **Lazarus**. Someone who tampers with a model’s files can make it behave normally until a hidden trigger causes it to request a harmful action. An ordinary chat can look fine even when the model has been tampered with. [Microsoft Research](https://www.microsoft.com/en-us/research/blog/lazare-veni-foras-reprogramming-dormant-neurons-to-backdoor-ai-agents/)
+Microsoft Research describes a model-weight backdoor technique called **Lazarus**. Someone who tampers with a model’s files can make it behave normally until a hidden trigger causes it to request a harmful action. 
+An ordinary chat can look fine even when the model has been tampered with. [Microsoft Research](https://www.microsoft.com/en-us/research/blog/lazare-veni-foras-reprogramming-dormant-neurons-to-backdoor-ai-agents/)
 
-Baudet limits what the model can do through its tools. **Execute** gives the model access to the project shell, where commands run inside an operating-system sandbox. The model can still ask your permission in chat. Baudet’s own approval dialogs are separate. File edits and Git operations follow their own approval rules. Recognized read-only shell commands can run without a prompt when automatic approval is enabled. Other commands require a matching trust rule, a saved approval, or approval for the current run. Shell syntax Baudet cannot verify requires approval for each run. A hard rule blocks recognizable commands that recursively remove the filesystem root, even when a trust rule or saved approval applies.
+Baudet limits what the model can do through its tools. **Execute** gives the model access to the project shell, where commands run inside an operating-system sandbox. 
+The model can still ask your permission in chat. Baudet’s own approval dialogs are separate. 
+File edits and Git operations follow their own approval rules. 
+Recognized read-only shell commands can run without a prompt when automatic approval is enabled. 
+Other commands require a matching trust rule, a saved approval, or approval for the current run. 
+Shell syntax Baudet cannot verify requires approval for each run. 
+A hard rule blocks recognizable commands that recursively remove the filesystem root, even when a trust rule or saved approval applies.
 
-Configured MCP servers run outside the project shell sandbox. Calls to those servers have a separate approval flow, and a saved server approval can allow subsequent calls.
+Configured MCP servers run outside the project shell sandbox. 
+Calls to those servers have a separate approval flow, and a saved server approval can allow subsequent calls.
 
-A tampered model can still use the access you give it. It may read secrets stored in the project, change files it can write to, or ask you to approve a harmful action that looks routine. Baudet does not verify the model’s files, and its shell sandbox does not control the model server. Use a model from a source you trust, verify its files when the publisher provides a checksum or signature, and grant only the access you need.
+A tampered model can still use the access you give it. 
+It may read secrets stored in the project, change files it can write to, or ask you to approve a harmful action that looks routine. 
+Baudet does not verify the model’s files, and its shell sandbox does not control the model server. 
+Use a model from a source you trust, verify its files when the publisher provides a checksum or signature, and grant only the access you need.
 
 ### Git network access
 
 The project shell has no general network access. Baudet handles Git network operations through its dedicated Git tool.
 
-For `git pull` and `git push`, link a repository folder with Read, Write, and Execute permissions. Supply the configured remote name and the checked-out branch, for example `git pull origin main`. Baudet asks for approval for the resolved HTTPS or SSH destination each time. Pull requires a clean working tree and a fast-forward. Push updates one branch without force. After verifying the commit on the server, Baudet sets the local branch's upstream if none is configured and the remote uses the same destination for fetch and push. Existing upstream settings are preserved.
+For `git pull` and `git push`, link a repository folder with Read, Write, and Execute permissions. 
+Supply the configured remote name and the checked-out branch, for example `git pull origin main`. 
+Baudet asks for approval for the resolved HTTPS or SSH destination each time. 
+Pull requires a clean working tree and a fast-forward. Push updates one branch without force. 
+After verifying the commit on the server, Baudet sets the local branch's upstream if none is configured and the remote uses the same destination for fetch and push. Existing upstream settings are preserved.
 
-Baudet uses your Git credential helper for HTTPS. For SSH, include the username in the remote URL. Baudet uses OpenSSH to resolve host aliases, ports, `IdentityFile` paths, and `IdentitiesOnly` from your SSH configuration. It tries the listed key files in order and can fall back to the SSH agent when `IdentitiesOnly` allows it. The approval prompt shows the resolved destination. SSH proxy routes require separate support. Use an `ssh://` remote for a custom port.
+Baudet uses your Git credential helper for HTTPS. For SSH, include the username in the remote URL. 
+Baudet uses OpenSSH to resolve host aliases, ports, `IdentityFile` paths, and `IdentitiesOnly` from your SSH configuration. 
+It tries the listed key files in order and can fall back to the SSH agent when `IdentitiesOnly` allows it. 
+The approval prompt shows the resolved destination. 
+SSH proxy routes require separate support. Use an `ssh://` remote for a custom port.
 
-To override authentication for a particular remote, set `BAUDET_GIT_AUTH_FILE` in Baudet's launch environment to an absolute JSON file outside the project. Use the complete remote URL as the key and refer to credentials by environment variable or key path:
+To override authentication for a particular remote, set `BAUDET_GIT_AUTH_FILE` in Baudet's launch environment to an absolute JSON file outside the project. 
+Use the complete remote URL as the key and refer to credentials by environment variable or key path:
 
 ```json
 {
@@ -93,7 +146,9 @@ To override authentication for a particular remote, set `BAUDET_GIT_AUTH_FILE` i
 }
 ```
 
-Public HTTPS repositories can be read without a credential entry. Keep SSH keys outside the linked project and omit `passphrase_env` for an unencrypted key. SSH requires the remote host key to be present in the user's `known_hosts`. An SCP-style remote such as `git@git.example.org:team/project.git` uses the corresponding `ssh://` key shown above for credential lookup.
+Public HTTPS repositories can be read without a credential entry. Keep SSH keys outside the linked project and omit `passphrase_env` for an unencrypted key. 
+SSH requires the remote host key to be present in the user's `known_hosts`. 
+An SCP-style remote such as `git@git.example.org:team/project.git` uses the corresponding `ssh://` key shown above for credential lookup.
 
 Network operations use a temporary copy of a standalone repository, limited to 256 MiB and 40,000 entries. Linked worktrees, sparse checkouts, and projects containing filesystem links are refused.
 

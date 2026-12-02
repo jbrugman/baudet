@@ -36,6 +36,19 @@ pub struct ToolTurn<'a> {
     pub cancelled: Arc<AtomicBool>,
 }
 
+pub(crate) enum ObservedTurn<'a> {
+    Thread(&'a ThreadEvent),
+    Compacted { id: &'a str, partial: bool },
+}
+
+type TurnObserver<'a> = dyn Fn(ObservedTurn<'_>) + Sync + 'a;
+
+enum TurnTools<'a> {
+    None,
+    Full,
+    Local { files: bool, observe: &'a TurnObserver<'a> },
+}
+
 impl AppState {
     pub fn tools_active(settings: &Settings, project: Option<&Project>) -> bool {
         settings.tool_mode != ToolMode::Off
@@ -84,7 +97,21 @@ impl AppState {
             return Err(TurnBusy);
         }
         self.live_turns.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).map_err(|_| TurnBusy)?;
-        let result = self.tool_turn(text, image, thumbnail, run, use_tools, steering);
+        let tools = if use_tools { TurnTools::Full } else { TurnTools::None };
+        let result = self.tool_turn(text, image, thumbnail, run, tools, steering);
+        self.finish();
+        result
+    }
+
+    pub(crate) fn run_local_context_turn(
+        &self,
+        text: &str,
+        run: ToolTurn<'_>,
+        observe: &TurnObserver<'_>,
+    ) -> Result<Option<String>, TurnBusy> {
+        self.live_turns.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).map_err(|_| TurnBusy)?;
+        let tools = TurnTools::Local { files: run.project.is_some(), observe };
+        let result = self.tool_turn(text, None, None, run, tools, None);
         self.finish();
         result
     }
@@ -95,9 +122,16 @@ impl AppState {
         image: Option<&str>,
         thumbnail: Option<String>,
         run: ToolTurn<'_>,
-        use_tools: bool,
+        tools_mode: TurnTools<'_>,
         steering: Option<&Mutex<VecDeque<String>>>,
     ) -> Result<Option<String>, TurnBusy> {
+        let use_tools = matches!(tools_mode, TurnTools::Full | TurnTools::Local { files: true, .. });
+        let local_replay = matches!(tools_mode, TurnTools::Local { .. });
+        let full_tools = matches!(tools_mode, TurnTools::Full);
+        let observe = match tools_mode {
+            TurnTools::Local { observe, .. } => Some(observe),
+            _ => None,
+        };
         let turn_id = format!("tu_{}", self.turn_counter.fetch_add(1, Ordering::SeqCst) + 1);
         let sink = Sink {
             app: self,
@@ -105,6 +139,7 @@ impl AppState {
             cancelled: Arc::clone(&run.cancelled),
             counter: AtomicUsize::new(0),
             reply: Mutex::new(None),
+            observe,
         };
         sink.completed(Item::UserMessage(UserMessageItem {
             thumbnail,
@@ -124,14 +159,16 @@ impl AppState {
         let root = project.and_then(|project| project.folder_path.as_deref());
         let read = project.is_some_and(|project| project.is_granted(FolderPermission::Read));
         let write = project.is_some_and(|project| project.is_granted(FolderPermission::Write));
-        let exec = project.is_some_and(|project| project.is_granted(FolderPermission::Execute));
+        let exec = full_tools && project.is_some_and(|project| project.is_granted(FolderPermission::Execute));
         let s = run.settings;
         let git_writes = read && write;
         let git = if git_writes { GitTool::with_writes() } else { GitTool::read_only() };
         let mut tools: Vec<Box<dyn Tool + Send + Sync>> = Vec::new();
         if read {
             tools.push(Box::new(ReadFileTool));
-            tools.push(Box::new(git));
+            if full_tools {
+                tools.push(Box::new(git));
+            }
         }
         if read && write {
             tools.push(Box::new(EditFileTool));
@@ -139,7 +176,7 @@ impl AppState {
         if exec {
             tools.push(Box::new(ExecuteTool::for_project(git)));
         }
-        if use_tools {
+        if full_tools {
             tools.extend(run.servers.tools(&s.mcp_servers, &run.cancelled));
         }
         let names: Vec<&str> = tools.iter().map(|tool| tool.name()).collect();
@@ -163,7 +200,7 @@ impl AppState {
         let choices = self.choices.lock().unwrap().clone();
         let backend = self.backend();
         let limits = Self::context_limits(&*backend, s, &choices);
-        let previous = previous.as_deref().filter(|_| Self::server_session_eligible(s, &limits));
+        let previous = previous.as_deref().filter(|_| !local_replay && Self::server_session_eligible(s, &limits));
         let context_ceiling =
             if limits.strategy == ContextStrategy::StopAtLimit { limits.context_ceiling() } else { 0 };
         let allowance = if context_ceiling == 0 { limits.fold_ceiling() as u64 } else { context_ceiling };
@@ -230,7 +267,13 @@ impl AppState {
             backend: &*backend,
             choices,
             system,
-            replay: Mutex::new(Replay { summary, folded: 0, prefix: Vec::new(), initial_len: history.len() }),
+            replay: Mutex::new(Replay {
+                summary,
+                folded: 0,
+                partial: false,
+                prefix: Vec::new(),
+                initial_len: history.len(),
+            }),
             limits,
             cancelled: Arc::clone(&ctx.1),
             compacting: &self.auto_compacting,
@@ -294,6 +337,8 @@ impl AppState {
                 .and_then(|retained| self.commit_compacted_context(&retained, replay.summary.as_deref().unwrap()));
             if let Err(error) = saved {
                 failure = Some(format!("Automatic compaction could not be saved: {error}"));
+            } else if let Some(observe) = observe {
+                observe(ObservedTurn::Compacted { id: &turn_id, partial: replay.partial });
             }
         }
         if !ctx.1.load(Ordering::Relaxed) {
@@ -404,6 +449,7 @@ fn tool_context(
 struct Replay {
     summary: Option<String>,
     folded: usize,
+    partial: bool,
     prefix: Vec<Msg>,
     initial_len: usize,
 }
@@ -462,6 +508,7 @@ impl Source<'_> {
             CompactionOutcome::SummaryRefused(reason) => return Err(format!("Automatic compaction failed: {reason}")),
         };
         replay.folded += folded;
+        replay.partial |= reason.is_some();
         replay.prefix = history[..replay.folded]
             .iter()
             .enumerate()
@@ -608,28 +655,44 @@ struct Sink<'a> {
     cancelled: Arc<AtomicBool>,
     counter: AtomicUsize,
     reply: Mutex<Option<(String, String)>>,
+    observe: Option<&'a TurnObserver<'a>>,
 }
 
 impl Sink<'_> {
     fn started(&self, item: Item) {
-        self.app.apply(&ThreadEvent::ItemStarted { thread_id: "th_1".into(), turn_id: self.turn.clone(), item });
+        let event = ThreadEvent::ItemStarted { thread_id: "th_1".into(), turn_id: self.turn.clone(), item };
+        self.app.apply(&event);
+        if let Some(observe) = self.observe {
+            observe(ObservedTurn::Thread(&event));
+        }
     }
 
     // Do not fold this display item into model history a second time.
     fn completed(&self, item: Item) {
+        if let Some(observe) = self.observe {
+            observe(ObservedTurn::Thread(&ThreadEvent::ItemCompleted {
+                thread_id: "th_1".into(),
+                turn_id: self.turn.clone(),
+                item: item.clone(),
+            }));
+        }
         let mut active = self.app.active.lock().unwrap();
         let mut rows = self.app.rows.lock().unwrap();
         crate::Emitter::storing(&mut rows, &mut active.items, "th_1", &self.turn).completed(item);
     }
 
     fn delta(&self, id: &str, kind: ItemKind, delta: &str) {
-        self.app.apply(&ThreadEvent::ItemDelta {
+        let event = ThreadEvent::ItemDelta {
             thread_id: "th_1".into(),
             turn_id: self.turn.clone(),
             item_id: id.into(),
             kind,
             delta: delta.into(),
-        });
+        };
+        self.app.apply(&event);
+        if let Some(observe) = self.observe {
+            observe(ObservedTurn::Thread(&event));
+        }
     }
 }
 

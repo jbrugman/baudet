@@ -83,7 +83,16 @@ impl LineDiff {
 }
 
 fn coarse(a: &[String], b: &[String]) -> Vec<Op> {
-    a.iter().map(|line| Op::Remove(line.clone())).chain(b.iter().map(|line| Op::Add(line.clone()))).collect()
+    let head = a.iter().zip(b).take_while(|(old, new)| old == new).count();
+    let tail = a[head..].iter().rev().zip(b[head..].iter().rev()).take_while(|(old, new)| old == new).count();
+    a[..head]
+        .iter()
+        .cloned()
+        .map(Op::Context)
+        .chain(a[head..a.len() - tail].iter().cloned().map(Op::Remove))
+        .chain(b[head..b.len() - tail].iter().cloned().map(Op::Add))
+        .chain(a[a.len() - tail..].iter().cloned().map(Op::Context))
+        .collect()
 }
 
 fn lines(text: &str) -> Vec<String> {
@@ -99,12 +108,41 @@ pub struct UnifiedDiff;
 impl UnifiedDiff {
     pub fn render(old_name: &str, new_name: &str, ops: &[Op]) -> String {
         let mut out = format!("--- {old_name}\n+++ {new_name}\n");
-        for op in ops {
-            match op {
-                Op::Context(text) => out.push_str(&format!(" {text}\n")),
-                Op::Add(text) => out.push_str(&format!("+{text}\n")),
-                Op::Remove(text) => out.push_str(&format!("-{text}\n")),
+        const CONTEXT: usize = 3;
+        let mut hunks: Vec<std::ops::Range<usize>> = Vec::new();
+        for (index, op) in ops.iter().enumerate() {
+            if matches!(op, Op::Context(_)) {
+                continue;
             }
+            let start = index.saturating_sub(CONTEXT);
+            let end = (index + CONTEXT + 1).min(ops.len());
+            match hunks.last_mut() {
+                Some(previous) if start <= previous.end => previous.end = end,
+                _ => hunks.push(start..end),
+            }
+        }
+
+        let (mut old_line, mut new_line, mut cursor) = (0, 0, 0);
+        for hunk in hunks {
+            // The skipped operations between hunks are all unchanged lines.
+            old_line += hunk.start - cursor;
+            new_line += hunk.start - cursor;
+            let block = &ops[hunk.clone()];
+            let old_count = block.iter().filter(|op| !matches!(op, Op::Add(_))).count();
+            let new_count = block.iter().filter(|op| !matches!(op, Op::Remove(_))).count();
+            let old_start = old_line + usize::from(old_count != 0);
+            let new_start = new_line + usize::from(new_count != 0);
+            out.push_str(&format!("@@ -{old_start},{old_count} +{new_start},{new_count} @@\n"));
+            for op in block {
+                match op {
+                    Op::Context(text) => out.push_str(&format!(" {text}\n")),
+                    Op::Add(text) => out.push_str(&format!("+{text}\n")),
+                    Op::Remove(text) => out.push_str(&format!("-{text}\n")),
+                }
+            }
+            old_line += old_count;
+            new_line += new_count;
+            cursor = hunk.end;
         }
         out
     }
@@ -168,14 +206,38 @@ mod tests {
         let big_old = "x\n".repeat(MAX_LINES + 1);
         let ops = LineDiff::diff(&big_old, "y\n");
         let first_add = ops.iter().position(|op| matches!(op, Op::Add(_))).expect("er moet een toevoeging in zitten");
-        assert_eq!(first_add, MAX_LINES + 2, "alle oude regels eerst weg, dan pas de nieuwe");
+        assert_eq!(
+            first_add,
+            MAX_LINES + 1,
+            "oude regels verdwijnen voor de toevoeging, met de gedeelde slotregel als context"
+        );
         assert!(ops[..first_add].iter().all(|op| matches!(op, Op::Remove(_))));
     }
 
     #[test]
     fn the_render_carries_the_header_and_the_three_prefixes() {
         let ops = LineDiff::diff("a\nb\nc\n", "a\nX\nc\n");
-        assert_eq!(UnifiedDiff::render("a/x.txt", "b/x.txt", &ops), "--- a/x.txt\n+++ b/x.txt\n a\n-b\n+X\n c\n \n");
+        assert_eq!(
+            UnifiedDiff::render("a/x.txt", "b/x.txt", &ops),
+            "--- a/x.txt\n+++ b/x.txt\n@@ -1,4 +1,4 @@\n a\n-b\n+X\n c\n \n"
+        );
+    }
+
+    #[test]
+    fn given_a_long_file_when_one_line_is_added_then_the_preview_keeps_only_nearby_context() {
+        for length in [250, MAX_LINES + 100] {
+            let lines: Vec<_> = (1..=length).map(|line| format!("line {line:04}")).collect();
+            let original = lines.join("\n");
+            let mut updated = lines;
+            updated.insert(125, "one new line".into());
+            let ops = LineDiff::diff(&original, &updated.join("\n"));
+            let preview = UnifiedDiff::render("a/README.md", "b/README.md", &ops);
+            assert!(preview.contains("@@ -123,6 +123,7 @@"));
+            assert!(preview.contains("+one new line"));
+            assert_eq!(preview.lines().count(), 10);
+            assert!(!preview.contains("line 0001"));
+            assert!(!preview.contains(&format!("line {length:04}")));
+        }
     }
 
     #[test]

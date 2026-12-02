@@ -1,6 +1,8 @@
 //! Conversation state, turn orchestration, and display-row reduction.
 
+pub mod acp;
 pub mod compaction;
+pub mod provider;
 pub mod reducer;
 pub mod session;
 
