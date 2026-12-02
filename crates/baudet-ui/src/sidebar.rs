@@ -70,6 +70,7 @@ pub struct PermissionState {
     pub read: bool,
     pub write: bool,
     pub execute: bool,
+    pub elevated: bool,
     pub checkbox_enabled: bool,
     pub disk_capability: Option<String>,
 }
@@ -163,6 +164,7 @@ impl SidebarModel {
             read: project.is_granted(FolderPermission::Read),
             write: project.is_granted(FolderPermission::Write),
             execute: project.is_granted(FolderPermission::Execute),
+            elevated: project.is_granted(FolderPermission::Elevated),
             checkbox_enabled: project.folder_path.is_some(),
         })
     }
@@ -230,13 +232,16 @@ impl SidebarModel {
         .map_err(|error| error.to_string())
     }
 
-    pub fn set_permissions(&mut self, read: bool, write: bool, execute: bool) -> Result<(), String> {
+    pub fn set_permissions(&mut self, read: bool, write: bool, execute: bool, elevated: bool) -> Result<(), String> {
         let project = match self.selected_project() {
             Some(project) => project,
             None => return Ok(()),
         };
         let Some(path) = project.folder_path else { return Ok(()) };
-        let bits = if execute {
+        // Elevated is an additive option on top of the checked rights, not a tier:
+        // write and execute must survive ticking it, and execute must survive
+        // while Elevated is on.
+        let mut bits = if execute {
             Permissions::encode([FolderPermission::Execute])
         } else if write {
             Permissions::encode([FolderPermission::Write])
@@ -245,6 +250,9 @@ impl SidebarModel {
         } else {
             0
         };
+        if elevated {
+            bits = Permissions::with(bits, FolderPermission::Elevated, true);
+        }
         self.catalog.set_folder(&project.id, Some(&path), bits).map_err(|error| error.to_string())
     }
 

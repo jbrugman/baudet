@@ -477,6 +477,7 @@ fn permission_boxes(ui: &mut Ui, state: &PermissionState, model: &mut SidebarMod
     let mut read = state.read;
     let mut write = state.write;
     let mut execute = state.execute;
+    let mut elevated = state.elevated;
     ui.horizontal_wrapped(|ui| {
         let previous = ui.style().visuals.widgets.clone();
         let style = ui.style_mut();
@@ -493,17 +494,21 @@ fn permission_boxes(ui: &mut Ui, state: &PermissionState, model: &mut SidebarMod
             ui.checkbox(&mut read, Texts::get(Key::PermRead));
             ui.checkbox(&mut write, Texts::get(Key::PermWrite));
             ui.checkbox(&mut execute, Texts::get(Key::PermExecute));
+            ui.checkbox(&mut elevated, Texts::get(Key::PermElevated)).on_hover_text(Texts::get(Key::TipElevated));
         });
         ui.style_mut().visuals.widgets = previous;
     });
-    if (read, write, execute) != (state.read, state.write, state.execute) {
+    if (read, write, execute, elevated) != (state.read, state.write, state.execute, state.elevated) {
+        // Unticking read also unticks elevation: elevated commands run inside the
+        // folder, so they cannot outlive the folder's own Read access.
         if !read && state.read {
             write = false;
             execute = false;
+            elevated = false;
         } else if !write && state.write {
             execute = false;
         }
-        let _ = model.set_permissions(read, write, execute);
+        let _ = model.set_permissions(read, write, execute, elevated);
     }
 }
 

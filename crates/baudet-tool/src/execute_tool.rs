@@ -158,14 +158,24 @@ impl Tool for ExecuteTool {
             let script_arg = script.file_name().and_then(|name| name.to_str()).map(|name| format!("/tmp/{name}"));
             #[cfg(not(target_os = "linux"))]
             let script_arg = script.to_str().map(str::to_owned);
+            let toolchain_home = ctx
+                .elevated_granted
+                .then(|| std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")))
+                .flatten()
+                .map(PathBuf::from)
+                .filter(|home| home.is_absolute())
+                .and_then(|home| home.canonicalize().ok());
             match script_arg {
                 Some(script_arg) => run_sandboxed(
                     &["/bin/bash", &script_arg],
                     &cwd,
                     temp,
                     timeout,
-                    ctx.read_granted,
-                    ctx.write_granted,
+                    SandboxAccess {
+                        read: ctx.read_granted,
+                        write: ctx.write_granted,
+                        toolchain_home: toolchain_home.as_deref(),
+                    },
                     |_| {},
                 ),
                 None => Err(command_start_error()),
@@ -233,14 +243,38 @@ fn run_staged(script: &Path, cwd: &Path, temp: &Path, timeout: u64) -> Option<cr
     .ok()
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn toolchain_paths(home: &Path) -> [(&'static str, PathBuf, bool); 3] {
+    [
+        ("CARGO_BIN", home.join(".cargo/bin"), false),
+        ("RUSTUP_TOOLCHAINS", home.join(".rustup/toolchains"), false),
+        ("RUSTUP_SETTINGS", home.join(".rustup/settings.toml"), true),
+    ]
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn configure_toolchain(command: &mut std::process::Command, home: &Path) {
+    // Keep Cargo's own home under the sandbox HOME. Only Rustup needs the
+    // location of the installed toolchain and its read-only settings.
+    if let Ok(path) = std::env::join_paths([home.join(".cargo/bin"), "/usr/bin".into(), "/bin".into()]) {
+        command.env("PATH", path);
+    }
+    command.env("RUSTUP_HOME", home.join(".rustup"));
+}
+
+pub(crate) struct SandboxAccess<'a> {
+    pub read: bool,
+    pub write: bool,
+    pub toolchain_home: Option<&'a Path>,
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn run_sandboxed(
     command: &[&str],
     cwd: &Path,
     temp: &Path,
     timeout: u64,
-    read_granted: bool,
-    write_granted: bool,
+    SandboxAccess { read: read_granted, write: write_granted, toolchain_home }: SandboxAccess<'_>,
     configure: impl FnOnce(&mut std::process::Command),
 ) -> Result<crate::process_runner::ProcessOutcome, String> {
     let mut profile = String::from(
@@ -273,11 +307,28 @@ pub(crate) fn run_sandboxed(
     let project_param = format!("PROJECT={cwd_param}");
     let temp_param = format!("TEMP={temp_param}");
     let program_param = format!("PROGRAM={}", command.first().ok_or_else(command_start_error)?);
-    let mut argv =
-        vec!["/usr/bin/sandbox-exec", "-D", &project_param, "-D", &temp_param, "-D", &program_param, "-p", &profile];
+    let mut parameters = vec![project_param, temp_param, program_param];
+    if let Some(home) = toolchain_home {
+        // Cargo's system TLS library may read this configuration at startup.
+        profile.push_str("(allow file-read-data (literal \"/private/etc/ssl/openssl.cnf\"))\n");
+        for (key, path, is_file) in toolchain_paths(home) {
+            let Some(path) = path.to_str() else { continue };
+            let filter = if is_file { "literal" } else { "subpath" };
+            profile.push_str(&format!("(allow file-read-data ({filter} (param \"{key}\")))\n"));
+            parameters.push(format!("{key}={path}"));
+        }
+    }
+    let mut argv = vec!["/usr/bin/sandbox-exec"];
+    for parameter in &parameters {
+        argv.extend(["-D", parameter]);
+    }
+    argv.extend(["-p", &profile]);
     argv.extend_from_slice(command);
     ProcessRunner::run_with(&argv, cwd, Duration::from_secs(timeout), |command| {
         command.env_clear().env("PATH", "/usr/bin:/bin").env("HOME", temp).env("TMPDIR", temp);
+        if let Some(home) = toolchain_home {
+            configure_toolchain(command, home);
+        }
         configure(command);
     })
     .map_err(|error| format!("could not start the macOS workspace sandbox: {error}"))
@@ -289,8 +340,7 @@ pub(crate) fn run_sandboxed(
     cwd: &Path,
     temp: &Path,
     timeout: u64,
-    read_granted: bool,
-    write_granted: bool,
+    SandboxAccess { read: read_granted, write: write_granted, toolchain_home }: SandboxAccess<'_>,
     configure: impl FnOnce(&mut std::process::Command),
 ) -> Result<crate::process_runner::ProcessOutcome, String> {
     let (Some(project_path), Some(temp_path)) = (cwd.to_str(), temp.to_str()) else {
@@ -339,10 +389,21 @@ pub(crate) fn run_sandboxed(
     } else {
         argv.extend(["--dir", "/workspace"]);
     }
+    let paths = toolchain_home.map(toolchain_paths);
+    if let Some(paths) = &paths {
+        for (_, path, _) in paths {
+            if let Some(path) = path.to_str() {
+                argv.extend(["--ro-bind-try", path, path]);
+            }
+        }
+    }
     argv.extend(["--chdir", "/workspace", "--"]);
     argv.extend_from_slice(command);
     ProcessRunner::run_with(&argv, cwd, Duration::from_secs(timeout), |command| {
         command.env_clear().env("PATH", "/usr/bin:/bin").env("HOME", "/tmp").env("TMPDIR", "/tmp");
+        if let Some(home) = toolchain_home {
+            configure_toolchain(command, home);
+        }
         configure(command);
     })
     .map_err(|error| format!("could not start the Linux workspace sandbox (install Bubblewrap): {error}"))
@@ -354,8 +415,7 @@ pub(crate) fn run_sandboxed(
     _cwd: &Path,
     _temp: &Path,
     _timeout: u64,
-    _read_granted: bool,
-    _write_granted: bool,
+    SandboxAccess { read: _, write: _, toolchain_home: _ }: SandboxAccess<'_>,
     _configure: impl FnOnce(&mut std::process::Command),
 ) -> Result<crate::process_runner::ProcessOutcome, String> {
     Err("workspace isolation is unavailable on this platform".into())
@@ -676,6 +736,59 @@ mod tests {
 mod workspace_tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    #[cfg_attr(target_os = "linux", ignore = "requires Bubblewrap and user namespaces")]
+    fn given_toolchain_access_when_a_project_runs_cargo_then_the_shim_is_available_but_credentials_stay_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let project = tempfile::tempdir().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let canonical_home = home.path().canonicalize().unwrap();
+        let cargo = canonical_home.join(".cargo/bin/cargo");
+        let credentials = canonical_home.join(".cargo/credentials.toml");
+        fs::create_dir_all(cargo.parent().unwrap()).unwrap();
+        fs::write(&cargo, "#!/bin/bash\nprintf 'toolchain-available\\n'\n").unwrap();
+        fs::set_permissions(&cargo, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(&credentials, "fixture only").unwrap();
+
+        let outcome = run_sandboxed(
+            &["/bin/bash", "-c", "cargo --version && ! /bin/cat \"$1\"", "_", credentials.to_str().unwrap()],
+            &project.path().canonicalize().unwrap(),
+            &temp.path().canonicalize().unwrap(),
+            5,
+            SandboxAccess { read: true, write: true, toolchain_home: Some(&canonical_home) },
+            |_| {},
+        )
+        .unwrap();
+
+        assert_eq!(outcome.exit_code, Some(0), "{}", outcome.body());
+        assert_eq!(outcome.stdout.text.trim(), "toolchain-available");
+        assert!(!outcome.body().contains("fixture only"));
+    }
+
+    #[test]
+    #[cfg_attr(target_os = "linux", ignore = "requires Bubblewrap and user namespaces")]
+    fn given_an_absent_rust_installation_when_a_project_runs_a_regular_command_then_the_command_still_works() {
+        let project = tempfile::tempdir().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let canonical_home = home.path().canonicalize().unwrap();
+
+        let outcome = run_sandboxed(
+            &["/bin/bash", "-c", "printf regular"],
+            &project.path().canonicalize().unwrap(),
+            &temp.path().canonicalize().unwrap(),
+            5,
+            SandboxAccess { read: true, write: true, toolchain_home: Some(&canonical_home) },
+            |_| {},
+        )
+        .unwrap();
+
+        assert_eq!(outcome.exit_code, Some(0), "{}", outcome.body());
+        assert_eq!(outcome.stdout.text, "regular");
+    }
 
     #[test]
     #[cfg_attr(target_os = "linux", ignore = "requires Bubblewrap and user namespaces")]

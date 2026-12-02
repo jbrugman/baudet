@@ -291,6 +291,8 @@ pub enum Key {
     PermRead,
     PermWrite,
     PermExecute,
+    PermElevated,
+    TipElevated,
     DiskCapPrefix,
     CapReadable,
     CapWritable,
@@ -742,6 +744,10 @@ fn en(k: Key) -> &'static str {
         Key::PermRead => r"Read",
         Key::PermWrite => r"Write",
         Key::PermExecute => r"Execute",
+        Key::PermElevated => r"Elevated",
+        Key::TipElevated => {
+            r"Allow the agent to run shell commands with cargo/rustc on the PATH (runs inside the project folder)."
+        }
         Key::DiskCapPrefix => r"on disk: ",
         Key::CapReadable => r"readable",
         Key::CapWritable => r"writable",
@@ -1235,6 +1241,10 @@ fn nl(k: Key) -> &'static str {
         Key::PermRead => r"Lezen",
         Key::PermWrite => r"Schrijven",
         Key::PermExecute => r"Uitvoeren",
+        Key::PermElevated => r"Verhoogd",
+        Key::TipElevated => {
+            r"Sta toe dat de agent shell-commando's met cargo/rustc op het PATH draait (binnen de projectmap)."
+        }
         Key::DiskCapPrefix => r"op schijf: ",
         Key::CapReadable => r"leesbaar",
         Key::CapWritable => r"schrijfbaar",
@@ -1734,6 +1744,10 @@ fn fr(k: Key) -> &'static str {
         Key::PermRead => r"Lecture",
         Key::PermWrite => r"Écriture",
         Key::PermExecute => r"Exécution",
+        Key::PermElevated => r"Élevé",
+        Key::TipElevated => {
+            r"Autorise l'agent à exécuter des commandes shell avec cargo/rustc dans le PATH (dans le dossier du projet)."
+        }
         Key::DiskCapPrefix => r"sur le disque : ",
         Key::CapReadable => r"lisible",
         Key::CapWritable => r"inscriptible",
@@ -2249,6 +2263,8 @@ fn de(k: Key) -> &'static str {
         Key::PermRead => r"Lesen",
         Key::PermWrite => r"Schreiben",
         Key::PermExecute => r"Ausführen",
+        Key::PermElevated => r"Erhöht",
+        Key::TipElevated => r"Der Agent darf Shell-Befehle mit cargo/rustc im PATH ausführen (im Projektordner).",
         Key::DiskCapPrefix => r"auf Festplatte: ",
         Key::CapReadable => r"lesbar",
         Key::CapWritable => r"schreibbar",

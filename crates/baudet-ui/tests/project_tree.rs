@@ -259,7 +259,7 @@ fn de_rechtenvakjes_volgen_de_bits_van_de_catalogus() {
     let before = model.permission_state().expect("een geselecteerd project heeft een rechtenrij");
     assert!(!before.checkbox_enabled, "zonder map mogen de vakjes niet aanraakbaar zijn");
     assert!(before.disk_capability.is_none(), "zonder map is er geen schijf-rij");
-    model.set_permissions(true, true, true).unwrap();
+    model.set_permissions(true, true, true, false).unwrap();
     assert_eq!(stored(&model, &project.id).permissions, 0, "zonder map schreef de catalogus rechten bij");
 
     model.link_folder(&project.id, Some("/tmp")).unwrap();
@@ -281,7 +281,7 @@ fn de_rechtenvakjes_volgen_de_bits_van_de_catalogus() {
         "de schijf-rij gaat niet met de leesbaarheid in op woord"
     );
 
-    model.set_permissions(true, true, false).unwrap();
+    model.set_permissions(true, true, false, false).unwrap();
     assert_eq!(
         stored(&model, &project.id).permissions,
         Permissions::encode([FolderPermission::Read, FolderPermission::Write])
@@ -293,7 +293,7 @@ fn given_execute_access_when_switching_folders_then_only_read_is_granted() {
     let (_guard, _home, mut model) = model_in_tempdir();
     let project = model.add_project("Wissel").unwrap();
     model.link_folder(&project.id, Some("/tmp")).unwrap();
-    model.set_permissions(true, true, true).unwrap();
+    model.set_permissions(true, true, true, false).unwrap();
     model.link_folder(&project.id, Some("/var/tmp")).unwrap();
     let stored = stored(&model, &project.id);
     assert_eq!(
