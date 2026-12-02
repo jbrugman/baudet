@@ -13,11 +13,12 @@ use crate::panels::{self, Changes, SidebarIntent, Workspace, NO_FOLDER, NO_READ}
 use crate::rows::Row;
 use crate::settings::{self, SettingsCommand, SettingsEvent, SettingsView};
 use crate::sidebar::SidebarModel;
+use baudet_app::provider::{configured_backend, endpoint_from_settings};
 use baudet_app::session::{pump, ContextStatus};
 use baudet_app::AppState;
 use baudet_backend::protocol::Protocol;
 use baudet_backend::scripted::{Script, ScriptedBackend};
-use baudet_backend::transport::{Endpoint, ResponsesBackend};
+use baudet_backend::transport::Endpoint;
 use baudet_backend::Backend;
 use baudet_core::{AgentMessageItem, Item, ItemStatus, ThreadEvent};
 use baudet_i18n::{Key, Texts};
@@ -3550,12 +3551,13 @@ impl Startup {
 }
 
 const USAGE: &str =
-    "usage: baudet-ui [--screenshot=<file.png>] [--workspace=<folder>] [--home=<folder>] [--settings] [--fetch-models] [--endpoint=<address>] [--demo] [--send=<question>] [--discover]";
+    "usage: baudet-ui [--screenshot=<file.png>] [--workspace=<folder>] [--home=<folder>] [--settings] [--fetch-models] [--endpoint=<address>] [--demo] [--send=<question>] [--discover] | baudet-ui --acp [--home=<folder>]";
 const HELP: &str = "
 Baudet - a local-first coding assistant
 
 usage: baudet-ui [option]
 
+  --acp                 serve the Agent Client Protocol over stdin and stdout
   --screenshot <file>   draw the window, save a picture of it to <file> and exit,
   --screenshot=<file>   without taking focus from what you are doing
   --workspace <folder>  open <folder> in the filetree panel on startup
@@ -3744,33 +3746,6 @@ fn live_backend(
         Ok(backend) => (backend, notice),
         Err(error) => (TranscriptApp::demo_backend(), Some(format!("scripted player: {error}"))),
     }
-}
-
-fn configured_backend(settings: &baudet_settings::Settings, endpoint: Endpoint) -> Result<Arc<dyn Backend>, String> {
-    ResponsesBackend::with_sampling(endpoint, settings.reasoning.clone(), Some(settings.temperature), settings.top_p)
-        .map(|backend| Arc::new(backend) as Arc<dyn Backend>)
-        .map_err(|error| error.to_string())
-}
-
-fn endpoint_from_settings(settings: &baudet_settings::Settings) -> Result<Endpoint, String> {
-    let key = settings.resolved_key();
-    let provider =
-        baudet_settings::Provider::with_key(&settings.base_url, key.clone()).map_err(|error| error.to_string())?;
-    let dialect = settings
-        .protocol_word()
-        .and_then(Protocol::from_word)
-        .ok_or("no protocol chosen; use Scan endpoint in settings")?;
-    Ok(Endpoint {
-        base_url: provider.base_url().to_string(),
-        credential: match key {
-            Some(value) => baudet_backend::transport::Credential::typed(value),
-            None => baudet_backend::transport::Credential::none(),
-        },
-        protocol: dialect,
-        model: settings.model.clone().unwrap_or_default(),
-        store: false,
-        thinking_template: settings.thinking_template,
-    })
 }
 
 fn write_png(path: &std::path::Path, picture: &ColorImage) -> Result<(), String> {
