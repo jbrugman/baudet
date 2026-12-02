@@ -216,6 +216,9 @@ fn check_file_turn(decision: Option<&str>) {
             Permissions::encode([FolderPermission::Read, FolderPermission::Write, FolderPermission::Execute]),
         )
         .unwrap();
+    if baudet_projects::Project::supports_codex_mode() {
+        catalog.set_codex_mode(&project.id, true).unwrap();
+    }
     let accepted = decision == Some("accept");
     let finishes = decision.is_some();
     let provider = std::thread::spawn(move || {

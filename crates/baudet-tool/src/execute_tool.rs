@@ -413,6 +413,7 @@ mod tests {
         let mut context = ctx(Path::new("."), &approvals, true);
         context.root = None;
         context.auto_allow_provider = Box::new(|| vec!["rm -rf /".to_owned()]);
+        context.codex_mode = true;
         for tool in [ExecuteTool::default(), ExecuteTool::for_project(GitTool::default())] {
             for auto_safe in [true, false] {
                 context.auto_approve_safe = auto_safe;
@@ -675,6 +676,21 @@ mod tests {
 mod workspace_tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    #[cfg_attr(target_os = "linux", ignore = "requires Bubblewrap and user namespaces")]
+    fn given_codex_mode_in_an_executable_project_when_a_command_writes_then_it_runs_without_a_prompt() {
+        let project = tempfile::tempdir().unwrap();
+        let mut ctx = ToolContext::for_folder(project.path(), true, true, true);
+        ctx.codex_mode = true;
+        ctx.approve_command = Box::new(|_, _, _, _| panic!("the trusted project should run without approval"));
+        let tool = ExecuteTool::for_project(GitTool::read_only());
+
+        let result = tool.execute(&json!({"command": "echo verified > marker.txt"}), &ctx);
+
+        assert!(result.ok, "{}", result.output);
+        assert_eq!(fs::read_to_string(project.path().join("marker.txt")).unwrap(), "verified\n");
+    }
 
     #[test]
     #[cfg_attr(target_os = "linux", ignore = "requires Bubblewrap and user namespaces")]

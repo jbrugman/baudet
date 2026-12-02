@@ -106,13 +106,29 @@ impl Catalog {
         let folder = path.map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned);
         if project.folder_path != folder {
             project.agent_instructions = false;
+            project.codex_mode = false;
         }
         project.folder_path = folder;
         project.permissions = crate::permissions::Permissions::normalize(permissions);
+        if !project.is_granted(crate::FolderPermission::Execute) {
+            project.codex_mode = false;
+        }
         if !project.can_load_agent_instructions() {
             project.agent_instructions = false;
         }
         self.write(&mut state)
+    }
+
+    pub fn set_codex_mode(&self, id: &str, enabled: bool) -> Result<(), CatalogError> {
+        let (mut state, _file_lock) = self.lock_for_write()?;
+        let project = Self::project_mut(&mut state.data, id)?;
+        let was_enabled = project.codex_mode;
+        project.codex_mode = enabled && project.can_enable_codex_mode();
+        let result = self.write(&mut state);
+        if enabled && result.is_err() {
+            Self::project_mut(&mut state.data, id)?.codex_mode = was_enabled;
+        }
+        result
     }
 
     pub fn set_agent_instructions(&self, id: &str, enabled: bool) -> Result<(), CatalogError> {

@@ -772,6 +772,7 @@ impl TranscriptApp {
                         }
                     }
                 }
+                SidebarIntent::ProjectSettingsError(error) => self.status = error,
                 SidebarIntent::ProjectDeleted => {
                     let Some(id) = self.current_session.as_deref() else { continue };
                     if self.sidebar.catalog().session_assignment(id).is_none() {

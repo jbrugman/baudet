@@ -200,7 +200,8 @@ impl AppState {
         }
         let registry = ToolRegistry::new(tools);
         let instructions = project.and_then(AgentInstructions::open);
-        let ctx = tool_context(run, root, read, write, exec);
+        let codex_mode = exec && project.is_some_and(Project::codex_mode_enabled);
+        let ctx = tool_context(run, root, read, write, exec, codex_mode);
         let choices = self.choices.lock().unwrap().clone();
         let backend = self.backend();
         let limits = Self::context_limits(&*backend, s, &choices);
@@ -372,6 +373,7 @@ fn tool_context(
     read: bool,
     write: bool,
     exec: bool,
+    codex_mode: bool,
 ) -> (ToolContext, Arc<AtomicBool>) {
     let mut ctx = root.map_or_else(ToolContext::default, |root| ToolContext::for_folder(root, read, write, exec));
     let s = run.settings;
@@ -444,6 +446,7 @@ fn tool_context(
         }
     });
     ctx.auto_approve_safe = s.auto_approve_safe_commands;
+    ctx.codex_mode = codex_mode;
     ctx.auto_allow_provider = Box::new(move || pinned.lock().unwrap().clone());
     let trusted = s.trusted_commands.clone();
     ctx.trusted_commands_provider = Box::new(move || trusted.clone());

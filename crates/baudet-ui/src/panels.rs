@@ -206,6 +206,7 @@ pub enum SidebarIntent {
     OpenSession(String),
     DeleteSession(String),
     ProjectDeleted,
+    ProjectSettingsError(String),
 }
 
 fn split_grip(ui: &mut Ui, rect: egui::Rect, id: egui::Id, vertical: bool) -> egui::Response {
@@ -354,6 +355,32 @@ pub fn project_sidebar(
                     }
                     permission_boxes(ui, &state, model);
                     if let Some(project) = model.selected_project() {
+                        let mut codex_mode = project.codex_mode_enabled();
+                        let hint = if !baudet_projects::Project::supports_codex_mode() {
+                            Key::CodexModeUnsupported
+                        } else if !project.can_enable_codex_mode() {
+                            Key::CodexModeNeedsExecute
+                        } else {
+                            Key::TipCodexMode
+                        };
+                        let toggle = ui
+                            .add_enabled(
+                                project.can_enable_codex_mode(),
+                                egui::Checkbox::new(&mut codex_mode, Texts::get(Key::CodexMode)),
+                            )
+                            .on_disabled_hover_text(Texts::get(hint))
+                            .on_hover_text(Texts::get(hint));
+                        if toggle.changed() {
+                            if let Err(error) = model.catalog().set_codex_mode(&project.id, codex_mode) {
+                                intents.push(SidebarIntent::ProjectSettingsError(error.to_string()));
+                            }
+                        }
+                        if hint == Key::CodexModeUnsupported {
+                            ui.label(dim(Texts::get(hint)));
+                        }
+                        if codex_mode {
+                            ui.colored_label(crate::palette::DIFF_REMOVED, Texts::get(Key::WarningCodexMode));
+                        }
                         let mut enabled = project.agent_instructions;
                         let toggle = ui
                             .add_enabled(

@@ -229,6 +229,12 @@ Enable this option only for projects whose instructions you trust. Baudet's
 folder permissions and tool approvals apply to any action the model requests.
 Claude and Codex runtime settings, hooks, and plugins are outside this feature.
 
+### Codex mode for trusted projects
+
+On macOS and Linux, enable **Codex mode** in a linked project's folder permissions after granting **Execute**. Shell commands then run in that project's sandbox without a prompt for each command. New and existing projects start with Codex mode off unless you enable it for that project. Linking a different folder or removing Execute revokes the grant.
+
+Parallel shell execution still requires the existing safe-read and auto-approval checks. Commands that can write run sequentially, including in Codex mode.
+
 ### Data directory
 
 Baudet stores settings, projects, and conversations locally.

@@ -61,6 +61,7 @@ mod tests {
             folder_path: folder.map(str::to_owned),
             permissions,
             agent_instructions: false,
+            codex_mode: false,
             archived: false,
             created_at: 0,
         }

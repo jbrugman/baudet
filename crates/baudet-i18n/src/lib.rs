@@ -203,6 +203,7 @@ pub enum Key {
     TipSendResponseId,
     TipMaxIterations,
     TipAutoApproveSafe,
+    TipCodexMode,
     StrategyRecent,
     StrategyRolling,
     StrategyStop,
@@ -233,6 +234,10 @@ pub enum Key {
     ApprovalDenied,
     ApprovalCancelled,
     AutoApproveSafe,
+    CodexMode,
+    CodexModeUnsupported,
+    CodexModeNeedsExecute,
+    WarningCodexMode,
     TranscriptWrap,
     TipTranscriptWrap,
     MaxParallelTurnsLabel,
@@ -663,6 +668,15 @@ fn en(k: Key) -> &'static str {
         Key::ApprovalDenied => r"denied",
         Key::ApprovalCancelled => r"cancelled",
         Key::AutoApproveSafe => r"Auto-approve safe read-only commands",
+        Key::CodexMode => r"Codex mode",
+        Key::CodexModeUnsupported => r"Codex mode is available on macOS and Linux.",
+        Key::CodexModeNeedsExecute => r"Enable Execute for this project to use Codex mode.",
+        Key::WarningCodexMode => {
+            r"WARNING: no approval prompt per command. Use only in trusted projects. Project permissions and the workspace sandbox remain; recursive root removal stays blocked."
+        }
+        Key::TipCodexMode => {
+            r"WARNING: disables the approval prompt for every shell command. Use only in trusted projects. Project permissions and the workspace sandbox remain enforced, and recursive removal of the filesystem root stays blocked."
+        }
         Key::TranscriptWrap => r"wrap long lines in the transcript",
         Key::TipTranscriptWrap => {
             r"On: a line longer than the pane folds to fit. Off: the line stays whole and a horizontal scrollbar appears, which suits diffs and long paths."
@@ -1145,6 +1159,15 @@ fn nl(k: Key) -> &'static str {
         Key::ApprovalDenied => r"geweiger",
         Key::ApprovalCancelled => r"geannuleerd",
         Key::AutoApproveSafe => r"Veilige alleen-lezen commando's automatisch goedkeuren",
+        Key::CodexMode => r"Codex-modus",
+        Key::CodexModeUnsupported => r"Codex-modus is beschikbaar op macOS en Linux.",
+        Key::CodexModeNeedsExecute => r"Geef dit project Execute-rechten om Codex-modus te gebruiken.",
+        Key::WarningCodexMode => {
+            r"WAARSCHUWING: geen prompt per commando. Gebruik alleen in vertrouwde projecten. Projectrechten en de workspace-sandbox blijven; recursieve verwijdering van de systeemwortel blijft geblokkeerd."
+        }
+        Key::TipCodexMode => {
+            r"WAARSCHUWING: dit schakelt de prompt voor elk shell-commando uit. Gebruik dit alleen in vertrouwde projecten. Projectrechten en de workspace-sandbox blijven gelden; recursieve verwijdering van de systeemwortel blijft geblokkeerd."
+        }
         Key::TranscriptWrap => r"lange regels in het transcript afbreken",
         Key::TipTranscriptWrap => {
             r"Aan: een regel breder dan het paneel vouwt zich. Uit: de regel blijft heel en er verschijnt een horizontale scrollbalk, handig voor diffs en lange paden."
@@ -1637,6 +1660,15 @@ fn fr(k: Key) -> &'static str {
         Key::ApprovalDenied => r"refusé",
         Key::ApprovalCancelled => r"annulé",
         Key::AutoApproveSafe => r"Approuver automatiquement les commandes en lecture seule sûres",
+        Key::CodexMode => r"Mode Codex",
+        Key::CodexModeUnsupported => r"Le mode Codex est disponible sur macOS et Linux.",
+        Key::CodexModeNeedsExecute => r"Accordez le droit Exécuter à ce projet pour utiliser le mode Codex.",
+        Key::WarningCodexMode => {
+            r"AVERTISSEMENT : aucune demande par commande. À utiliser uniquement dans des projets de confiance. Les permissions du projet et la sandbox workspace restent ; la suppression récursive de la racine reste bloquée."
+        }
+        Key::TipCodexMode => {
+            r"AVERTISSEMENT : désactive la demande d'approbation pour chaque commande shell. À utiliser uniquement dans des projets de confiance. Les permissions du projet et la sandbox workspace restent appliquées, et la suppression récursive de la racine du système reste bloquée."
+        }
         Key::TranscriptWrap => r"retourner les lignes longues dans le transcript",
         Key::TipTranscriptWrap => {
             r"Activé : une ligne plus large que le panneau se replie. Désactivé : la ligne reste entière et une barre de défilement horizontale apparaît, adaptée aux diffs et aux chemins longs."
@@ -2139,6 +2171,17 @@ fn de(k: Key) -> &'static str {
         Key::ApprovalDenied => r"abgelehnt",
         Key::ApprovalCancelled => r"abgebrochen",
         Key::AutoApproveSafe => r"Sichere schreibgeschützte Befehle automatisch genehmigen",
+        Key::CodexMode => r"Codex-Modus",
+        Key::CodexModeUnsupported => r"Der Codex-Modus ist unter macOS und Linux verfügbar.",
+        Key::CodexModeNeedsExecute => {
+            r"Erteilen Sie diesem Projekt die Berechtigung Ausführen, um den Codex-Modus zu verwenden."
+        }
+        Key::WarningCodexMode => {
+            r"WARNUNG: keine Aufforderung pro Befehl. Nur in vertrauenswürdigen Projekten verwenden. Projektrechte und Workspace-Sandbox bleiben; rekursives Löschen des Wurzelverzeichnisses bleibt blockiert."
+        }
+        Key::TipCodexMode => {
+            r"WARNUNG: Deaktiviert die Freigabeaufforderung für jeden Shell-Befehl. Nur in vertrauenswürdigen Projekten verwenden. Projektrechte und der Workspace-Sandbox bleiben wirksam; rekursives Löschen des Dateisystemwurzels bleibt blockiert."
+        }
         Key::TranscriptWrap => r"Lange Zeilen im Transkript umbrechen",
         Key::TipTranscriptWrap => {
             r"Ein: eine Zeile, die breiter als der Bereich ist, wird umgebrochen. Aus: die Zeile bleibt ganz und ein horizontaler Scrollbalken erscheint, passend für Diffs und lange Pfade."
