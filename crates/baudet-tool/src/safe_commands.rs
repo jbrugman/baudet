@@ -305,34 +305,31 @@ fn is_family_trusted_program(program: &str) -> bool {
     program.strip_prefix("./").is_some_and(|name| !name.contains('/') && is_build_wrapper(name))
 }
 
-fn single_family_key(segment: &str) -> Option<String> {
-    if segment.trim().is_empty() {
-        return None;
-    }
+fn single_family_key(segment: &str) -> Result<String, TrustedEntryError> {
     let tokens: Vec<&str> = segment.split_whitespace().collect();
-    let program = tokens[0];
+    let program = *tokens.first().ok_or(TrustedEntryError::ShellSyntax)?;
     if !is_family_trusted_program(program) || is_blocked_program(program) {
-        return None;
+        return Err(TrustedEntryError::UnsupportedFamily);
     }
     if program == "git" {
-        let subcommand = *tokens.get(1)?;
+        let subcommand = *tokens.get(1).ok_or(TrustedEntryError::Arguments)?;
         if git_unsafe_trust_subcommands().contains(&subcommand) {
-            return None;
+            return Err(TrustedEntryError::Arguments);
         }
         let escapes = tokens.iter().any(|token| {
             let bare = strip_quotes(token);
             git_escape_flags().iter().any(|flag| bare.starts_with(flag))
         });
-        return if escapes { None } else { Some(format!("git {subcommand}")) };
+        return if escapes { Err(TrustedEntryError::Arguments) } else { Ok(format!("git {subcommand}")) };
     }
     let args: Vec<String> = tokens[1..].iter().map(|t| t.to_string()).collect();
     if tokens[1..].iter().any(|t| carries_write_or_exec_flag(program, t)) {
-        return None;
+        return Err(TrustedEntryError::Arguments);
     }
     if writes_to_positional_output(program, &args) {
-        return None;
+        return Err(TrustedEntryError::Arguments);
     }
-    Some(program.to_string())
+    Ok(program.to_string())
 }
 
 fn split_top_level(s: &str) -> Option<(Vec<String>, Vec<String>)> {
@@ -397,20 +394,31 @@ fn split_top_level(s: &str) -> Option<(Vec<String>, Vec<String>)> {
 }
 
 pub fn trusted_key(command: &str) -> Option<String> {
+    inspect_trusted_entry(command).ok()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrustedEntryError {
+    ShellSyntax,
+    UnsupportedFamily,
+    Arguments,
+}
+
+pub fn inspect_trusted_entry(command: &str) -> Result<String, TrustedEntryError> {
     let canonical = fold_spaces(command);
     if canonical.is_empty() {
-        return None;
+        return Err(TrustedEntryError::ShellSyntax);
     }
     if has_unsafe_outside_quotes(&canonical, &NON_SEGMENT_UNSAFE) {
-        return None;
+        return Err(TrustedEntryError::ShellSyntax);
     }
-    let (segments, operators) = split_top_level(&canonical)?;
+    let (segments, operators) = split_top_level(&canonical).ok_or(TrustedEntryError::ShellSyntax)?;
     let mut keys = Vec::with_capacity(segments.len());
     for segment in &segments {
         keys.push(single_family_key(segment)?);
     }
     if keys.len() == 1 {
-        return Some(keys.into_iter().next().unwrap());
+        return Ok(keys.remove(0));
     }
     let mut joined = keys[0].clone();
     for (i, op) in operators.iter().enumerate() {
@@ -419,7 +427,7 @@ pub fn trusted_key(command: &str) -> Option<String> {
         joined.push(' ');
         joined.push_str(&keys[i + 1]);
     }
-    Some(joined)
+    Ok(joined)
 }
 
 pub(crate) fn fold_spaces(command: &str) -> String {
