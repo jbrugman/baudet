@@ -150,10 +150,17 @@ pub const NOT_JSON: &str = "(not-json)";
 pub const NO_TYPE: &str = "(no-type)";
 
 #[derive(Debug, Default)]
+struct ResponseArguments {
+    json: String,
+    finalized: bool,
+}
+
+#[derive(Debug, Default)]
 pub struct TurnAccumulator {
     text: String,
     reasoning: String,
     calls: Vec<FunctionCall>,
+    response_arguments: std::collections::HashMap<String, ResponseArguments>,
     chat_calls: std::collections::BTreeMap<u64, FunctionCall>,
     events: Vec<(String, u32)>,
     samples: Vec<(String, String)>,
@@ -349,6 +356,31 @@ impl TurnAccumulator {
                     .or_else(|| Some(name.to_string()));
             }
         }
+        // Standalone argument events need an item ID to associate them with a call.
+        if let Some(item_id) = object.get("item_id").and_then(Value::as_str) {
+            match name {
+                "response.function_call_arguments.delta" => {
+                    if let Some(delta) = object.get("delta").and_then(Value::as_str) {
+                        let pending = self.response_arguments.entry(item_id.to_owned()).or_default();
+                        if !pending.finalized {
+                            pending.json.push_str(delta);
+                        }
+                    }
+                }
+                "response.function_call_arguments.done" => {
+                    if let Some(arguments) = string_field(object, "arguments") {
+                        let pending = self.response_arguments.entry(item_id.to_owned()).or_default();
+                        if !pending.finalized {
+                            pending.finalized = has_nonempty_arguments(&arguments);
+                            if pending.finalized || !has_nonempty_arguments(&pending.json) {
+                                pending.json = arguments;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         if let Some(Value::Array(output)) = response.get("output") {
             for item in output {
                 self.collect_output_item(item.as_object());
@@ -386,15 +418,29 @@ impl TurnAccumulator {
             return;
         };
         let Some(name) = string_field(item, "name") else { return };
-        let call_id = string_field(item, "call_id").or_else(|| string_field(item, "id"));
-        let arguments =
+        let item_id = item.get("id").and_then(Value::as_str);
+        let call_id = string_field(item, "call_id").or_else(|| item_id.map(str::to_owned));
+        let mut arguments =
             string_field(item, "arguments").or_else(|| item.get("arguments").map(Value::to_string)).unwrap_or_default();
+        if !has_nonempty_arguments(&arguments) {
+            if let Some(streamed) = item_id
+                .or(call_id.as_deref())
+                .and_then(|id| self.response_arguments.get(id))
+                .map(|pending| &pending.json)
+                .filter(|streamed| has_nonempty_arguments(streamed))
+            {
+                arguments.clone_from(streamed);
+            }
+        }
         let call = FunctionCall { call_id, name, arguments };
-        let seen = self.calls.iter().any(|existing| match (&call.call_id, &existing.call_id) {
+        if let Some(existing) = self.calls.iter_mut().find(|existing| match (&call.call_id, &existing.call_id) {
             (Some(id), Some(seen)) => id == seen,
             _ => existing.name == call.name && existing.arguments == call.arguments,
-        });
-        if !seen {
+        }) {
+            if has_nonempty_arguments(&call.arguments) {
+                existing.arguments = call.arguments;
+            }
+        } else {
             self.calls.push(call);
         }
     }
@@ -408,6 +454,11 @@ impl TurnAccumulator {
             }
         }
     }
+}
+
+/// Function tool arguments use JSON objects. Empty objects can be stream placeholders.
+fn has_nonempty_arguments(arguments: &str) -> bool {
+    serde_json::from_str::<Map<String, Value>>(arguments).is_ok_and(|object| !object.is_empty())
 }
 
 fn string_field(object: &Map<String, Value>, key: &str) -> Option<String> {

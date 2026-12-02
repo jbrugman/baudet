@@ -587,3 +587,75 @@ fn given_an_ide_session_without_a_prompt_when_the_agent_closes_then_no_session_d
     assert_eq!(storage_entries(), before);
     provider.join().unwrap();
 }
+
+#[test]
+fn given_streamed_native_read_arguments_when_acp_runs_the_tool_then_the_provider_receives_the_file() {
+    use baudet_projects::{Catalog, FolderPermission, Permissions};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = Client::with_settings(format!("http://{}", listener.local_addr().unwrap()), |settings| {
+        settings.protocol = Some("responses".into());
+    });
+    let workspace = client.root.join("workspace");
+    std::fs::create_dir_all(workspace.join("docs")).unwrap();
+    std::fs::write(workspace.join("docs/index.html"), "<h1>ACP fixture content</h1>").unwrap();
+    let catalog = Catalog::open(&client.root).unwrap();
+    let project = catalog.create_project("Fixture").unwrap();
+    catalog.set_folder(&project.id, workspace.to_str(), Permissions::encode([FolderPermission::Read])).unwrap();
+
+    let provider = std::thread::spawn(move || {
+        serve_models(&listener);
+        let (mut socket, request) = accept_request(&listener);
+        let tools = request["tools"].as_array().unwrap();
+        let read_file = tools.iter().find(|tool| tool["name"] == "read_file").unwrap();
+        assert_eq!(read_file["parameters"]["required"], json!(["file"]));
+        for event in [
+            json!({"type":"response.function_call_arguments.delta","item_id":"fc_1","delta":"{\"file\":"}),
+            json!({"type":"response.function_call_arguments.delta","item_id":"fc_1","delta":"\"docs/index.html\"}"}),
+            json!({"type":"response.function_call_arguments.done","item_id":"fc_1","arguments":"{\"file\":\"docs/index.html\"}"}),
+            json!({"type":"response.output_item.done","item":{
+                "type":"function_call","id":"fc_1","call_id":"c1","name":"read_file","arguments":"{}"
+            }}),
+            json!({"type":"response.completed","response":{"id":"resp_1","status":"completed"}}),
+        ] {
+            write!(socket, "data: {event}\n\n").unwrap();
+        }
+        drop(socket);
+
+        let (mut socket, request) = accept_request(&listener);
+        let input = request["input"].as_array().unwrap();
+        assert!(
+            input.iter().any(|entry| {
+                entry["type"] == "function_call_output"
+                    && entry["call_id"] == "c1"
+                    && entry["output"].as_str().is_some_and(|text| text.contains("<h1>ACP fixture content</h1>"))
+            }),
+            "{input:?}"
+        );
+        writeln!(socket,
+            "data: {{\"type\":\"response.output_text.delta\",\"delta\":\"I read the file.\"}}\n\ndata: {{\"type\":\"response.completed\",\"response\":{{\"id\":\"resp_2\",\"status\":\"completed\"}}}}\n"
+        ).unwrap();
+    });
+
+    client.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}));
+    client.receive();
+    client.send(json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":workspace}}));
+    let created = client.receive();
+    let id = created["result"]["sessionId"].as_str().unwrap();
+    client.send(json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{
+        "sessionId":id,"prompt":[{"type":"text","text":"Read docs/index.html"}]
+    }}));
+    let mut saw_answer = false;
+    loop {
+        let response = client.receive();
+        if response["id"] == 3 {
+            assert_eq!(response["result"]["stopReason"], "end_turn", "{response}");
+            break;
+        }
+        let update = &response["params"]["update"];
+        saw_answer |=
+            update["sessionUpdate"] == "agent_message_chunk" && update["content"]["text"] == "I read the file.";
+    }
+    assert!(saw_answer);
+    provider.join().unwrap();
+}

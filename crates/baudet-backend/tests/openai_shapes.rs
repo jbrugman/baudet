@@ -485,3 +485,82 @@ fn a_settings_word_round_trips_and_an_unknown_word_is_refused() {
     assert_eq!(Protocol::ChatCompletions.label(), "chat/completions");
     assert_eq!(Protocol::ChatCompletions.word(), "chat_completions");
 }
+
+#[test]
+fn given_streamed_function_arguments_when_the_item_has_an_empty_object_then_the_call_uses_the_streamed_file() {
+    let mut turn = TurnAccumulator::new();
+    for event in [
+        r#"{"type":"response.function_call_arguments.delta","item_id":"fc_1","delta":"{\"file\":"}"#,
+        r#"{"type":"response.function_call_arguments.delta","item_id":"fc_1","delta":"\"docs/index.html\"}"}"#,
+        r#"{"type":"response.output_item.done","item":{"type":"function_call","id":"fc_1","call_id":"c1","name":"read_file","arguments":"{}"}}"#,
+        r#"{"type":"response.completed","response":{"status":"completed"}}"#,
+    ] {
+        turn.feed(None, event);
+    }
+
+    let calls = turn.finish().function_calls;
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].call_id.as_deref(), Some("c1"));
+    assert_eq!(calls[0].arguments, r#"{"file":"docs/index.html"}"#);
+}
+
+#[test]
+fn given_an_empty_function_item_when_the_terminal_response_supplies_arguments_then_only_the_complete_call_is_returned()
+{
+    let mut turn = TurnAccumulator::new();
+    for event in [
+        r#"{"type":"response.output_item.done","item":{"type":"function_call","id":"fc_1","call_id":"c1","name":"read_file","arguments":"{}"}}"#,
+        r#"{"type":"response.completed","response":{"output":[{"type":"function_call","id":"fc_1","call_id":"c1","name":"read_file","arguments":"{\"file\":\"docs/index.html\"}"}]}}"#,
+    ] {
+        turn.feed(None, event);
+    }
+
+    let calls = turn.finish().function_calls;
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].call_id.as_deref(), Some("c1"));
+    assert_eq!(calls[0].arguments, r#"{"file":"docs/index.html"}"#);
+}
+
+#[test]
+fn given_completed_function_arguments_when_a_late_delta_arrives_then_the_completed_object_survives() {
+    let mut turn = TurnAccumulator::new();
+    for event in [
+        r#"{"type":"response.function_call_arguments.done","item_id":"fc_1","arguments":"{\"file\":\"docs/index.html\"}"}"#,
+        r#"{"type":"response.function_call_arguments.delta","item_id":"fc_1","delta":"unexpected fragment"}"#,
+        r#"{"type":"response.output_item.done","item":{"type":"function_call","id":"fc_1","call_id":"c1","name":"read_file","arguments":"{}"}}"#,
+    ] {
+        turn.feed(None, event);
+    }
+
+    assert_eq!(turn.finish().function_calls[0].arguments, r#"{"file":"docs/index.html"}"#);
+}
+
+#[test]
+fn given_completed_function_arguments_when_a_second_done_arrives_then_the_first_complete_object_survives() {
+    let mut turn = TurnAccumulator::new();
+    for event in [
+        r#"{"type":"response.function_call_arguments.done","item_id":"fc_1","arguments":"{\"file\":\"docs/index.html\"}"}"#,
+        r#"{"type":"response.function_call_arguments.done","item_id":"fc_1","arguments":"{\"file\":\"README.md\"}"}"#,
+        r#"{"type":"response.output_item.done","item":{"type":"function_call","id":"fc_1","call_id":"c1","name":"read_file","arguments":"{}"}}"#,
+    ] {
+        turn.feed(None, event);
+    }
+
+    assert_eq!(turn.finish().function_calls[0].arguments, r#"{"file":"docs/index.html"}"#);
+}
+
+#[test]
+fn given_an_item_without_an_item_id_when_arguments_are_keyed_by_call_id_then_the_file_is_recovered() {
+    let mut turn = TurnAccumulator::new();
+    for event in [
+        r#"{"type":"response.function_call_arguments.done","item_id":"c1","arguments":"{\"file\":\"docs/index.html\"}"}"#,
+        r#"{"type":"response.output_item.done","item":{"type":"function_call","call_id":"c1","name":"read_file","arguments":"{}"}}"#,
+    ] {
+        turn.feed(None, event);
+    }
+
+    let calls = turn.finish().function_calls;
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].call_id.as_deref(), Some("c1"));
+    assert_eq!(calls[0].arguments, r#"{"file":"docs/index.html"}"#);
+}
