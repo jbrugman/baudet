@@ -148,6 +148,18 @@ struct Entry {
     name: Option<String>,
     #[serde(default, rename = "context_length", alias = "max_context_length", alias = "max_model_len")]
     context_window: Option<u32>,
+    #[serde(default, rename = "model_type")]
+    model_type: Option<String>,
+}
+
+// Only text-in/text-out models belong in a chat picker; audio, embedding and other
+// specialised models would only be selectable dead ends. A server that does not label
+// its models at all keeps every entry, so filtering never hides a working chat model.
+fn is_chat_capable(model_type: &Option<String>) -> bool {
+    match model_type {
+        None => true,
+        Some(kind) => matches!(kind.trim().to_ascii_lowercase().as_str(), "llm" | "vlm"),
+    }
 }
 
 fn parse_listing(body: &str) -> Result<Vec<Model>, String> {
@@ -163,12 +175,12 @@ fn parse_listing(body: &str) -> Result<Vec<Model>, String> {
     };
     let mut models: Vec<Model> = entries
         .into_iter()
+        .filter(|entry| !entry.id.trim().is_empty() && is_chat_capable(&entry.model_type))
         .map(|entry| Model {
             id: entry.id,
             label: entry.name.filter(|n| !n.trim().is_empty()),
             context_window: entry.context_window,
         })
-        .filter(|model| !model.id.trim().is_empty())
         .collect();
     models.sort_by_key(|model| model.id.to_lowercase());
     models.dedup_by(|a, b| a.id == b.id);
@@ -332,6 +344,43 @@ mod tests {
     fn a_blank_id_is_not_offered_as_a_model() {
         let models = parse_listing(r#"{"data":[{"id":"  "},{"id":"real"}]}"#).unwrap();
         assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec!["real"]);
+    }
+
+    #[test]
+    fn given_labeled_types_when_listing_is_parsed_then_only_chat_models_remain() {
+        // Given a server that labels each model with its modality
+        let body = r#"{"data":[
+            {"id":"DeepSeek","model_type":"llm","max_model_len":1048576},
+            {"id":"GLM","model_type":"vlm","max_model_len":1048576},
+            {"id":"Qwen-TTS","model_type":"audio_tts"},
+            {"id":"whisper","model_type":"audio_stt"},
+            {"id":"bge-m3","model_type":"embedding"}
+        ]}"#;
+        // When the listing is parsed
+        let models = parse_listing(body).unwrap();
+        // Then only the text-in/text-out models are offered, keeping their window
+        assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec!["DeepSeek", "GLM"]);
+        assert_eq!(models[0].context_window, Some(1048576), "the chat window still travels with the model");
+    }
+
+    #[test]
+    fn given_the_types_are_mixed_case_when_listing_is_parsed_then_the_check_ignores_case() {
+        // Given types written however the server feels like
+        let body = r#"{"data":[{"id":"upper","model_type":"LLM"},{"id":"spaced","model_type":" VLM "},{"id":"shout","model_type":"EMBEDDING"}]}"#;
+        // When the listing is parsed
+        let models = parse_listing(body).unwrap();
+        // Then the chat models survive whatever casing or padding they arrived with
+        assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec!["spaced", "upper"]);
+    }
+
+    #[test]
+    fn given_a_server_that_labels_nothing_when_listing_is_parsed_then_every_model_is_kept() {
+        // Given a plain OpenAI/Ollama listing without any model_type field
+        let body = r#"{"data":[{"id":"gpt-whisper"},{"id":"some-embeddings"},{"id":"chat"}]}"#;
+        // When the listing is parsed
+        let models = parse_listing(body).unwrap();
+        // Then nothing is hidden, so a working chat model is never silently dropped
+        assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec!["chat", "gpt-whisper", "some-embeddings"]);
     }
 
     #[test]
