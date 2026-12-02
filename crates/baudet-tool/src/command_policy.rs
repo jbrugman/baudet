@@ -28,6 +28,15 @@ pub(crate) enum ShellDecision<'a> {
 }
 
 pub(crate) fn shell_decision<'a>(command: &str, pin: &'a str, ctx: &ToolContext, workspace: bool) -> ShellDecision<'a> {
+    if cfg!(any(target_os = "macos", target_os = "linux"))
+        && workspace
+        && ctx.read_granted
+        && ctx.auto_approve_safe
+        && safe_commands::is_safe_read_sequence(command)
+    {
+        return ShellDecision::Allow;
+    }
+
     let (_, literal) = shell_segments(command, true);
     let safe = safe_commands::is_safe(command);
     let family = command_signature::trusted_entry(command);
@@ -135,6 +144,69 @@ pub(crate) fn shell_segments(command: &str, split_redirections: bool) -> (Vec<&s
 #[cfg(test)]
 mod tests {
     use super::forbidden_reason;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    use super::{shell_decision, ShellDecision, ToolContext};
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn given_a_readable_workspace_when_listing_and_searching_with_stderr_suppressed_then_no_approval_is_needed() {
+        let context = ToolContext { read_granted: true, auto_approve_safe: true, ..Default::default() };
+        for command in [
+            r#"ls -la crates/baudet-ui/src 2>/dev/null; echo "---"; find crates -type d -iname "*chat*" -o -type d -iname "*message*" 2>/dev/null | head -20"#,
+            r#"ls -la crates/baudet-ui/src 2>/dev/null; echo "---"; find crates -type d -iname "\*chat\*" -o -type d -iname "\*message\*" 2>/dev/null | head -20"#,
+        ] {
+            assert!(matches!(shell_decision(command, "", &context, true), ShellDecision::Allow), "{command}");
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn given_a_readable_workspace_when_grep_searches_source_globs_in_a_pipeline_then_no_approval_is_needed() {
+        let context = ToolContext { read_granted: true, auto_approve_safe: true, ..Default::default() };
+        let command = r#"grep -rn "auto_approve_safe" crates --include=*.rs | grep -v test | head -12; echo === DEFAULT ===; grep -rn "auto_approve_safe" crates/baudet-settings/src/*.rs | head -12"#;
+        assert!(matches!(shell_decision(command, "", &context, true), ShellDecision::Allow));
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn given_read_auto_approval_when_a_sequence_has_an_unverified_operation_then_approval_is_required() {
+        let context = ToolContext { read_granted: true, auto_approve_safe: true, ..Default::default() };
+        for command in [
+            "ls | tee output.txt",
+            "ls > output.txt",
+            "ls 2>/dev/null.extra",
+            "ls 2>/dev/null; find . -delete | head -20",
+            r#"ls; find . "-exec" echo '{}' ';'"#,
+            r#"ls; rg pattern '--pre' helper"#,
+            "ls && echo $(pwd)",
+            "ls & echo ready",
+            "ls; cat *",
+            "grep pattern *.rs",
+            "grep pattern --include=*",
+            "grep pattern src/*/*.rs",
+            "grep pattern src/*.rs > out.txt",
+            "ls; sort --out result.txt",
+        ] {
+            assert!(matches!(shell_decision(command, "", &context, true), ShellDecision::Ask { .. }), "{command}");
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn given_read_auto_approval_when_workspace_isolation_or_read_permission_is_missing_then_a_pipeline_still_asks() {
+        let mut context = ToolContext { read_granted: true, auto_approve_safe: true, ..Default::default() };
+        let command = "ls 2>/dev/null | head -20";
+        assert!(matches!(shell_decision(command, "", &context, false), ShellDecision::Ask { .. }));
+        context.read_granted = false;
+        assert!(matches!(shell_decision(command, "", &context, true), ShellDecision::Ask { .. }));
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn given_read_auto_approval_is_disabled_when_a_read_pipeline_runs_then_approval_is_required() {
+        let context = ToolContext { read_granted: true, ..Default::default() };
+        assert!(matches!(shell_decision("ls | head -20", "", &context, true), ShellDecision::Ask { .. }));
+    }
 
     #[test]
     fn given_root_removal_text_when_it_is_quoted_or_commented_then_it_is_allowed() {

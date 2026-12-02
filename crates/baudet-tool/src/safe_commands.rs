@@ -247,6 +247,57 @@ pub fn is_safe(command: &str) -> bool {
     !writes_to_positional_output(program, &args)
 }
 
+pub(crate) fn is_safe_read_sequence(command: &str) -> bool {
+    if command.chars().any(|ch| ch.is_control() && ch != '\t' || ch.is_whitespace() && !matches!(ch, ' ' | '\t')) {
+        return false;
+    }
+    // Quoted find patterns can contain a literal backslash before a star. Keep
+    // escaped quotes and other escapes out of the top-level splitter.
+    if command.match_indices('\\').any(|(index, _)| !command[index + 1..].starts_with('*')) {
+        return false;
+    }
+    let Some((segments, operators)) = split_top_level(command) else { return false };
+    !operators.iter().any(|op| op == "&") && segments.iter().all(|segment| is_safe_read_segment(segment))
+}
+
+fn is_safe_read_segment(segment: &str) -> bool {
+    let literal = segment.strip_suffix("2>/dev/null").filter(|prefix| prefix.ends_with([' ', '\t'])).unwrap_or(segment);
+    let Some(tokens) = shlex::split(literal) else { return false };
+    let Some((program, args)) = tokens.split_first() else { return false };
+    if has_unsafe_outside_quotes(literal, &UNSAFE_CHARS) {
+        let grep_meta = UNSAFE_CHARS.map(|ch| if ch == '*' { '[' } else { ch });
+        if program != "grep"
+            || has_unsafe_outside_quotes(literal, &grep_meta)
+            || !args.iter().filter(|arg| arg.contains('*')).all(|arg| safe_grep_glob(arg))
+        {
+            return false;
+        }
+    }
+    // Only utilities whose supported arguments are read-only or explicitly
+    // screened below qualify for automatic approval of shell sequences.
+    matches!(program.as_str(), "ls" | "pwd" | "cat" | "head" | "tail" | "wc" | "grep" | "rg" | "find" | "echo")
+        && !args.iter().any(|arg| carries_write_or_exec_flag(program, arg))
+}
+
+fn safe_grep_glob(arg: &str) -> bool {
+    let path = if let Some(pattern) = arg.strip_prefix("--include=") {
+        if pattern.contains('/') {
+            return false;
+        }
+        pattern
+    } else {
+        if arg.starts_with('-') || !arg.contains('/') {
+            return false;
+        }
+        arg
+    };
+    let Some((prefix, suffix)) = path.split_once('*') else { return false };
+    suffix.starts_with('.')
+        && suffix.len() > 1
+        && suffix[1..].bytes().all(|byte| byte.is_ascii_alphanumeric())
+        && prefix.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'_' | b'-' | b'.'))
+}
+
 fn is_family_trusted_program(program: &str) -> bool {
     if !program.contains('/') {
         return true;
