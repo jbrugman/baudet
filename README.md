@@ -70,8 +70,10 @@ Configure workspace access in the **Baudet desktop app**:
 
 1. In **Settings**, set **Tool mode** to **ask before writing** or **auto (write without asking)**.
 2. Open the project details in Baudet.
-   Link the same root folder you opened in IntelliJ to exactly one active Baudet project and grant **Read**.
-3. Grant **Write** to enable proposed file edits.
+   Link the same root folder you opened in IntelliJ to exactly one active Baudet project and grant **Read**. 
+3. For a new workspace, type `/project-access` in the IDE chat to create or link a project. 
+   Use the same command later to give or revoke access.
+4. Grant **Write** to enable proposed file edits.
    IntelliJ asks you to approve each edit in either tool mode.
 
 Open a new IDE chat after changing **Tool mode**.
@@ -82,7 +84,7 @@ Baudet saves ACP chats using the desktop app’s chat storage. After closing the
 Chats are assigned by the linked workspace folder, even when **Read** or tool mode is disabled. Chats without a unique linked project appear under **Unassigned**.
 Use `--acp --home <folder>` to use a separate Baudet data directory.
 To share settings, projects and chats, both ACP and the desktop app must use the same data directory.
-The ACP integration ignores MCP servers supplied by IntelliJ.
+Grant **Execute** to enable sandboxed shell commands in ACP. Each command requires one-time approval. The ACP integration ignores MCP servers supplied by IntelliJ.
 See [JetBrains’ custom agent setup](https://www.jetbrains.com/help/ai-assistant/acp.html#add-a-custom-agent) for configuration details.
 
 ## Current state

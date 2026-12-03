@@ -16,12 +16,17 @@ const MAX_TIMEOUT_SECONDS: u64 = 600;
 #[derive(Debug, Default)]
 pub struct ExecuteTool {
     workspace: bool,
+    ask_once: bool,
     git: GitTool,
 }
 
 impl ExecuteTool {
     pub fn for_project(git: GitTool) -> Self {
-        Self { workspace: true, git }
+        Self { workspace: true, ask_once: false, git }
+    }
+
+    pub fn for_acp() -> Self {
+        Self { workspace: true, ask_once: true, git: GitTool::read_only() }
     }
 }
 
@@ -59,7 +64,7 @@ impl Tool for ExecuteTool {
             },
             "required": ["command"]
         });
-        if self.workspace && cfg!(any(target_os = "macos", target_os = "linux")) {
+        if self.workspace && !self.ask_once && cfg!(any(target_os = "macos", target_os = "linux")) {
             schema["properties"]["elevated"] = json!({
                 "type": "boolean",
                 "description": "Explicitly request locally installed toolchains and outbound network for this call only. Requires Codex mode and a one-time user approval. Omit for ordinary commands."
@@ -70,6 +75,7 @@ impl Tool for ExecuteTool {
 
     fn can_run_parallel(&self, args: &Value, ctx: &ToolContext) -> bool {
         ctx.exec_granted
+            && !self.ask_once
             && args.get("elevated").and_then(Value::as_bool) != Some(true)
             && args.get("command").and_then(Value::as_str).is_some_and(|command| {
                 ctx.auto_approve_safe
@@ -86,6 +92,7 @@ impl Tool for ExecuteTool {
     fn uses_codex_mode(&self, args: &Value, ctx: &ToolContext) -> bool {
         cfg!(any(target_os = "macos", target_os = "linux"))
             && self.workspace
+            && !self.ask_once
             && ctx.exec_granted
             && ctx.codex_mode
             && args.get("elevated").and_then(Value::as_bool) == Some(true)
@@ -109,6 +116,9 @@ impl Tool for ExecuteTool {
         let elevated = self.uses_codex_mode(args, ctx);
         if args.get("elevated").and_then(Value::as_bool) == Some(true) && !elevated {
             return fail("extended toolchain and network access requires Codex mode and a project shell command");
+        }
+        if self.ask_once && crate::git_tool::shell_git_calls(command).is_some() {
+            return fail("Git commands are unavailable in ACP shell mode");
         }
         if let Some(result) = self.git.execute_shell(command, ctx) {
             return result;
@@ -136,6 +146,8 @@ impl Tool for ExecuteTool {
                 reason: "This command requests installed toolchains and outbound network access. Project write restrictions still apply.",
                 pin: None,
             }
+        } else if self.ask_once {
+            command_policy::ShellDecision::Ask { reason: "ACP requires approval for each shell command.", pin: None }
         } else {
             command_policy::shell_decision(command, &pin, ctx, self.workspace)
         };

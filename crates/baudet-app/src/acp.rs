@@ -68,7 +68,8 @@ struct Session {
     app: AppState,
     settings: Settings,
     cwd: PathBuf,
-    project_id: Option<String>,
+    workspace_name: String,
+    project_setup_offered: AtomicBool,
     storage_lock: Mutex<Option<std::fs::File>>,
     registered: AtomicBool,
     models: Vec<Model>,
@@ -84,6 +85,9 @@ struct ActiveTurn {
 
 impl Session {
     fn new(cwd: PathBuf) -> Result<Self, String> {
+        let workspace_name = cwd.file_name().and_then(|name| name.to_str()).unwrap_or("IDE project").to_owned();
+        let cwd = cwd.canonicalize().unwrap_or(cwd);
+
         let settings = SettingsFile::default_location().read().settings().clone();
         let endpoint = endpoint_from_settings(&settings)?;
         let backend = configured_backend(&settings, endpoint)?;
@@ -102,13 +106,13 @@ impl Session {
                 models.insert(0, Model { id: id.clone(), label: None, context_window: None });
             }
         }
-        let project_id = Self::linked_project(&cwd).map(|project| project.id);
         app.set_request_choices(model.clone(), settings.reasoning.clone(), settings.max_output_tokens);
         Ok(Self {
             app,
             settings,
             cwd,
-            project_id,
+            workspace_name,
+            project_setup_offered: AtomicBool::new(false),
             storage_lock: Mutex::new(None),
             registered: AtomicBool::new(false),
             models,
@@ -128,12 +132,125 @@ impl Session {
 
     fn config_options(&self) -> Value {
         let model = self.model.lock().unwrap();
-        if model.is_none() {
-            return json!([]);
+        let mut choices = Vec::new();
+        if model.is_some() {
+            let options: Vec<_> =
+                self.models.iter().map(|entry| json!({"value":entry.id,"name":entry.display()})).collect();
+            choices.push(json!({"id":"model","name":"Model","category":"model","type":"select","currentValue":*model,"options":options}));
         }
-        let options: Vec<_> =
-            self.models.iter().map(|entry| json!({"value": entry.id, "name": entry.display()})).collect();
-        json!([{"id":"model","name":"Model","category":"model","type":"select","currentValue":*model,"options":options}])
+        json!(choices)
+    }
+
+    fn workspace_project(&self) -> Result<Option<Project>, String> {
+        if !self.cwd.is_dir() {
+            return Err("The IDE workspace directory is unavailable.".into());
+        }
+        let mut matches =
+            Catalog::open_default().map_err(|error| error.to_string())?.list_projects().into_iter().filter(|project| {
+                project.folder_path.as_ref().and_then(|path| PathBuf::from(path).canonicalize().ok()).as_ref()
+                    == Some(&self.cwd)
+            });
+        let project = matches.next();
+        if matches.next().is_some() || project.as_ref().is_some_and(|project| project.archived) {
+            return Err("Resolve the archived or duplicate workspace links in Baudet first.".into());
+        }
+        Ok(project)
+    }
+
+    fn manage_project_access(
+        &self,
+        session_id: &str,
+        permissions: &Permissions,
+        forms: bool,
+    ) -> Result<String, String> {
+        let project = self.workspace_project()?;
+        let default_name = project.as_ref().map_or(self.workspace_name.as_str(), |project| project.name.as_str());
+        let read = project.as_ref().is_none_or(|project| project.is_granted(FolderPermission::Read));
+        let write = project.as_ref().is_some_and(|project| project.is_granted(FolderPermission::Write));
+        let execute = project.as_ref().is_some_and(|project| project.is_granted(FolderPermission::Execute));
+        let cancelled = self.turn.lock().unwrap().as_ref().unwrap().cancelled.clone();
+        let rights = |read, write, execute| {
+            use baudet_projects::Permissions;
+            let bits = Permissions::with(0, FolderPermission::Read, read || write || execute);
+            let bits = Permissions::with(bits, FolderPermission::Write, write || execute);
+            Permissions::with(bits, FolderPermission::Execute, execute)
+        };
+        let current = if project.is_some() { access_label(rights(read, write, execute)) } else { "No linked project" };
+        let message = format!(
+            "Baudet project access for {}. Current access: {current}. Write includes Read; Execute includes both.",
+            self.cwd.display()
+        );
+        let (name, bits) = if forms {
+            let response = permissions.request("elicitation/create", json!({
+                "sessionId":session_id, "mode":"form","message":message,
+                "requestedSchema":{"type":"object","properties":{
+                    "name":{"type":"string","title":"Project name","default":default_name,"minLength":1,"maxLength":120},
+                    "read":{"type":"boolean","title":"Read","default":read},
+                    "write":{"type":"boolean","title":"Write","default":write},
+                    "execute":{"type":"boolean","title":"Execute (includes Write)","default":execute}
+                },"required":["name","read","write","execute"]}
+            }), &cancelled);
+            if response["action"] != "accept" || cancelled.load(Ordering::SeqCst) {
+                return Ok("Project access unchanged.".into());
+            }
+            let content = &response["content"];
+            if ["read", "write", "execute"]
+                .into_iter()
+                .any(|key| content.get(key).is_some_and(|value| !value.is_boolean()))
+            {
+                return Err("Invalid project permissions".into());
+            }
+            let bits = rights(
+                content["read"].as_bool().unwrap_or(read),
+                content["write"].as_bool().unwrap_or(write),
+                content["execute"].as_bool().unwrap_or(execute),
+            );
+            (content["name"].as_str().unwrap_or(default_name).trim().to_owned(), bits)
+        } else {
+            let tool_id = format!("project-access-{}", permissions.next_id.fetch_add(1, Ordering::Relaxed));
+            notify(
+                session_id,
+                json!({"sessionUpdate":"tool_call","toolCallId":tool_id,
+                "name":"project_access","title":message,"kind":"other","status":"pending"}),
+            )
+            .map_err(|e| e.to_string())?;
+            let response = permissions.request(
+                "session/request_permission",
+                json!({
+                    "sessionId":session_id,"toolCall":{"toolCallId":tool_id},
+                    "options":[
+                        {"optionId":"read","name":"Read","kind":"allow_once"},
+                        {"optionId":"write","name":"Read + Write","kind":"allow_once"},
+                        {"optionId":"execute","name":"Read + Write + Execute","kind":"allow_once"},
+                        {"optionId":"none","name":"Revoke all access","kind":"reject_once"},
+                        {"optionId":"cancel","name":"Keep current access","kind":"reject_once"}
+                    ]
+                }),
+                &cancelled,
+            );
+            let _ = notify(session_id, tool_status(&tool_id, ItemStatus::Completed));
+            if cancelled.load(Ordering::SeqCst) || response["outcome"]["outcome"] != "selected" {
+                return Ok("Project access unchanged.".into());
+            }
+            let bits = match response["outcome"]["optionId"].as_str() {
+                Some("read") => rights(true, false, false),
+                Some("write") => rights(true, true, false),
+                Some("execute") => rights(true, true, true),
+                Some("none") if project.is_some() => 0,
+                _ => return Ok("Project access unchanged.".into()),
+            };
+            (default_name.to_owned(), bits)
+        };
+        if name.is_empty() || name.chars().count() > 120 || name.chars().any(char::is_control) {
+            return Err("Invalid project name".into());
+        }
+        let linked = Catalog::open_default()
+            .and_then(|catalog| catalog.update_workspace_access(&self.cwd, project.as_ref(), &name, bits, session_id))
+            .map_err(|error| error.to_string())?;
+        if self.app.persists() {
+            self.app.assign_acp_project(linked.id)?;
+        }
+        Ok(format!("Project access for {}: {}.", linked.name, access_label(bits)))
     }
 
     fn project(&self) -> Option<Project> {
@@ -168,7 +285,8 @@ impl Session {
         if lock.is_none() {
             *lock = Some(baudet_store::Rollout::hold_for_acp(&root, id).map_err(|error| error.to_string())?);
         }
-        self.app.attach_acp_storage(&root, id, self.project_id.as_deref())
+        let project = Self::linked_project(&self.cwd);
+        self.app.attach_acp_storage(&root, id, project.as_ref().map(|project| project.id.as_str()))
     }
 
     fn save_turn(&self, id: &str, text: &str) -> Result<(), String> {
@@ -198,16 +316,32 @@ impl Session {
         permissions: Arc<Permissions>,
     ) -> Result<&'static str, String> {
         let cancelled = self.turn.lock().unwrap().as_ref().unwrap().cancelled.clone();
-        let active_edit = Arc::new(Mutex::new(None::<String>));
-        let approval_edit = Arc::clone(&active_edit);
+        let active_approval = Arc::new(Mutex::new(None::<String>));
+        let approval_item = Arc::clone(&active_approval);
         let approval_cancel = Arc::clone(&cancelled);
         let approval_session = session_id.to_owned();
         let approval = Arc::new(move |request| {
-            let ApprovalRequest::ApplyPatch { path, diff: Some(diff) } = request else {
-                return ApprovalDecision::Decline;
+            let Some(id) = approval_item.lock().unwrap().clone() else { return ApprovalDecision::Decline };
+            let (tool, accept, decline) = match request {
+                ApprovalRequest::ApplyPatch { path, diff: Some(diff) } => (
+                    json!({
+                        "toolCallId":id,"title":format!("Edit {path}"),"kind":"edit",
+                        "content":[{"type":"content","content":{"type":"text","text":format!("```diff\n{diff}\n```")}}]
+                    }),
+                    "Apply change",
+                    "Reject change",
+                ),
+                ApprovalRequest::RunCommand { command, cwd, .. } => (
+                    json!({
+                        "toolCallId":id,"title":"Run command","kind":"execute",
+                        "content":[{"type":"content","content":{"type":"text","text":format!("{}\n{command}", cwd.unwrap_or_default())}}]
+                    }),
+                    "Run once",
+                    "Deny",
+                ),
+                _ => return ApprovalDecision::Decline,
             };
-            let Some(id) = approval_edit.lock().unwrap().clone() else { return ApprovalDecision::Decline };
-            permissions.ask(&approval_session, &id, &path, &diff, &approval_cancel)
+            permissions.ask(&approval_session, tool, accept, decline, &approval_cancel)
         });
         let streamed = Mutex::new(HashSet::new());
         let observer = |event: ObservedTurn<'_>| {
@@ -237,13 +371,22 @@ impl Session {
                     {
                         thought_chunk(&item.text)
                     }
+                    ThreadEvent::ItemStarted { item: Item::CommandExecution(item), .. } => {
+                        *active_approval.lock().unwrap() = Some(item.item_id.clone());
+                        json!({"sessionUpdate":"tool_call","toolCallId":item.item_id,
+                        "name":"run_command","title":item.command,"kind":"execute","status":"in_progress"})
+                    }
+                    ThreadEvent::ItemCompleted { item: Item::CommandExecution(item), .. } => {
+                        active_approval.lock().unwrap().take();
+                        tool_status(&item.item_id, item.status)
+                    }
                     ThreadEvent::ItemStarted { item: Item::FileChange(item), .. } => {
-                        *active_edit.lock().unwrap() = Some(item.item_id.clone());
+                        *active_approval.lock().unwrap() = Some(item.item_id.clone());
                         json!({"sessionUpdate":"tool_call","toolCallId":item.item_id,
                         "name":"edit_file","title":format!("Edit {}", item.path),"kind":"edit","status":"in_progress"})
                     }
                     ThreadEvent::ItemCompleted { item: Item::FileChange(item), .. } => {
-                        active_edit.lock().unwrap().take();
+                        active_approval.lock().unwrap().take();
                         tool_status(&item.item_id, item.status)
                     }
                     ThreadEvent::ItemStarted { item: Item::ToolCall(item), .. } => {
@@ -373,6 +516,15 @@ fn legacy_plan_update(entries: &[baudet_core::PlanEntry]) -> Value {
     json!({"sessionUpdate": "plan", "entries": entries})
 }
 
+fn access_label(bits: i32) -> &'static str {
+    match bits {
+        7 => "Read + Write + Execute",
+        3 => "Read + Write",
+        1 => "Read",
+        _ => "No access",
+    }
+}
+
 fn message_chunk(text: &str) -> Value {
     json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}})
 }
@@ -393,29 +545,23 @@ fn notify(session_id: &str, update: Value) -> io::Result<()> {
 #[derive(Default)]
 struct Permissions {
     next_id: AtomicUsize,
-    waiting: Mutex<HashMap<String, mpsc::Sender<ApprovalDecision>>>,
+    waiting: Mutex<HashMap<String, mpsc::Sender<Value>>>,
 }
 
 impl Permissions {
-    fn ask(&self, session: &str, tool: &str, path: &str, diff: &str, cancelled: &AtomicBool) -> ApprovalDecision {
+    fn request(&self, method: &str, params: Value, cancelled: &AtomicBool) -> Value {
+        if cancelled.load(Ordering::SeqCst) {
+            return Value::Null;
+        }
         let id = format!("baudet-permission-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
         let (sender, receiver) = mpsc::channel();
         self.waiting.lock().unwrap().insert(id.clone(), sender);
-        let mut decision = ApprovalDecision::Decline;
-        if send(&json!({
-            "jsonrpc":"2.0","id":id,"method":"session/request_permission","params":{
-                "sessionId":session,"toolCall":{"toolCallId":tool,"title":format!("Edit {path}"),"kind":"edit",
-                    "content":[{"type":"content","content":{"type":"text","text":format!("```diff\n{diff}\n```")}}]},
-                "options":[{"optionId":"accept","name":"Apply change","kind":"allow_once"},
-                           {"optionId":"decline","name":"Reject change","kind":"reject_once"}]
-            }
-        }))
-        .is_ok()
-        {
+        let mut result = Value::Null;
+        if send(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})).is_ok() {
             while !cancelled.load(Ordering::SeqCst) {
                 match receiver.recv_timeout(Duration::from_millis(50)) {
                     Ok(reply) => {
-                        decision = reply;
+                        result = reply;
                         break;
                     }
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -424,16 +570,39 @@ impl Permissions {
             }
         }
         self.waiting.lock().unwrap().remove(&id);
-        decision
+        result
+    }
+
+    fn ask(
+        &self,
+        session: &str,
+        tool_call: Value,
+        accept: &str,
+        decline: &str,
+        cancelled: &AtomicBool,
+    ) -> ApprovalDecision {
+        let response = self.request(
+            "session/request_permission",
+            json!({
+                "sessionId":session,"toolCall":tool_call,
+                "options":[{"optionId":"accept","name":accept,"kind":"allow_once"},
+                           {"optionId":"decline","name":decline,"kind":"reject_once"}]
+            }),
+            cancelled,
+        );
+        let outcome = &response["outcome"];
+        if outcome["outcome"] == "selected" && outcome["optionId"] == "accept" {
+            ApprovalDecision::Accept
+        } else {
+            ApprovalDecision::Decline
+        }
     }
 
     fn resolve(&self, message: &Value) {
         let Some(id) = message["id"].as_str() else { return };
         let Some(sender) = self.waiting.lock().unwrap().remove(id) else { return };
-        let outcome = &message["result"]["outcome"];
-        let accepted =
-            message.get("error").is_none() && outcome["outcome"] == "selected" && outcome["optionId"] == "accept";
-        let _ = sender.send(if accepted { ApprovalDecision::Accept } else { ApprovalDecision::Decline });
+        let result = if message.get("error").is_some() { Value::Null } else { message["result"].clone() };
+        let _ = sender.send(result);
     }
 }
 
@@ -464,6 +633,7 @@ fn error(id: &Value, code: i32, message: impl AsRef<str>) -> io::Result<()> {
 struct Agent {
     initialized: bool,
     compaction_updates: bool,
+    project_forms: bool,
     sessions: Arc<Mutex<HashMap<String, Arc<Session>>>>,
     permissions: Arc<Permissions>,
 }
@@ -494,6 +664,7 @@ impl Agent {
             }
             self.initialized = true;
             self.compaction_updates = client_capabilities["session"]["compaction"].is_object();
+            self.project_forms = client_capabilities["elicitation"]["form"].is_object();
             return reply(
                 &id,
                 json!({
@@ -524,7 +695,11 @@ impl Agent {
                         Ok(session) => {
                             let options = session.config_options();
                             sessions.lock().unwrap().insert(session_id.clone(), Arc::new(session));
-                            reply(&worker_id, json!({"sessionId":session_id,"configOptions":options}))
+                            reply(&worker_id, json!({"sessionId":session_id,"configOptions":options})).and_then(|()| {
+                                notify(&session_id, json!({"sessionUpdate":"available_commands_update","availableCommands":[
+                                    {"name":"project-access","description":"Manage Read, Write and Execute for the current IDE project"}
+                                ]}))
+                            })
                         }
                         Err(reason) => error(&worker_id, -32603, reason),
                     };
@@ -544,12 +719,12 @@ impl Agent {
                 let Some(session) = self.sessions.lock().unwrap().get(&session_id).cloned() else {
                     return error(&id, -32602, "Unknown session");
                 };
-                if config_id != "model" || !session.models.iter().any(|model| model.id == value) {
-                    return error(&id, -32602, "Unknown model option");
-                }
                 let turn = session.turn.lock().unwrap();
                 if turn.is_some() {
-                    return error(&id, -32602, "Stop the current prompt before changing the model");
+                    return error(&id, -32602, "Stop the current prompt before changing session options");
+                }
+                if config_id != "model" || !session.models.iter().any(|model| model.id == value) {
+                    return error(&id, -32602, "Unknown model option");
                 }
                 session.app.set_request_choices(
                     Some(value.clone()),
@@ -587,8 +762,30 @@ impl Agent {
                 let worker_session = Arc::clone(&session);
                 let permissions = Arc::clone(&self.permissions);
                 let compaction_updates = self.compaction_updates;
+                let project_forms = self.project_forms;
                 let worker_id = id.clone();
                 let worker = std::thread::Builder::new().name("baudet-acp-prompt".into()).spawn(move || {
+                    if text.trim() == "/project-access" {
+                        let outcome = worker_session.manage_project_access(&session_id, &permissions, project_forms);
+                        let mut turn = worker_session.turn.lock().unwrap();
+                        let cancelled = turn.take().is_some_and(|active| active.cancelled.load(Ordering::SeqCst));
+                        if !cancelled {
+                            let text =
+                                outcome.unwrap_or_else(|reason| format!("Could not change project access: {reason}"));
+                            let _ = notify(&session_id, message_chunk(&text));
+                        }
+                        let stop_reason = if cancelled { "cancelled" } else { "end_turn" };
+                        let _ = reply(&worker_id, json!({"stopReason":stop_reason}));
+                        return;
+                    }
+                    if project_forms
+                        && !worker_session.project_setup_offered.swap(true, Ordering::SeqCst)
+                        && worker_session.workspace_project().is_ok_and(|project| project.is_none())
+                    {
+                        if let Err(reason) = worker_session.manage_project_access(&session_id, &permissions, true) {
+                            eprintln!("Baudet ACP: project setup failed: {reason}");
+                        }
+                    }
                     let storage = worker_session.initialize_storage(&session_id);
                     let project = worker_session.project();
                     let result = if project.is_some()

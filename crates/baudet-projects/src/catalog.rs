@@ -92,6 +92,53 @@ impl Catalog {
         Ok(project)
     }
 
+    pub fn update_workspace_access(
+        &self,
+        folder: &Path,
+        expected: Option<&Project>,
+        name: &str,
+        permissions: i32,
+        session_id: &str,
+    ) -> Result<Project, CatalogError> {
+        let folder = folder.canonicalize()?;
+        let path = folder.to_str().filter(|_| folder.is_dir()).ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "expected a valid workspace directory")
+        })?;
+        let (mut state, _file_lock) = self.lock_for_write()?;
+        let mut matches = state.data.projects.iter_mut().filter(|project| {
+            project.folder_path.as_ref().and_then(|path| Path::new(path).canonicalize().ok()).as_ref() == Some(&folder)
+        });
+        let existing = matches.next();
+        if matches.next().is_some() {
+            return Err(std::io::Error::other("Multiple Baudet projects link this workspace").into());
+        }
+        let bits = crate::Permissions::normalize(permissions);
+        let project = match (existing, expected) {
+            (Some(project), Some(expected))
+                if !project.archived && project.id == expected.id && project.permissions == expected.permissions =>
+            {
+                project.permissions = bits;
+                if !project.is_granted(crate::FolderPermission::Execute) {
+                    project.codex_mode = false;
+                }
+                project.clone()
+            }
+            (None, None) => {
+                let mut project = Project::new(new_project_id(), name, now_millis());
+                project.folder_path = Some(path.to_owned());
+                project.permissions = bits;
+                state.data.projects.push(project.clone());
+                project
+            }
+            _ => return Err(std::io::Error::other("Workspace project changed. Run /project-access again.").into()),
+        };
+        if let Some(session) = state.data.sessions.iter_mut().find(|session| session.id == session_id) {
+            session.project_id = Some(project.id.clone());
+        }
+        self.write(&mut state)?;
+        Ok(project)
+    }
+
     pub fn rename_project(&self, id: &str, name: &str) -> Result<(), CatalogError> {
         let (mut state, _file_lock) = self.lock_for_write()?;
         let project = Self::project_mut(&mut state.data, id)?;

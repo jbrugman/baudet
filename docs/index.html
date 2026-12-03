@@ -103,10 +103,12 @@
                     <p><a href="https://www.jetbrains.com/help/ai-assistant/acp.html#add-a-custom-agent">JetBrains instructions for adding a custom agent</a></p>
                 </div>
                 <h3>Give Baudet access to the project</h3>
+                <p>For a new workspace, type <code>/project-access</code> in the IDE chat. Use the same command later to review, grant or revoke access. Read is selected by default in the setup form, and the workspace folder supplies the default project name.</p>
                 <ol>
                     <li>In Baudet desktop <strong>Settings</strong>, set <strong>Tool mode</strong> to <strong>ask before writing</strong> or <strong>auto (write without asking)</strong>. Open a new IDE chat after changing this setting.</li>
                     <li>Link the editor’s workspace root to exactly one active Baudet project. Grant <strong>Read</strong> to let Baudet browse, search and read saved project files without attaching the folder.</li>
                     <li>Grant <strong>Write</strong> to let Baudet propose file edits. The editor asks you to approve each proposed edit.</li>
+                    <li>Grant <strong>Execute</strong> to enable sandboxed shell commands. Each command asks for one-time approval.</li>
                 </ol>
                 <h3>Continue a chat in Baudet desktop</h3>
                 <p>Chats appear under the Baudet project linked to the editor’s workspace folder, or under <strong>Unassigned</strong> if there is no unique match. After closing the IDE agent, open the chat in the Baudet sidebar to continue.</p>

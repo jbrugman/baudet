@@ -160,7 +160,7 @@ impl AppState {
         let root = project.and_then(|project| project.folder_path.as_deref());
         let read = project.is_some_and(|project| project.is_granted(FolderPermission::Read));
         let write = project.is_some_and(|project| project.is_granted(FolderPermission::Write));
-        let exec = full_tools && project.is_some_and(|project| project.is_granted(FolderPermission::Execute));
+        let exec = project.is_some_and(|project| project.is_granted(FolderPermission::Execute));
         let s = run.settings;
         let git_writes = read && write;
         let git = if git_writes { GitTool::with_writes() } else { GitTool::read_only() };
@@ -178,7 +178,7 @@ impl AppState {
             tools.push(Box::new(EditFileTool));
         }
         if exec {
-            tools.push(Box::new(ExecuteTool::for_project(git)));
+            tools.push(Box::new(if full_tools { ExecuteTool::for_project(git) } else { ExecuteTool::for_acp() }));
         }
         if full_tools {
             tools.extend(run.servers.tools(&s.mcp_servers, &run.cancelled));
@@ -193,7 +193,7 @@ impl AppState {
                 parameters: tool.parameters().to_string(),
             })
             .collect();
-        let codex_mode = exec && project.is_some_and(Project::codex_mode_enabled);
+        let codex_mode = full_tools && exec && project.is_some_and(Project::codex_mode_enabled);
         let mut system = s.resolved_system_prompt().to_owned();
         if use_tools {
             system.push_str("\n\n");
