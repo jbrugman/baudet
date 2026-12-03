@@ -61,7 +61,12 @@ impl Client {
     }
 
     fn receive(&self) -> Value {
-        self.output.recv_timeout(TIMEOUT).expect("Baudet must answer over stdio")
+        loop {
+            let response = self.output.recv_timeout(TIMEOUT).expect("Baudet must answer over stdio");
+            if response["params"]["update"]["sessionUpdate"] != "available_commands_update" {
+                return response;
+            }
+        }
     }
 }
 
@@ -226,7 +231,7 @@ fn check_file_turn(decision: Option<&str>) {
         let (mut socket, request) = accept_request(&listener);
         let body = request["messages"].to_string();
         assert!(body.contains("project_files") && body.contains("read_file") && body.contains("edit_file"));
-        assert!(!body.contains("run_command"));
+        assert!(body.contains("run_command"));
         let reads = json!([
             {"tool":"project_files","arguments":{}},
             {"tool":"project_files","arguments":{"query":"before"}},
@@ -657,5 +662,153 @@ fn given_streamed_native_read_arguments_when_acp_runs_the_tool_then_the_provider
             update["sessionUpdate"] == "agent_message_chunk" && update["content"]["text"] == "I read the file.";
     }
     assert!(saw_answer);
+    provider.join().unwrap();
+}
+
+#[test]
+fn given_an_unlinked_workspace_when_the_form_is_accepted_then_the_chat_uses_a_read_only_project() {
+    use baudet_projects::{Catalog, FolderPermission};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = Client::start(format!("http://{}", listener.local_addr().unwrap()));
+    let workspace = client.root.join("idea-demo");
+    std::fs::create_dir(&workspace).unwrap();
+    let provider = std::thread::spawn(move || {
+        serve_models(&listener);
+        let (mut socket, request) = accept_request(&listener);
+        let body = request["messages"].to_string();
+        assert!(body.contains("read_file"));
+        assert!(!body.contains("edit_file"));
+        assert!(!body.contains("run_command"));
+        finish_chat(&mut socket, "Read is available.");
+    });
+    client.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "protocolVersion":1,"clientCapabilities":{"elicitation":{"form":{}}}
+    }}));
+    client.receive();
+    client.send(json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":workspace}}));
+    let created = client.receive();
+    let id = created["result"]["sessionId"].as_str().unwrap();
+    client.send(json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{
+        "sessionId":id,"prompt":[{"type":"text","text":"Inspect this project"}]
+    }}));
+    let form = client.receive();
+    assert_eq!(form["method"], "elicitation/create", "{form}");
+    assert_eq!(form["params"]["requestedSchema"]["properties"]["name"]["default"], "idea-demo");
+    assert_eq!(form["params"]["requestedSchema"]["properties"]["execute"]["default"], false);
+    client.send(json!({"jsonrpc":"2.0","id":form["id"],"result":{"action":"accept","content":{"name":"IDE Demo"}}}));
+    loop {
+        let response = client.receive();
+        if response["id"] == 3 {
+            assert_eq!(response["result"]["stopReason"], "end_turn", "{response}");
+            break;
+        }
+    }
+    let catalog = Catalog::open(&client.root).unwrap();
+    let projects = catalog.list_projects();
+    assert_eq!(projects.len(), 1);
+    assert_eq!(projects[0].name, "IDE Demo");
+    assert_eq!(projects[0].granted(), [FolderPermission::Read]);
+    assert_eq!(catalog.project_of_session(id).as_deref(), Some(projects[0].id.as_str()));
+    provider.join().unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn given_an_existing_chat_when_project_access_is_granted_and_revoked_then_commands_follow_the_new_rights() {
+    use baudet_projects::Catalog;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = Client::start(format!("http://{}", listener.local_addr().unwrap()));
+    let workspace = client.root.join("command-project");
+    std::fs::create_dir(&workspace).unwrap();
+    let provider = std::thread::spawn(move || {
+        serve_models(&listener);
+        let (mut socket, request) = accept_request(&listener);
+        assert!(!request["messages"].to_string().contains("run_command"));
+        finish_chat(&mut socket, "No project access yet.");
+        drop(socket);
+        let (mut socket, request) = accept_request(&listener);
+        assert!(request["messages"].to_string().contains("run_command"));
+        finish_chat(&mut socket, r#"{"tool":"run_command","arguments":{"command":"printf approved > result.txt"}}"#);
+        drop(socket);
+        let (mut socket, _) = accept_request(&listener);
+        finish_chat(&mut socket, "Command finished.");
+        drop(socket);
+        let (mut socket, request) = accept_request(&listener);
+        assert!(!request["messages"].to_string().contains("You can act on the project only through the tools below."));
+        finish_chat(&mut socket, "Project access has been revoked.");
+    });
+    client.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}));
+    client.receive();
+    client.send(json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":workspace}}));
+    let created = client.receive();
+    let id = created["result"]["sessionId"].as_str().unwrap();
+    assert!(!created["result"]["configOptions"].to_string().contains("workspace_project"));
+    client.send(json!({"jsonrpc":"2.0","id":10,"method":"session/prompt","params":{
+        "sessionId":id,"prompt":[{"type":"text","text":"Start the conversation"}]
+    }}));
+    while client.receive()["id"] != 10 {}
+    assert_eq!(Catalog::open(&client.root).unwrap().project_of_session(id), None);
+    client.send(json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{
+        "sessionId":id,"prompt":[{"type":"text","text":"/project-access"}]
+    }}));
+    let permission = loop {
+        let response = client.receive();
+        assert_ne!(response["id"], 3, "{response}");
+        if response["method"] == "session/request_permission" {
+            break response;
+        }
+    };
+    client.send(json!({"jsonrpc":"2.0","id":permission["id"],"result":{
+        "outcome":{"outcome":"selected","optionId":"execute"}
+    }}));
+    while client.receive()["id"] != 3 {}
+    let catalog = Catalog::open(&client.root).unwrap();
+    let project = &catalog.list_projects()[0];
+    assert_eq!(project.name, "command-project");
+    assert_eq!(catalog.project_of_session(id).as_deref(), Some(project.id.as_str()));
+    client.send(json!({"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{
+        "sessionId":id,"prompt":[{"type":"text","text":"Run the command"}]
+    }}));
+    let permission = loop {
+        let response = client.receive();
+        assert_ne!(response["id"], 4, "{response}");
+        if response["method"] == "session/request_permission" {
+            break response;
+        }
+    };
+    assert_eq!(permission["params"]["toolCall"]["kind"], "execute");
+    assert_eq!(permission["params"]["options"][0]["kind"], "allow_once");
+    assert!(!workspace.join("result.txt").exists());
+    client.send(json!({"jsonrpc":"2.0","id":permission["id"],"result":{
+        "outcome":{"outcome":"selected","optionId":"accept"}
+    }}));
+    loop {
+        let response = client.receive();
+        if response["id"] == 4 {
+            assert_eq!(response["result"]["stopReason"], "end_turn", "{response}");
+            break;
+        }
+    }
+    assert_eq!(std::fs::read_to_string(workspace.join("result.txt")).unwrap(), "approved");
+    client.send(json!({"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{
+        "sessionId":id,"prompt":[{"type":"text","text":"/project-access"}]
+    }}));
+    let permission = loop {
+        let response = client.receive();
+        assert_ne!(response["id"], 5, "{response}");
+        if response["method"] == "session/request_permission" {
+            break response;
+        }
+    };
+    client.send(json!({"jsonrpc":"2.0","id":permission["id"],"result":{
+        "outcome":{"outcome":"selected","optionId":"none"}
+    }}));
+    while client.receive()["id"] != 5 {}
+    assert!(Catalog::open(&client.root).unwrap().list_projects()[0].granted().is_empty());
+    client.send(json!({"jsonrpc":"2.0","id":6,"method":"session/prompt","params":{
+        "sessionId":id,"prompt":[{"type":"text","text":"What can you do now?"}]
+    }}));
+    while client.receive()["id"] != 6 {}
+
     provider.join().unwrap();
 }

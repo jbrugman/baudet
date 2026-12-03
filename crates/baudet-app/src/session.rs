@@ -787,6 +787,12 @@ impl AppState {
         }
     }
 
+    pub(crate) fn assign_acp_project(&self, project_id: String) -> Result<(), String> {
+        self.active.lock().unwrap().project_id = Some(project_id.clone());
+        self.switch_project(Some(project_id));
+        self.persist().map_or(Ok(()), Err)
+    }
+
     pub(crate) fn attach_acp_storage(
         &self,
         root: &std::path::Path,
