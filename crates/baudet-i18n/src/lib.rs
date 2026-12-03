@@ -238,6 +238,7 @@ pub enum Key {
     CodexModeUnsupported,
     CodexModeNeedsExecute,
     WarningCodexMode,
+    CodexModeCommand,
     TranscriptWrap,
     TipTranscriptWrap,
     MaxParallelTurnsLabel,
@@ -291,8 +292,6 @@ pub enum Key {
     PermRead,
     PermWrite,
     PermExecute,
-    PermElevated,
-    TipElevated,
     DiskCapPrefix,
     CapReadable,
     CapWritable,
@@ -674,11 +673,12 @@ fn en(k: Key) -> &'static str {
         Key::CodexModeUnsupported => r"Codex mode is available on macOS and Linux.",
         Key::CodexModeNeedsExecute => r"Enable Execute for this project to use Codex mode.",
         Key::WarningCodexMode => {
-            r"WARNING: no approval prompt per command. Use only in trusted projects. Project permissions and the workspace sandbox remain; recursive root removal stays blocked."
+            r"Trusted projects only. Shell commands run without per-command prompts. Explicit requests for toolchain and outbound network access still require approval each time."
         }
         Key::TipCodexMode => {
-            r"WARNING: disables the approval prompt for every shell command. Use only in trusted projects. Project permissions and the workspace sandbox remain enforced, and recursive removal of the filesystem root stays blocked."
+            r"Trusted projects only. Shell commands run without per-command prompts. Explicit requests for toolchain and outbound network access still require approval each time."
         }
+        Key::CodexModeCommand => r"Elevated · approval required",
         Key::TranscriptWrap => r"wrap long lines in the transcript",
         Key::TipTranscriptWrap => {
             r"On: a line longer than the pane folds to fit. Off: the line stays whole and a horizontal scrollbar appears, which suits diffs and long paths."
@@ -744,10 +744,6 @@ fn en(k: Key) -> &'static str {
         Key::PermRead => r"Read",
         Key::PermWrite => r"Write",
         Key::PermExecute => r"Execute",
-        Key::PermElevated => r"Elevated",
-        Key::TipElevated => {
-            r"Allow the agent to run shell commands with cargo/rustc on the PATH (runs inside the project folder)."
-        }
         Key::DiskCapPrefix => r"on disk: ",
         Key::CapReadable => r"readable",
         Key::CapWritable => r"writable",
@@ -1169,11 +1165,12 @@ fn nl(k: Key) -> &'static str {
         Key::CodexModeUnsupported => r"Codex-modus is beschikbaar op macOS en Linux.",
         Key::CodexModeNeedsExecute => r"Geef dit project Execute-rechten om Codex-modus te gebruiken.",
         Key::WarningCodexMode => {
-            r"WAARSCHUWING: geen prompt per commando. Gebruik alleen in vertrouwde projecten. Projectrechten en de workspace-sandbox blijven; recursieve verwijdering van de systeemwortel blijft geblokkeerd."
+            r"Alleen voor vertrouwde projecten. Shellcommando’s vragen geen goedkeuring per commando. Expliciete verzoeken om toolchains en uitgaand netwerk vragen elke keer goedkeuring."
         }
         Key::TipCodexMode => {
-            r"WAARSCHUWING: dit schakelt de prompt voor elk shell-commando uit. Gebruik dit alleen in vertrouwde projecten. Projectrechten en de workspace-sandbox blijven gelden; recursieve verwijdering van de systeemwortel blijft geblokkeerd."
+            r"Alleen voor vertrouwde projecten. Shellcommando’s vragen geen goedkeuring per commando. Expliciete verzoeken om toolchains en uitgaand netwerk vragen elke keer goedkeuring."
         }
+        Key::CodexModeCommand => r"Elevated · goedkeuring vereist",
         Key::TranscriptWrap => r"lange regels in het transcript afbreken",
         Key::TipTranscriptWrap => {
             r"Aan: een regel breder dan het paneel vouwt zich. Uit: de regel blijft heel en er verschijnt een horizontale scrollbalk, handig voor diffs en lange paden."
@@ -1241,10 +1238,6 @@ fn nl(k: Key) -> &'static str {
         Key::PermRead => r"Lezen",
         Key::PermWrite => r"Schrijven",
         Key::PermExecute => r"Uitvoeren",
-        Key::PermElevated => r"Verhoogd",
-        Key::TipElevated => {
-            r"Sta toe dat de agent shell-commando's met cargo/rustc op het PATH draait (binnen de projectmap)."
-        }
         Key::DiskCapPrefix => r"op schijf: ",
         Key::CapReadable => r"leesbaar",
         Key::CapWritable => r"schrijfbaar",
@@ -1674,11 +1667,12 @@ fn fr(k: Key) -> &'static str {
         Key::CodexModeUnsupported => r"Le mode Codex est disponible sur macOS et Linux.",
         Key::CodexModeNeedsExecute => r"Accordez le droit Exécuter à ce projet pour utiliser le mode Codex.",
         Key::WarningCodexMode => {
-            r"AVERTISSEMENT : aucune demande par commande. À utiliser uniquement dans des projets de confiance. Les permissions du projet et la sandbox workspace restent ; la suppression récursive de la racine reste bloquée."
+            r"Réservé aux projets de confiance. Les commandes shell sont exécutées sans demande individuelle. Chaque demande explicite d’accès aux outils installés et au réseau sortant nécessite une approbation."
         }
         Key::TipCodexMode => {
-            r"AVERTISSEMENT : désactive la demande d'approbation pour chaque commande shell. À utiliser uniquement dans des projets de confiance. Les permissions du projet et la sandbox workspace restent appliquées, et la suppression récursive de la racine du système reste bloquée."
+            r"Réservé aux projets de confiance. Les commandes shell sont exécutées sans demande individuelle. Chaque demande explicite d’accès aux outils installés et au réseau sortant nécessite une approbation."
         }
+        Key::CodexModeCommand => r"Accès étendu · approbation requise",
         Key::TranscriptWrap => r"retourner les lignes longues dans le transcript",
         Key::TipTranscriptWrap => {
             r"Activé : une ligne plus large que le panneau se replie. Désactivé : la ligne reste entière et une barre de défilement horizontale apparaît, adaptée aux diffs et aux chemins longs."
@@ -1744,10 +1738,6 @@ fn fr(k: Key) -> &'static str {
         Key::PermRead => r"Lecture",
         Key::PermWrite => r"Écriture",
         Key::PermExecute => r"Exécution",
-        Key::PermElevated => r"Élevé",
-        Key::TipElevated => {
-            r"Autorise l'agent à exécuter des commandes shell avec cargo/rustc dans le PATH (dans le dossier du projet)."
-        }
         Key::DiskCapPrefix => r"sur le disque : ",
         Key::CapReadable => r"lisible",
         Key::CapWritable => r"inscriptible",
@@ -2191,11 +2181,12 @@ fn de(k: Key) -> &'static str {
             r"Erteilen Sie diesem Projekt die Berechtigung Ausführen, um den Codex-Modus zu verwenden."
         }
         Key::WarningCodexMode => {
-            r"WARNUNG: keine Aufforderung pro Befehl. Nur in vertrauenswürdigen Projekten verwenden. Projektrechte und Workspace-Sandbox bleiben; rekursives Löschen des Wurzelverzeichnisses bleibt blockiert."
+            r"Nur für vertrauenswürdige Projekte. Shell-Befehle laufen ohne einzelne Bestätigung. Jede explizite Anfrage für installierte Toolchains und ausgehende Netzwerkverbindungen erfordert eine Bestätigung."
         }
         Key::TipCodexMode => {
-            r"WARNUNG: Deaktiviert die Freigabeaufforderung für jeden Shell-Befehl. Nur in vertrauenswürdigen Projekten verwenden. Projektrechte und der Workspace-Sandbox bleiben wirksam; rekursives Löschen des Dateisystemwurzels bleibt blockiert."
+            r"Nur für vertrauenswürdige Projekte. Shell-Befehle laufen ohne einzelne Bestätigung. Jede explizite Anfrage für installierte Toolchains und ausgehende Netzwerkverbindungen erfordert eine Bestätigung."
         }
+        Key::CodexModeCommand => r"Erweiterter Zugriff · Bestätigung erforderlich",
         Key::TranscriptWrap => r"Lange Zeilen im Transkript umbrechen",
         Key::TipTranscriptWrap => {
             r"Ein: eine Zeile, die breiter als der Bereich ist, wird umgebrochen. Aus: die Zeile bleibt ganz und ein horizontaler Scrollbalken erscheint, passend für Diffs und lange Pfade."
@@ -2263,8 +2254,6 @@ fn de(k: Key) -> &'static str {
         Key::PermRead => r"Lesen",
         Key::PermWrite => r"Schreiben",
         Key::PermExecute => r"Ausführen",
-        Key::PermElevated => r"Erhöht",
-        Key::TipElevated => r"Der Agent darf Shell-Befehle mit cargo/rustc im PATH ausführen (im Projektordner).",
         Key::DiskCapPrefix => r"auf Festplatte: ",
         Key::CapReadable => r"lesbar",
         Key::CapWritable => r"schreibbar",

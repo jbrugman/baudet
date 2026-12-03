@@ -284,7 +284,7 @@ impl Tool for GitTool {
             &root_for_run,
             temp.path(),
             TIMEOUT_SECONDS,
-            crate::execute_tool::SandboxAccess { read: true, write: writable, toolchain_home: None },
+            crate::execute_tool::SandboxAccess { read: true, write: writable, codex_mode: false },
             |command| {
                 command.env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_OPTIONAL_LOCKS", "0");
             },

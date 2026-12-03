@@ -131,11 +131,9 @@ pub fn protocol_for(enabled: &[&str], extra: &[ExtraTool], git_writes: bool) -> 
     }
     if can_run {
         out.push_str(
-            "Run a shell command in the project folder. The project settings determine whether approval is required.\n",
+            "Run a shell command in the project folder. The project settings determine whether approval is required. Use the optional boolean elevated only when a command needs an installed toolchain or network access and Codex mode is available. The user must approve each elevated call. Leave it out for ordinary reads and commands.\n",
         );
-        out.push_str(
-            "```baudet-tool\n{\"tool\": \"run_command\", \"arguments\": {\"command\": \"mvn -B test\"}}\n```\n\n",
-        );
+        out.push_str("```baudet-tool\n{\"tool\": \"run_command\", \"arguments\": {\"command\": \"ls -la\"}}\n```\n\n");
     }
     if can_git {
         out.push_str("Use the git tool for repository operations. Inspect with status, diff or log:\n");

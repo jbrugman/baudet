@@ -261,8 +261,9 @@ pub trait ItemSink: Send + Sync {
     fn tool_call_started(&self, _item: ToolCallItem) {}
 }
 
-fn started_command_card(item_id: String, call: &ToolCall) -> CommandExecutionItem {
+fn started_command_card(item_id: String, call: &ToolCall, codex_mode: bool) -> CommandExecutionItem {
     CommandExecutionItem {
+        codex_mode,
         item_id,
         command: call.arg_str("command").unwrap_or_default().to_string(),
         cwd: None,
@@ -299,8 +300,9 @@ fn started_tool_call_card(item_id: String, call: &ToolCall) -> ToolCallItem {
     }
 }
 
-fn command_card(item_id: String, call: &ToolCall, result: &ToolResult) -> CommandExecutionItem {
+fn command_card(item_id: String, call: &ToolCall, result: &ToolResult, codex_mode: bool) -> CommandExecutionItem {
     CommandExecutionItem {
+        codex_mode,
         item_id,
         command: call.arg_str("command").unwrap_or_default().to_string(),
         cwd: result.cwd.clone(),
@@ -914,11 +916,17 @@ impl<'a> ToolLoop<'a> {
         ordered
     }
 
+    fn uses_codex_mode(&self, run: &LoopRun<'_>, call: &ToolCall) -> bool {
+        self.registry.get(&call.tool).is_some_and(|tool| tool.uses_codex_mode(&call.arguments, run.ctx))
+    }
+
     fn announce(&self, run: &LoopRun<'_>, call: &ToolCall) -> String {
         let sink = run.sink;
         let id = sink.next_item_id();
         match self.registry.get(&call.tool).map(|tool| tool.item_kind()).unwrap_or(ItemKind::ToolCall) {
-            ItemKind::CommandExecution => sink.command_started(started_command_card(id.clone(), call)),
+            ItemKind::CommandExecution => {
+                sink.command_started(started_command_card(id.clone(), call, self.uses_codex_mode(run, call)))
+            }
             ItemKind::FileChange => sink.file_change_started(started_file_change_card(id.clone(), call)),
             _ => sink.tool_call_started(started_tool_call_card(id.clone(), call)),
         }
@@ -929,7 +937,9 @@ impl<'a> ToolLoop<'a> {
         let sink = run.sink;
         let id = item_id;
         match self.registry.get(&call.tool).map(|tool| tool.item_kind()).unwrap_or(ItemKind::ToolCall) {
-            ItemKind::CommandExecution => sink.command_completed(command_card(id, call, result)),
+            ItemKind::CommandExecution => {
+                sink.command_completed(command_card(id, call, result, self.uses_codex_mode(run, call)))
+            }
             ItemKind::FileChange => sink.file_change_completed(file_change_card(id, call, result)),
             _ => sink.tool_call_completed(tool_call_card(id, call, result)),
         }

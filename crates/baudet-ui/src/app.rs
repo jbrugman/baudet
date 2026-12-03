@@ -1573,6 +1573,35 @@ mod geometry_tests {
         check_heredoc_details_wrapping(false);
     }
 
+    #[test]
+    fn given_standard_and_elevated_command_cards_when_drawn_then_only_the_elevated_card_shows_the_notice() {
+        let ctx = egui::Context::default();
+        for elevated in [false, true] {
+            let item = Item::CommandExecution(baudet_core::CommandExecutionItem {
+                codex_mode: elevated,
+                item_id: format!("command-{elevated}"),
+                command: "mvn --version".into(),
+                cwd: None,
+                timeout_seconds: None,
+                status: baudet_core::ItemStatus::InProgress,
+                exit_code: None,
+                timed_out: false,
+                duration_ms: 0,
+                output: String::new(),
+                approval: None,
+            });
+            let row = Row::from(&item);
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| paint_row(ui, &row, None, true));
+            let has_notice = output.shapes.iter().any(|shape| {
+                matches!(&shape.shape,
+                    egui::Shape::Text(text) if text.galley.text() == Texts::get(Key::CodexModeCommand)
+                )
+            });
+            assert_eq!(has_notice, elevated);
+            output.drop_without_applying_deltas();
+        }
+    }
+
     fn check_heredoc_details_wrapping(wrap: bool) {
         let command = concat!(
             "cat > docs/overview.svg << 'BAUDETSVG'\n",
@@ -1581,6 +1610,7 @@ mod geometry_tests {
             "</svg>\nBAUDETSVG",
         );
         let row = Row::from(&Item::CommandExecution(baudet_core::CommandExecutionItem {
+            codex_mode: false,
             item_id: "write-svg".into(),
             command: command.into(),
             approval: None,
@@ -3383,6 +3413,12 @@ fn paint_row(ui: &mut egui::Ui, row: &Row, session: Option<&str>, wrap: bool) {
     frame.show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(label).strong().size(11.0));
+            if row.codex_mode {
+                ui.label(
+                    egui::RichText::new(Texts::get(Key::CodexModeCommand)).size(11.0).color(ui.visuals().warn_fg_color),
+                )
+                .on_hover_text(Texts::get(Key::TipCodexMode));
+            }
             if let Some(time) = row.message_timestamp.and_then(chrono::DateTime::from_timestamp_millis) {
                 let local = time.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string();
                 ui.label(egui::RichText::new(local).weak().size(11.0));

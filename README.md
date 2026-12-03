@@ -231,9 +231,9 @@ Claude and Codex runtime settings, hooks, and plugins are outside this feature.
 
 ### Codex mode for trusted projects
 
-On macOS and Linux, enable **Codex mode** in a linked project's folder permissions after granting **Execute**. Shell commands then run in that project's sandbox without a prompt for each command. New and existing projects start with Codex mode off unless you enable it for that project. Linking a different folder or removing Execute revokes the grant.
+On macOS and Linux, enable **Codex mode** in a linked project's folder permissions after granting **Execute**. Shell commands run in the project sandbox without a prompt for each command. For commands such as `./mvnw test` or `cargo test`, the model can explicitly request installed toolchain and outbound network access. Baudet marks those calls in the chat and asks for one-time approval each time. Ordinary calls continue to use the standard sandbox. Project writes and temporary storage are available in either case.
 
-Parallel shell execution still requires the existing safe-read and auto-approval checks. Commands that can write run sequentially, including in Codex mode.
+Projects start with Codex mode off. Linking a different folder or removing Execute revokes the grant. Calls that request the extended access and commands that can write run sequentially.
 
 ### Data directory
 

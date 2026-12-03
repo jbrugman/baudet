@@ -86,7 +86,6 @@ pub struct ToolContext {
     pub read_granted: bool,
     pub write_granted: bool,
     pub exec_granted: bool,
-    pub elevated_granted: bool,
     pub approve: Approval,
     pub approve_mcp: McpApproval,
     pub approve_command: CommandApproval,
@@ -117,7 +116,6 @@ impl Default for ToolContext {
             read_granted: false,
             write_granted: false,
             exec_granted: false,
-            elevated_granted: false,
             approve: Box::new(|_, _| false),
             approve_mcp: Box::new(|_, _, _| false),
             approve_command: Box::new(|_, _, _, _| false),
@@ -145,7 +143,6 @@ impl ToolContext {
             read_granted: read,
             write_granted: write,
             exec_granted: exec,
-            elevated_granted: false,
             ..Default::default()
         }
     }
@@ -161,6 +158,10 @@ pub trait Tool {
     }
 
     fn can_run_parallel(&self, _args: &Value, _ctx: &ToolContext) -> bool {
+        false
+    }
+
+    fn uses_codex_mode(&self, _args: &Value, _ctx: &ToolContext) -> bool {
         false
     }
 

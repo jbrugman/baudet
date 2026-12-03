@@ -48,7 +48,7 @@ impl Tool for ExecuteTool {
     }
 
     fn parameters(&self) -> Value {
-        json!({
+        let mut schema = json!({
             "type": "object",
             "properties": {
                 "command": { "type": "string", "description": "the shell command to run in the project folder" },
@@ -58,11 +58,19 @@ impl Tool for ExecuteTool {
                 }
             },
             "required": ["command"]
-        })
+        });
+        if self.workspace && cfg!(any(target_os = "macos", target_os = "linux")) {
+            schema["properties"]["elevated"] = json!({
+                "type": "boolean",
+                "description": "Explicitly request locally installed toolchains and outbound network for this call only. Requires Codex mode and a one-time user approval. Omit for ordinary commands."
+            });
+        }
+        schema
     }
 
     fn can_run_parallel(&self, args: &Value, ctx: &ToolContext) -> bool {
         ctx.exec_granted
+            && args.get("elevated").and_then(Value::as_bool) != Some(true)
             && args.get("command").and_then(Value::as_str).is_some_and(|command| {
                 ctx.auto_approve_safe
                     && safe_commands::is_safe(command)
@@ -75,6 +83,19 @@ impl Tool for ExecuteTool {
             })
     }
 
+    fn uses_codex_mode(&self, args: &Value, ctx: &ToolContext) -> bool {
+        cfg!(any(target_os = "macos", target_os = "linux"))
+            && self.workspace
+            && ctx.exec_granted
+            && ctx.codex_mode
+            && args.get("elevated").and_then(Value::as_bool) == Some(true)
+            && args.get("command").and_then(Value::as_str).is_some_and(|command| {
+                !command.trim().is_empty()
+                    && command_policy::forbidden_reason(command).is_none()
+                    && crate::git_tool::shell_git_calls(command).is_none()
+            })
+    }
+
     fn execute(&self, args: &Value, ctx: &ToolContext) -> ToolResult {
         if !ctx.exec_granted {
             return fail("the project does not grant the Execute right");
@@ -84,6 +105,10 @@ impl Tool for ExecuteTool {
         };
         if let Some(reason) = command_policy::forbidden_reason(command) {
             return fail(reason);
+        }
+        let elevated = self.uses_codex_mode(args, ctx);
+        if args.get("elevated").and_then(Value::as_bool) == Some(true) && !elevated {
+            return fail("extended toolchain and network access requires Codex mode and a project shell command");
         }
         if let Some(result) = self.git.execute_shell(command, ctx) {
             return result;
@@ -106,9 +131,15 @@ impl Tool for ExecuteTool {
 
         let cwd_label = cwd.to_string_lossy();
         let pin = command_signature::workspace_pin("shell", &cwd_label, command);
-        if let command_policy::ShellDecision::Ask { reason, pin } =
+        let decision = if elevated {
+            command_policy::ShellDecision::Ask {
+                reason: "This command requests installed toolchains and outbound network access. Project write restrictions still apply.",
+                pin: None,
+            }
+        } else {
             command_policy::shell_decision(command, &pin, ctx, self.workspace)
-        {
+        };
+        if let command_policy::ShellDecision::Ask { reason, pin } = decision {
             let allowed = if let Some(approve) = &ctx.approve_shell {
                 approve(command, &cwd_label, timeout as u32, pin, reason)
             } else {
@@ -158,24 +189,13 @@ impl Tool for ExecuteTool {
             let script_arg = script.file_name().and_then(|name| name.to_str()).map(|name| format!("/tmp/{name}"));
             #[cfg(not(target_os = "linux"))]
             let script_arg = script.to_str().map(str::to_owned);
-            let toolchain_home = ctx
-                .elevated_granted
-                .then(|| std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")))
-                .flatten()
-                .map(PathBuf::from)
-                .filter(|home| home.is_absolute())
-                .and_then(|home| home.canonicalize().ok());
             match script_arg {
                 Some(script_arg) => run_sandboxed(
                     &["/bin/bash", &script_arg],
                     &cwd,
                     temp,
                     timeout,
-                    SandboxAccess {
-                        read: ctx.read_granted,
-                        write: ctx.write_granted,
-                        toolchain_home: toolchain_home.as_deref(),
-                    },
+                    SandboxAccess { read: ctx.read_granted, write: ctx.write_granted, codex_mode: elevated },
                     |_| {},
                 ),
                 None => Err(command_start_error()),
@@ -243,29 +263,10 @@ fn run_staged(script: &Path, cwd: &Path, temp: &Path, timeout: u64) -> Option<cr
     .ok()
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn toolchain_paths(home: &Path) -> [(&'static str, PathBuf, bool); 3] {
-    [
-        ("CARGO_BIN", home.join(".cargo/bin"), false),
-        ("RUSTUP_TOOLCHAINS", home.join(".rustup/toolchains"), false),
-        ("RUSTUP_SETTINGS", home.join(".rustup/settings.toml"), true),
-    ]
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn configure_toolchain(command: &mut std::process::Command, home: &Path) {
-    // Keep Cargo's own home under the sandbox HOME. Only Rustup needs the
-    // location of the installed toolchain and its read-only settings.
-    if let Ok(path) = std::env::join_paths([home.join(".cargo/bin"), "/usr/bin".into(), "/bin".into()]) {
-        command.env("PATH", path);
-    }
-    command.env("RUSTUP_HOME", home.join(".rustup"));
-}
-
-pub(crate) struct SandboxAccess<'a> {
+pub(crate) struct SandboxAccess {
     pub read: bool,
     pub write: bool,
-    pub toolchain_home: Option<&'a Path>,
+    pub codex_mode: bool,
 }
 
 #[cfg(target_os = "macos")]
@@ -274,7 +275,7 @@ pub(crate) fn run_sandboxed(
     cwd: &Path,
     temp: &Path,
     timeout: u64,
-    SandboxAccess { read: read_granted, write: write_granted, toolchain_home }: SandboxAccess<'_>,
+    SandboxAccess { read: read_granted, write: write_granted, codex_mode }: SandboxAccess,
     configure: impl FnOnce(&mut std::process::Command),
 ) -> Result<crate::process_runner::ProcessOutcome, String> {
     let mut profile = String::from(
@@ -308,14 +309,30 @@ pub(crate) fn run_sandboxed(
     let temp_param = format!("TEMP={temp_param}");
     let program_param = format!("PROGRAM={}", command.first().ok_or_else(command_start_error)?);
     let mut parameters = vec![project_param, temp_param, program_param];
-    if let Some(home) = toolchain_home {
-        // Cargo's system TLS library may read this configuration at startup.
-        profile.push_str("(allow file-read-data (literal \"/private/etc/ssl/openssl.cnf\"))\n");
-        for (key, path, is_file) in toolchain_paths(home) {
-            let Some(path) = path.to_str() else { continue };
-            let filter = if is_file { "literal" } else { "subpath" };
+    let mut environment = codex_mode.then(crate::codex_environment::CodexEnvironment::discover);
+    if let Some(environment) = &mut environment {
+        profile.push_str(
+            r#"
+(allow network-outbound (remote ip) (literal "/private/var/run/mDNSResponder"))
+(allow file-read-data (literal "/private/var/run/mDNSResponder"))
+(allow mach-lookup (global-name "com.apple.mDNSResponder" "com.apple.trustd" "com.apple.trustd.agent"))
+"#,
+        );
+        for path in [
+            "/Library/Java/JavaVirtualMachines",
+            "/private/etc/ssl/openssl.cnf",
+            "/private/etc/ssl/cert.pem",
+            "/private/etc/hosts",
+            "/private/etc/resolv.conf",
+        ] {
+            environment.allow_read(Path::new(path));
+        }
+        for (index, path) in environment.read_paths.iter().enumerate() {
+            let Some(value) = path.to_str() else { continue };
+            let key = format!("CODEX_READ_{index}");
+            let filter = if path.is_dir() { "subpath" } else { "literal" };
             profile.push_str(&format!("(allow file-read-data ({filter} (param \"{key}\")))\n"));
-            parameters.push(format!("{key}={path}"));
+            parameters.push(format!("{key}={value}"));
         }
     }
     let mut argv = vec!["/usr/bin/sandbox-exec"];
@@ -326,8 +343,8 @@ pub(crate) fn run_sandboxed(
     argv.extend_from_slice(command);
     ProcessRunner::run_with(&argv, cwd, Duration::from_secs(timeout), |command| {
         command.env_clear().env("PATH", "/usr/bin:/bin").env("HOME", temp).env("TMPDIR", temp);
-        if let Some(home) = toolchain_home {
-            configure_toolchain(command, home);
+        if let Some(environment) = &environment {
+            environment.configure(command, temp);
         }
         configure(command);
     })
@@ -340,7 +357,7 @@ pub(crate) fn run_sandboxed(
     cwd: &Path,
     temp: &Path,
     timeout: u64,
-    SandboxAccess { read: read_granted, write: write_granted, toolchain_home }: SandboxAccess<'_>,
+    SandboxAccess { read: read_granted, write: write_granted, codex_mode }: SandboxAccess,
     configure: impl FnOnce(&mut std::process::Command),
 ) -> Result<crate::process_runner::ProcessOutcome, String> {
     let (Some(project_path), Some(temp_path)) = (cwd.to_str(), temp.to_str()) else {
@@ -355,7 +372,6 @@ pub(crate) fn run_sandboxed(
         "--unshare-user",
         "--disable-userns",
         "--unshare-pid",
-        "--unshare-net",
         "--unshare-ipc",
         "--unshare-uts",
         "--die-with-parent",
@@ -389,20 +405,36 @@ pub(crate) fn run_sandboxed(
     } else {
         argv.extend(["--dir", "/workspace"]);
     }
-    let paths = toolchain_home.map(toolchain_paths);
-    if let Some(paths) = &paths {
-        for (_, path, _) in paths {
+    let environment = codex_mode.then(crate::codex_environment::CodexEnvironment::discover);
+    if let Some(environment) = &environment {
+        for path in [
+            "/etc/hosts",
+            "/etc/resolv.conf",
+            "/etc/nsswitch.conf",
+            "/etc/ssl/certs",
+            "/etc/ssl/openssl.cnf",
+            "/etc/pki/ca-trust/extracted",
+            "/etc/passwd",
+            "/etc/group",
+        ] {
+            if Path::new(path).exists() {
+                argv.extend(["--ro-bind-try", path, path]);
+            }
+        }
+        for path in &environment.read_paths {
             if let Some(path) = path.to_str() {
                 argv.extend(["--ro-bind-try", path, path]);
             }
         }
+    } else {
+        argv.push("--unshare-net");
     }
     argv.extend(["--chdir", "/workspace", "--"]);
     argv.extend_from_slice(command);
     ProcessRunner::run_with(&argv, cwd, Duration::from_secs(timeout), |command| {
         command.env_clear().env("PATH", "/usr/bin:/bin").env("HOME", "/tmp").env("TMPDIR", "/tmp");
-        if let Some(home) = toolchain_home {
-            configure_toolchain(command, home);
+        if let Some(environment) = &environment {
+            environment.configure(command, Path::new("/tmp"));
         }
         configure(command);
     })
@@ -415,7 +447,7 @@ pub(crate) fn run_sandboxed(
     _cwd: &Path,
     _temp: &Path,
     _timeout: u64,
-    SandboxAccess { read: _, write: _, toolchain_home: _ }: SandboxAccess<'_>,
+    SandboxAccess { read: _, write: _, codex_mode: _ }: SandboxAccess,
     _configure: impl FnOnce(&mut std::process::Command),
 ) -> Result<crate::process_runner::ProcessOutcome, String> {
     Err("workspace isolation is unavailable on this platform".into())
@@ -739,55 +771,48 @@ mod workspace_tests {
 
     #[test]
     #[cfg_attr(target_os = "linux", ignore = "requires Bubblewrap and user namespaces")]
-    fn given_toolchain_access_when_a_project_runs_cargo_then_the_shim_is_available_but_credentials_stay_private() {
-        use std::os::unix::fs::PermissionsExt;
+    fn given_a_codex_project_when_network_access_is_requested_then_only_a_one_time_approved_call_can_connect() {
+        use std::io::Read;
+        use std::net::TcpListener;
+        use std::sync::{Arc, Mutex};
 
         let project = tempfile::tempdir().unwrap();
-        let temp = tempfile::tempdir().unwrap();
-        let home = tempfile::tempdir().unwrap();
-        let canonical_home = home.path().canonicalize().unwrap();
-        let cargo = canonical_home.join(".cargo/bin/cargo");
-        let credentials = canonical_home.join(".cargo/credentials.toml");
-        fs::create_dir_all(cargo.parent().unwrap()).unwrap();
-        fs::write(&cargo, "#!/bin/bash\nprintf 'toolchain-available\\n'\n").unwrap();
-        fs::set_permissions(&cargo, fs::Permissions::from_mode(0o700)).unwrap();
-        fs::write(&credentials, "fixture only").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let command = format!("printf verified > /dev/tcp/127.0.0.1/{port}");
+        let mut ctx = ToolContext::for_folder(project.path(), true, true, true);
+        ctx.codex_mode = true;
+        let approvals = Arc::new(Mutex::new(Vec::new()));
+        let requests = Arc::clone(&approvals);
+        ctx.approve_shell = Some(Box::new(move |_, _, _, pin, reason| {
+            assert!(pin.is_none(), "elevated grants must never become pins");
+            assert!(reason.contains("outbound network"));
+            let mut requests = requests.lock().unwrap();
+            requests.push(());
+            requests.len() == 2
+        }));
+        let tool = ExecuteTool::for_project(GitTool::read_only());
 
-        let outcome = run_sandboxed(
-            &["/bin/bash", "-c", "cargo --version && ! /bin/cat \"$1\"", "_", credentials.to_str().unwrap()],
-            &project.path().canonicalize().unwrap(),
-            &temp.path().canonicalize().unwrap(),
-            5,
-            SandboxAccess { read: true, write: true, toolchain_home: Some(&canonical_home) },
-            |_| {},
-        )
-        .unwrap();
+        let regular = json!({"command":command, "timeout_seconds":5});
+        assert!(!tool.uses_codex_mode(&regular, &ctx));
+        assert!(!tool.execute(&regular, &ctx).ok);
+        assert!(approvals.lock().unwrap().is_empty());
+        assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
 
-        assert_eq!(outcome.exit_code, Some(0), "{}", outcome.body());
-        assert_eq!(outcome.stdout.text.trim(), "toolchain-available");
-        assert!(!outcome.body().contains("fixture only"));
-    }
+        let elevated = json!({"command":command, "elevated":true, "timeout_seconds":5});
+        assert!(tool.uses_codex_mode(&elevated, &ctx));
+        assert!(tool.execute(&elevated, &ctx).approval_denied);
+        assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
 
-    #[test]
-    #[cfg_attr(target_os = "linux", ignore = "requires Bubblewrap and user namespaces")]
-    fn given_an_absent_rust_installation_when_a_project_runs_a_regular_command_then_the_command_still_works() {
-        let project = tempfile::tempdir().unwrap();
-        let temp = tempfile::tempdir().unwrap();
-        let home = tempfile::tempdir().unwrap();
-        let canonical_home = home.path().canonicalize().unwrap();
-
-        let outcome = run_sandboxed(
-            &["/bin/bash", "-c", "printf regular"],
-            &project.path().canonicalize().unwrap(),
-            &temp.path().canonicalize().unwrap(),
-            5,
-            SandboxAccess { read: true, write: true, toolchain_home: Some(&canonical_home) },
-            |_| {},
-        )
-        .unwrap();
-
-        assert_eq!(outcome.exit_code, Some(0), "{}", outcome.body());
-        assert_eq!(outcome.stdout.text, "regular");
+        let outcome = tool.execute(&elevated, &ctx);
+        assert!(outcome.ok, "{}", outcome.output);
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut received = String::new();
+        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        stream.read_to_string(&mut received).unwrap();
+        assert_eq!(received, "verified");
+        assert_eq!(approvals.lock().unwrap().len(), 2);
     }
 
     #[test]

@@ -96,7 +96,7 @@ fn a_double_click_in_either_list_opens_its_own_colored_patch() {
     let linked = sidebar.add_project("Patch project").unwrap();
     sidebar.select_project(Some(&linked.id));
     sidebar.link_folder(&linked.id, project.to_str()).unwrap();
-    sidebar.set_permissions(true, false, false, false).unwrap();
+    sidebar.set_permissions(true, false, false).unwrap();
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend()).with_sidebar_model(sidebar);
     let mut time = 0.0;
     wait_for_row(&ctx, &mut app, &mut time, egui::Id::new(("change-row", "second.txt")));
@@ -166,7 +166,7 @@ fn external_edits_refresh_both_lists_and_keep_directories_above_files() {
     let linked = sidebar.add_project("Watched project").unwrap();
     sidebar.select_project(Some(&linked.id));
     sidebar.link_folder(&linked.id, root.to_str()).unwrap();
-    sidebar.set_permissions(true, false, false, false).unwrap();
+    sidebar.set_permissions(true, false, false).unwrap();
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend()).with_sidebar_model(sidebar);
     let mut time = 0.0;
     wait_for_row(&ctx, &mut app, &mut time, egui::Id::new(("change-row", "aaa.txt")));

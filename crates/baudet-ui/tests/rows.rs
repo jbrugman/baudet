@@ -36,6 +36,7 @@ fn prose_reads_inline_and_output_hides() {
     assert!(row.subject.is_none(), "prose has no separate heading");
 
     let command = Item::CommandExecution(baudet_core::CommandExecutionItem {
+        codex_mode: false,
         item_id: "tu_1/cmd".into(),
         command: "cargo test".into(),
         cwd: None,

@@ -1,6 +1,8 @@
 //! Permission-gated project tools and the model tool loop.
 
 pub mod call_extractor;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod codex_environment;
 mod command_policy;
 pub mod command_signature;
 pub mod diff;

@@ -253,6 +253,7 @@ pub fn reduce(rows: &mut Rows, event: &ThreadEvent) -> bool {
 
 fn pending_card(item_id: &str) -> Item {
     Item::CommandExecution(CommandExecutionItem {
+        codex_mode: false,
         item_id: item_id.to_string(),
         command: String::new(),
         cwd: None,

@@ -127,6 +127,7 @@ fn event_methods_match_the_protocol() {
 #[test]
 fn a_command_row_keeps_a_missing_exit_code_missing() {
     let item = Item::CommandExecution(CommandExecutionItem {
+        codex_mode: false,
         item_id: "it_9".into(),
         command: "sleep 999".into(),
         cwd: None,
