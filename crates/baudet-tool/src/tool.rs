@@ -26,6 +26,8 @@ pub struct ToolResult {
     pub diff: Option<String>,
     pub exit_code: Option<i32>,
     pub timed_out: bool,
+    /// The user stopped the turn, so the tool ended early without a real result.
+    pub interrupted: bool,
     pub retry_after_guidance: bool,
     pub approval_denied: bool,
     pub duration_ms: u64,
@@ -41,6 +43,7 @@ impl std::fmt::Debug for ToolResult {
             .field("diff", &self.diff)
             .field("exit_code", &self.exit_code)
             .field("timed_out", &self.timed_out)
+            .field("interrupted", &self.interrupted)
             .field("duration_ms", &self.duration_ms)
             .field("cwd", &self.cwd)
             .field("undo", &self.undo.as_ref().map(|_| "<handgreep>"))
@@ -55,6 +58,7 @@ impl PartialEq for ToolResult {
             && self.diff == other.diff
             && self.exit_code == other.exit_code
             && self.timed_out == other.timed_out
+            && self.interrupted == other.interrupted
             && self.duration_ms == other.duration_ms
             && self.cwd == other.cwd
             && self.images == other.images
@@ -81,6 +85,14 @@ pub type CommandApproval = Box<dyn Fn(&str, &str, u32, &str) -> bool + Send>;
 
 pub type ShellApproval = Box<dyn Fn(&str, &str, u32, Option<&str>, &str) -> bool + Send>;
 
+/// Reports that the user stopped the running turn, so a long tool run can end early.
+pub type Cancelled = Box<dyn Fn() -> bool + Send + Sync>;
+
+/// A stop is never a decision to run: it ends the request without granting anything.
+pub fn approved(is_cancelled: &dyn Fn() -> bool, approve: impl FnOnce() -> bool) -> bool {
+    !is_cancelled() && approve() && !is_cancelled()
+}
+
 pub struct ToolContext {
     pub root: Option<PathBuf>,
     pub read_granted: bool,
@@ -91,8 +103,12 @@ pub struct ToolContext {
     pub approve_command: CommandApproval,
     pub approve_shell: Option<ShellApproval>,
     pub auto_allow_provider: Box<dyn Fn() -> Vec<String> + Send>,
+    /// True once the user stopped the turn. Long running tools watch this to finish early.
+    pub cancelled: Cancelled,
     pub auto_approve_safe: bool,
     pub codex_mode: bool,
+    /// With Codex mode on, an elevated command still asks unless this project opts in to trust.
+    pub trust_elevated: bool,
     pub trusted_commands_provider: Box<dyn Fn() -> Vec<String> + Send>,
 }
 
@@ -105,6 +121,7 @@ impl std::fmt::Debug for ToolContext {
             .field("exec_granted", &self.exec_granted)
             .field("auto_approve_safe", &self.auto_approve_safe)
             .field("codex_mode", &self.codex_mode)
+            .field("trust_elevated", &self.trust_elevated)
             .finish_non_exhaustive()
     }
 }
@@ -121,8 +138,10 @@ impl Default for ToolContext {
             approve_command: Box::new(|_, _, _, _| false),
             approve_shell: None,
             auto_allow_provider: Box::new(Vec::new),
+            cancelled: Box::new(|| false),
             auto_approve_safe: false,
             codex_mode: false,
+            trust_elevated: false,
             trusted_commands_provider: Box::new(Vec::new),
         }
     }
@@ -135,6 +154,10 @@ impl ToolContext {
 
     pub fn trusted_commands(&self) -> Vec<String> {
         (self.trusted_commands_provider)()
+    }
+
+    pub fn cancelled(&self) -> bool {
+        (self.cancelled)()
     }
 
     pub fn for_folder(root: impl Into<PathBuf>, read: bool, write: bool, exec: bool) -> ToolContext {
@@ -166,6 +189,9 @@ pub trait Tool {
     }
 
     fn execute(&self, args: &Value, ctx: &ToolContext) -> ToolResult;
+    fn execute_streaming(&self, args: &Value, ctx: &ToolContext, _output: &dyn Fn(&str)) -> ToolResult {
+        self.execute(args, ctx)
+    }
 }
 
 #[derive(Default)]
@@ -217,6 +243,10 @@ impl<'a> ToolRunner<'a> {
     }
 
     pub fn run(&self, call: &ToolCall, ctx: &ToolContext) -> ToolResult {
+        self.run_streaming(call, ctx, &|_| {})
+    }
+
+    pub(crate) fn run_streaming(&self, call: &ToolCall, ctx: &ToolContext, output: &dyn Fn(&str)) -> ToolResult {
         let Some(tool) = self.registry.get(&call.tool) else {
             return ToolResult::fail(format!("no tool named `{}` is available", call.tool));
         };
@@ -225,7 +255,7 @@ impl<'a> ToolRunner<'a> {
                 "Invalid tool arguments. If the tool is needed, call it again with a valid JSON object.",
             );
         }
-        tool.execute(&call.arguments, ctx)
+        tool.execute_streaming(&call.arguments, ctx, output)
     }
 }
 

@@ -167,6 +167,9 @@ pub struct CommandExecutionItem {
     pub command: String,
     #[serde(default)]
     pub codex_mode: bool,
+    /// The user turned on Trust elevated access, so this elevated call ran without a prompt.
+    #[serde(default)]
+    pub trust_elevated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

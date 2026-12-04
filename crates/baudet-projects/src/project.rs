@@ -13,6 +13,10 @@ pub struct Project {
     pub agent_instructions: bool,
     #[serde(default)]
     pub codex_mode: bool,
+    /// Opt-in per project: with it on, an elevated command runs without asking again. Off by
+    /// default, so every elevated call still needs an explicit approval.
+    #[serde(default)]
+    pub trust_elevated: bool,
     #[serde(default)]
     pub archived: bool,
     pub created_at: i64,
@@ -31,6 +35,7 @@ impl Project {
             permissions: 0,
             agent_instructions: false,
             codex_mode: false,
+            trust_elevated: false,
             archived: false,
             created_at,
         }
@@ -45,7 +50,7 @@ impl Project {
     }
 
     pub const fn supports_codex_mode() -> bool {
-        cfg!(any(target_os = "macos", target_os = "linux"))
+        cfg!(any(target_os = "macos", target_os = "linux", windows))
     }
 
     pub fn can_enable_codex_mode(&self) -> bool {
@@ -57,6 +62,10 @@ impl Project {
 
     pub fn codex_mode_enabled(&self) -> bool {
         self.codex_mode && self.can_enable_codex_mode()
+    }
+
+    pub fn trust_elevated_enabled(&self) -> bool {
+        self.trust_elevated && self.codex_mode_enabled()
     }
 
     pub fn can_load_agent_instructions(&self) -> bool {
@@ -78,7 +87,7 @@ mod tests {
         assert!(!project.codex_mode_enabled());
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     #[test]
     fn given_two_executable_projects_when_one_enables_codex_mode_then_only_that_project_is_trusted() {
         let root = tempfile::tempdir().unwrap();
@@ -97,7 +106,7 @@ mod tests {
         assert!(!reopened.project(&second.id).unwrap().codex_mode_enabled());
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     #[test]
     fn given_a_trusted_project_when_its_folder_or_execute_grant_changes_then_trust_requires_a_new_opt_in() {
         let root = tempfile::tempdir().unwrap();
@@ -116,7 +125,7 @@ mod tests {
         assert!(!catalog.project(&project.id).unwrap().codex_mode_enabled());
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     #[test]
     fn given_a_catalog_that_cannot_be_saved_when_enabling_codex_mode_then_the_project_is_not_trusted() {
         let root = tempfile::tempdir().unwrap();

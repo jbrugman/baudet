@@ -88,6 +88,7 @@ impl Tab {
 pub struct TranscriptApp {
     attachment: Option<crate::clipboard::Attachment>,
     thinking_hidden: bool,
+    shell_output_visible: bool,
     help: Option<bool>,
     input: String,
     rows: Vec<Row>,
@@ -181,6 +182,7 @@ impl TranscriptApp {
         TranscriptApp {
             attachment: None,
             thinking_hidden: !settings.show_reasoning(),
+            shell_output_visible: false,
             help: None,
             input: String::new(),
             rows: Vec::new(),
@@ -954,10 +956,12 @@ impl TranscriptApp {
     }
 
     fn reasoning_toggle(&mut self, ui: &mut egui::Ui) -> egui::Response {
-        let toggle = if self.thinking_hidden { Key::ShowReasoning } else { Key::HideReasoning };
+        let toggle =
+            if self.thinking_hidden || self.shell_output_visible { Key::ShowReasoning } else { Key::HideReasoning };
         let button = ui.button(Texts::get(toggle)).on_hover_text(Texts::get(Key::TipThinkingToggle));
         if button.clicked() {
-            self.thinking_hidden = !self.thinking_hidden;
+            self.thinking_hidden = !self.thinking_hidden && !self.shell_output_visible;
+            self.shell_output_visible = false;
             let show = !self.thinking_hidden;
             self.settings.set_show_reasoning(show);
             let _ = self.settings_tx.send(SettingsCommand::SaveReasoningVisibility(show));
@@ -967,11 +971,21 @@ impl TranscriptApp {
     }
 
     fn thinking_dock(&mut self, ui: &mut egui::Ui) {
-        if self.thinking_hidden {
+        let shell = self.shell_output_visible;
+        if self.thinking_hidden && !shell {
             return;
         }
-        let thought: Vec<&str> = self.reasoning_rows().map(|row| row.body.as_str()).collect();
-        if thought.is_empty() {
+        let rows: Vec<&Row> = if shell {
+            self.rows
+                .iter()
+                .rev()
+                .take_while(|row| row.kind != baudet_core::ItemKind::UserMessage)
+                .filter(|row| row.kind == baudet_core::ItemKind::CommandExecution)
+                .collect()
+        } else {
+            self.reasoning_rows().collect()
+        };
+        if rows.is_empty() && !shell {
             return;
         }
         let separation = panels::SPLIT_GRIP_HEIGHT + 2.0 * ui.spacing().item_spacing.y;
@@ -981,14 +995,28 @@ impl TranscriptApp {
         }
         let height = layout::resolve_divider(None, self.dividers.thinking, 64.0).clamp(20.0, max);
         ScrollArea::vertical()
-            .id_salt("reasoning-dock")
+            .id_salt(if shell { "shell-output-dock" } else { "reasoning-dock" })
             .max_height(height)
             .min_scrolled_height(0.0)
             .auto_shrink([false, false])
             .stick_to_bottom(true)
             .show(ui, |ui| {
-                for text in thought.into_iter().rev() {
-                    crate::markdown::show(ui, text, true);
+                if shell && rows.is_empty() {
+                    ui.label(Texts::get(Key::NoShellOutput));
+                }
+                for row in rows.into_iter().rev() {
+                    if shell {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.monospace(row.subject.as_deref().unwrap_or_default());
+                            if row.in_progress() {
+                                ui.spinner();
+                            }
+                            ui.weak(row.status_word());
+                        });
+                        ui.monospace(&row.body);
+                    } else {
+                        crate::markdown::show(ui, &row.body, true);
+                    }
                 }
             });
         if let Some(delta) = panels::released_split(ui, "thinking-split", 20.0 - height..=max - height) {
@@ -1104,9 +1132,10 @@ impl TranscriptApp {
                 self.attachment = None;
             }
         }
+        let stopping = self.busy && self.status == Texts::get(Key::Stopping);
         let can_submit = self.server_beurt && !self.loading && !self.compacting && self.deletion.is_none();
         let can_start = can_submit && !self.busy;
-        let can_steer = can_submit && self.busy && !self.input.trim().is_empty();
+        let can_steer = can_submit && self.busy && !stopping && !self.input.trim().is_empty();
         let send_label = if self.busy { Key::SteerButton } else { Key::SendButton };
         let (send_clicked, compact_clicked, stop_clicked) = ui
             .horizontal_top(|ui| {
@@ -1130,6 +1159,11 @@ impl TranscriptApp {
                                     .add_enabled(can_start, egui::Button::new(Texts::get(Key::CompactButton)))
                                     .clicked();
                                 self.reasoning_toggle(ui);
+                                let shell_label =
+                                    if self.shell_output_visible { Key::HideShellOutput } else { Key::ShowShellOutput };
+                                if ui.button(Texts::get(shell_label)).clicked() {
+                                    self.shell_output_visible = !self.shell_output_visible;
+                                }
                                 (send, compact)
                             })
                             .inner
@@ -1211,6 +1245,7 @@ impl TranscriptApp {
         }
         if stop_clicked {
             let _ = self.intents.send(Intent::Stop);
+            self.status = Texts::get(Key::Stopping).to_owned();
         }
     }
 }
@@ -1286,7 +1321,7 @@ impl eframe::App for TranscriptApp {
             self.geometry_saved = true;
             self.save_geometry(&ctx);
         }
-        if self.busy || self.loading || self.deletion.is_some() {
+        if self.busy || self.loading || self.deletion.is_some() || self.approvals.is_pending() {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
     }
@@ -1574,31 +1609,40 @@ mod geometry_tests {
     }
 
     #[test]
-    fn given_standard_and_elevated_command_cards_when_drawn_then_only_the_elevated_card_shows_the_notice() {
+    fn given_elevated_command_cards_when_drawn_then_the_label_follows_the_trust_choice() {
         let ctx = egui::Context::default();
         for elevated in [false, true] {
-            let item = Item::CommandExecution(baudet_core::CommandExecutionItem {
-                codex_mode: elevated,
-                item_id: format!("command-{elevated}"),
-                command: "mvn --version".into(),
-                cwd: None,
-                timeout_seconds: None,
-                status: baudet_core::ItemStatus::InProgress,
-                exit_code: None,
-                timed_out: false,
-                duration_ms: 0,
-                output: String::new(),
-                approval: None,
-            });
-            let row = Row::from(&item);
-            let output = ctx.run_ui(egui::RawInput::default(), |ui| paint_row(ui, &row, None, true));
-            let has_notice = output.shapes.iter().any(|shape| {
-                matches!(&shape.shape,
-                    egui::Shape::Text(text) if text.galley.text() == Texts::get(Key::CodexModeCommand)
-                )
-            });
-            assert_eq!(has_notice, elevated);
-            output.drop_without_applying_deltas();
+            for trusted in [false, true] {
+                let item = Item::CommandExecution(baudet_core::CommandExecutionItem {
+                    codex_mode: elevated,
+                    trust_elevated: trusted,
+                    item_id: format!("command-{elevated}-{trusted}"),
+                    command: "mvn --version".into(),
+                    cwd: None,
+                    timeout_seconds: None,
+                    status: baudet_core::ItemStatus::InProgress,
+                    exit_code: None,
+                    timed_out: false,
+                    duration_ms: 0,
+                    output: String::new(),
+                    approval: None,
+                });
+                let row = Row::from(&item);
+                let output = ctx.run_ui(egui::RawInput::default(), |ui| paint_row(ui, &row, None, true));
+                let texts: Vec<String> = output
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                        _ => None,
+                    })
+                    .collect();
+                let asked = texts.iter().any(|text| *text == Texts::get(Key::CodexModeCommand));
+                let trusted_label = texts.iter().any(|text| *text == Texts::get(Key::CodexModeCommandTrusted));
+                assert_eq!(asked, elevated && !trusted, "elevated={elevated} trusted={trusted}");
+                assert_eq!(trusted_label, elevated && trusted, "elevated={elevated} trusted={trusted}");
+                output.drop_without_applying_deltas();
+            }
         }
     }
 
@@ -1613,6 +1657,7 @@ mod geometry_tests {
             codex_mode: false,
             item_id: "write-svg".into(),
             command: command.into(),
+            trust_elevated: false,
             approval: None,
             cwd: None,
             timeout_seconds: None,
@@ -2816,6 +2861,10 @@ fn worker_loop(
                     failure
                 });
                 let mut pending_configuration = None;
+                let mut rejected_drafts: std::collections::VecDeque<(
+                    String,
+                    Option<crate::clipboard::SubmittedImage>,
+                )> = std::collections::VecDeque::new();
                 while watched.load(Ordering::SeqCst) {
                     let steer_status =
                         (!steering.lock().unwrap().is_empty()).then(|| Texts::get(Key::SteerQueued).to_owned());
@@ -2827,14 +2876,22 @@ fn worker_loop(
                             state.cancel_turn();
                         }
                         Ok(Intent::Steer { session, text }) => {
-                            if session.as_deref().is_none_or(|id| id == state.session_id()) {
+                            // A turn that is winding down never reads the queue again,
+                            // so hand the text back rather than swallowing it.
+                            if cancelled.load(Ordering::Relaxed) {
+                                rejected_drafts.push_back((text, None));
+                            } else if session.as_deref().is_none_or(|id| id == state.session_id()) {
                                 steering.lock().unwrap().push_back(text);
                             } else {
                                 publish(&state, true, &catalog, None, Some((text, None)));
                             }
                         }
                         Ok(Intent::Submit(text, image)) => {
-                            publish(&state, true, &catalog, None, Some((text, image)));
+                            if cancelled.load(Ordering::Relaxed) {
+                                rejected_drafts.push_back((text, image));
+                            } else {
+                                publish(&state, true, &catalog, None, Some((text, image)));
+                            }
                         }
                         Ok(Intent::Compact) => {}
                         Ok(Intent::Quit) => {
@@ -2857,7 +2914,7 @@ fn worker_loop(
                     }
                 }
                 let failure = drain.join().ok().flatten();
-                let mut rejected_draft = None;
+                let mut rejected_draft = rejected_drafts.pop_front();
                 let mut pending = steering.lock().unwrap();
                 if !pending.is_empty() {
                     let text = pending.drain(..).collect::<Vec<_>>().join("\n\n");
@@ -3414,10 +3471,13 @@ fn paint_row(ui: &mut egui::Ui, row: &Row, session: Option<&str>, wrap: bool) {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(label).strong().size(11.0));
             if row.codex_mode {
-                ui.label(
-                    egui::RichText::new(Texts::get(Key::CodexModeCommand)).size(11.0).color(ui.visuals().warn_fg_color),
-                )
-                .on_hover_text(Texts::get(Key::TipCodexMode));
+                let trusted = row.trust_elevated;
+                let (label, tip) = if trusted {
+                    (Texts::get(Key::CodexModeCommandTrusted), Texts::get(Key::TipTrustElevated))
+                } else {
+                    (Texts::get(Key::CodexModeCommand), Texts::get(Key::TipCodexMode))
+                };
+                ui.label(egui::RichText::new(label).size(11.0).color(ui.visuals().warn_fg_color)).on_hover_text(tip);
             }
             if let Some(time) = row.message_timestamp.and_then(chrono::DateTime::from_timestamp_millis) {
                 let local = time.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string();

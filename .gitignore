@@ -1,4 +1,6 @@
 /target
+/.tmp/
+/.cargo-target/
 
 .DS_Store
 

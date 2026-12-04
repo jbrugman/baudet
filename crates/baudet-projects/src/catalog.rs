@@ -160,6 +160,9 @@ impl Catalog {
         if !project.is_granted(crate::FolderPermission::Execute) {
             project.codex_mode = false;
         }
+        if !project.codex_mode_enabled() {
+            project.trust_elevated = false;
+        }
         if !project.can_load_agent_instructions() {
             project.agent_instructions = false;
         }
@@ -170,10 +173,29 @@ impl Catalog {
         let (mut state, _file_lock) = self.lock_for_write()?;
         let project = Self::project_mut(&mut state.data, id)?;
         let was_enabled = project.codex_mode;
+        let was_trusted = project.trust_elevated;
         project.codex_mode = enabled && project.can_enable_codex_mode();
+        if !project.codex_mode_enabled() {
+            project.trust_elevated = false;
+        }
         let result = self.write(&mut state);
         if enabled && result.is_err() {
-            Self::project_mut(&mut state.data, id)?.codex_mode = was_enabled;
+            let project = Self::project_mut(&mut state.data, id)?;
+            project.codex_mode = was_enabled;
+            project.trust_elevated = was_trusted;
+        }
+        result
+    }
+
+    // Trust follows Codex mode: it can only be on while Codex mode is on.
+    pub fn set_trust_elevated(&self, id: &str, enabled: bool) -> Result<(), CatalogError> {
+        let (mut state, _file_lock) = self.lock_for_write()?;
+        let project = Self::project_mut(&mut state.data, id)?;
+        let was_enabled = project.trust_elevated;
+        project.trust_elevated = enabled && project.codex_mode_enabled();
+        let result = self.write(&mut state);
+        if enabled && result.is_err() {
+            Self::project_mut(&mut state.data, id)?.trust_elevated = was_enabled;
         }
         result
     }

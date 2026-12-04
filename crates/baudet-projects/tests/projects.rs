@@ -106,3 +106,78 @@ fn een_fout_laat_het_vorige_complete_bestand_heel() {
     assert_eq!(fs::read(root.path().join("projects.json")).unwrap(), before);
     let _ = project;
 }
+
+fn execute_only() -> i32 {
+    Permissions::encode([FolderPermission::Execute])
+}
+
+#[test]
+fn given_a_catalogue_project_when_trust_is_toggled_then_it_survives_a_restart_and_stays_per_project() {
+    let root = TempDir::new().unwrap();
+    let catalog = Catalog::open(root.path()).unwrap();
+    let trusted = catalog.create_project("Vertrouwd").unwrap();
+    let plain = catalog.create_project("Gewoon").unwrap();
+    catalog.set_folder(&trusted.id, Some("/tmp/trusted"), execute_only()).unwrap();
+    catalog.set_folder(&plain.id, Some("/tmp/plain"), execute_only()).unwrap();
+    catalog.set_codex_mode(&trusted.id, true).unwrap();
+    catalog.set_codex_mode(&plain.id, true).unwrap();
+
+    catalog.set_trust_elevated(&trusted.id, true).unwrap();
+
+    let reopened = Catalog::open(root.path()).unwrap();
+    let projects = reopened.list_projects();
+    let trusted = projects.iter().find(|project| project.id == trusted.id).unwrap();
+    let plain = projects.iter().find(|project| project.id == plain.id).unwrap();
+    assert!(trusted.trust_elevated_enabled(), "the project the user opted into stays trusted");
+    assert!(!plain.trust_elevated_enabled(), "trust is per project, never global");
+}
+
+#[test]
+fn given_a_project_without_codex_mode_when_trust_is_requested_then_it_stays_off() {
+    let root = TempDir::new().unwrap();
+    let catalog = Catalog::open(root.path()).unwrap();
+    let project = catalog.create_project("Zonder Codex").unwrap();
+    catalog.set_folder(&project.id, Some("/tmp/no-codex"), execute_only()).unwrap();
+
+    catalog.set_trust_elevated(&project.id, true).unwrap();
+
+    assert!(!catalog.list_projects()[0].trust_elevated, "trust needs Codex mode and cannot set it up on its own");
+}
+
+#[test]
+fn given_a_trusted_project_when_codex_mode_goes_off_then_trust_goes_off_too() {
+    let root = TempDir::new().unwrap();
+    let catalog = Catalog::open(root.path()).unwrap();
+    let project = catalog.create_project("Project").unwrap();
+    catalog.set_folder(&project.id, Some("/tmp/project"), execute_only()).unwrap();
+    catalog.set_codex_mode(&project.id, true).unwrap();
+    catalog.set_trust_elevated(&project.id, true).unwrap();
+
+    catalog.set_codex_mode(&project.id, false).unwrap();
+
+    let stored = &catalog.list_projects()[0];
+    assert!(!stored.codex_mode_enabled());
+    assert!(!stored.trust_elevated, "turning Codex mode off drops the trust opt-in with it");
+
+    catalog.set_codex_mode(&project.id, true).unwrap();
+    assert!(
+        !catalog.list_projects()[0].trust_elevated_enabled(),
+        "switching Codex mode back on does not restore trust"
+    );
+}
+
+#[test]
+fn given_a_trusted_project_when_the_linked_folder_changes_then_trust_is_gone() {
+    let root = TempDir::new().unwrap();
+    let catalog = Catalog::open(root.path()).unwrap();
+    let project = catalog.create_project("Project").unwrap();
+    catalog.set_folder(&project.id, Some("/tmp/one"), execute_only()).unwrap();
+    catalog.set_codex_mode(&project.id, true).unwrap();
+    catalog.set_trust_elevated(&project.id, true).unwrap();
+
+    catalog.set_folder(&project.id, Some("/tmp/two"), execute_only()).unwrap();
+
+    let stored = &catalog.list_projects()[0];
+    assert!(!stored.codex_mode_enabled(), "a new folder is not trusted by implication");
+    assert!(!stored.trust_elevated);
+}

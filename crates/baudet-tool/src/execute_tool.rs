@@ -9,6 +9,8 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use std::time::Instant;
 
 const DEFAULT_TIMEOUT_SECONDS: u64 = 120;
 const MAX_TIMEOUT_SECONDS: u64 = 600;
@@ -64,7 +66,7 @@ impl Tool for ExecuteTool {
             },
             "required": ["command"]
         });
-        if self.workspace && !self.ask_once && cfg!(any(target_os = "macos", target_os = "linux")) {
+        if self.workspace && !self.ask_once && cfg!(any(target_os = "macos", target_os = "linux", windows)) {
             schema["properties"]["elevated"] = json!({
                 "type": "boolean",
                 "description": "Explicitly request locally installed toolchains and outbound network for this call only. Requires Codex mode and a one-time user approval. Omit for ordinary commands."
@@ -90,7 +92,7 @@ impl Tool for ExecuteTool {
     }
 
     fn uses_codex_mode(&self, args: &Value, ctx: &ToolContext) -> bool {
-        cfg!(any(target_os = "macos", target_os = "linux"))
+        cfg!(any(target_os = "macos", target_os = "linux", windows))
             && self.workspace
             && !self.ask_once
             && ctx.exec_granted
@@ -104,6 +106,10 @@ impl Tool for ExecuteTool {
     }
 
     fn execute(&self, args: &Value, ctx: &ToolContext) -> ToolResult {
+        self.execute_streaming(args, ctx, &|_| {})
+    }
+
+    fn execute_streaming(&self, args: &Value, ctx: &ToolContext, output: &dyn Fn(&str)) -> ToolResult {
         if !ctx.exec_granted {
             return fail("the project does not grant the Execute right");
         }
@@ -134,6 +140,9 @@ impl Tool for ExecuteTool {
             return fail("the project folder is not an existing directory");
         };
         let timeout = timeout_arg(args).unwrap_or(DEFAULT_TIMEOUT_SECONDS).clamp(1, MAX_TIMEOUT_SECONDS);
+        if ctx.cancelled() {
+            return stopped_result();
+        }
         #[cfg(windows)]
         if self.workspace && (!ctx.read_granted || !ctx.write_granted) {
             return fail("Windows project shell requires Read, Write and Execute rights");
@@ -141,7 +150,7 @@ impl Tool for ExecuteTool {
 
         let cwd_label = cwd.to_string_lossy();
         let pin = command_signature::workspace_pin("shell", &cwd_label, command);
-        let decision = if elevated {
+        let decision = if elevated && !ctx.trust_elevated {
             command_policy::ShellDecision::Ask {
                 reason: "This command requests installed toolchains and outbound network access. Project write restrictions still apply.",
                 pin: None,
@@ -160,6 +169,9 @@ impl Tool for ExecuteTool {
             if !allowed {
                 return ToolResult::declined(format!("run_command: the user declined to run this command. {reason}"));
             }
+            if ctx.cancelled() {
+                return stopped_result();
+            }
         }
 
         #[cfg(windows)]
@@ -167,10 +179,12 @@ impl Tool for ExecuteTool {
             let outcome = crate::windows_appcontainer::system_cmd().and_then(|exe| {
                 crate::windows_appcontainer::run_project(
                     &cwd,
-                    true,
+                    crate::windows_appcontainer::ProjectAccess { writable: true, elevated },
                     &exe,
                     &format!("cmd.exe /d /s /c \"{command}\""),
                     (timeout * 1000) as u32,
+                    &ctx.cancelled,
+                    output,
                 )
             });
             return match outcome {
@@ -196,7 +210,10 @@ impl Tool for ExecuteTool {
             Ok(path) => path,
             Err(reason) => return fail(reason),
         };
-        let outcome = if self.workspace {
+        let cancelled = &ctx.cancelled;
+        let outcome = if cancelled() {
+            return stopped_result();
+        } else if self.workspace {
             #[cfg(target_os = "linux")]
             let script_arg = script.file_name().and_then(|name| name.to_str()).map(|name| format!("/tmp/{name}"));
             #[cfg(not(target_os = "linux"))]
@@ -208,12 +225,14 @@ impl Tool for ExecuteTool {
                     temp,
                     timeout,
                     SandboxAccess { read: ctx.read_granted, write: ctx.write_granted, codex_mode: elevated },
+                    &cancelled,
+                    output,
                     |_| {},
                 ),
                 None => Err(command_start_error()),
             }
         } else {
-            run_staged(&script, &cwd, temp, timeout).ok_or_else(command_start_error)
+            run_staged(&script, &cwd, temp, timeout, &cancelled, output).ok_or_else(command_start_error)
         };
         fs::remove_file(&script).ok();
         let outcome = match outcome {
@@ -225,16 +244,26 @@ impl Tool for ExecuteTool {
     }
 }
 
+/// Shared with the tool loop, which recognises an interrupted turn by this text.
+pub const STOPPED_OUTPUT: &str = "run_command stopped because the user stopped the turn";
+
+/// The model must not read a stop as a command failure it should retry or work around.
+fn stopped_result() -> ToolResult {
+    ToolResult { interrupted: true, ..ToolResult::fail(STOPPED_OUTPUT) }
+}
+
 fn command_result(outcome: crate::process_runner::ProcessOutcome, cwd: &Path, timeout: u64) -> ToolResult {
     let head = match outcome.exit_code {
         Some(code) => format!("exit code: {code}"),
+        None if outcome.interrupted => STOPPED_OUTPUT.to_owned(),
         None if outcome.timed_out => format!("run_command timed out after {timeout}s (no exit code)"),
         None => "run_command terminated without an exit code".to_owned(),
     };
     ToolResult {
-        ok: !outcome.timed_out && outcome.exit_code == Some(0),
+        ok: !outcome.timed_out && !outcome.interrupted && outcome.exit_code == Some(0),
         output: head + &outcome.body(),
         exit_code: outcome.exit_code,
+        interrupted: outcome.interrupted,
         timed_out: outcome.timed_out,
         duration_ms: outcome.duration_ms,
         cwd: Some(cwd.to_string_lossy().into_owned()),
@@ -266,12 +295,29 @@ fn stage_script(temp: &Path, command: &str) -> Result<PathBuf, &'static str> {
     Ok(path)
 }
 
-fn run_staged(script: &Path, cwd: &Path, temp: &Path, timeout: u64) -> Option<crate::process_runner::ProcessOutcome> {
+fn run_staged(
+    script: &Path,
+    cwd: &Path,
+    temp: &Path,
+    timeout: u64,
+    cancelled: &dyn Fn() -> bool,
+    output: &dyn Fn(&str),
+) -> Option<crate::process_runner::ProcessOutcome> {
     let script_arg = script.to_str()?;
     let argv = ["/bin/bash", script_arg];
-    ProcessRunner::run_with(&argv, cwd, Duration::from_secs(timeout), |command| {
-        command.env("TMPDIR", temp);
-    })
+    if cancelled() {
+        return Some(crate::process_runner::ProcessOutcome { interrupted: true, ..Default::default() });
+    }
+    ProcessRunner::run_streaming(
+        &argv,
+        cwd,
+        Duration::from_secs(timeout),
+        |command| {
+            command.env("TMPDIR", temp);
+        },
+        cancelled,
+        output,
+    )
     .ok()
 }
 
@@ -288,8 +334,11 @@ pub(crate) fn run_sandboxed(
     temp: &Path,
     timeout: u64,
     SandboxAccess { read: read_granted, write: write_granted, codex_mode }: SandboxAccess,
+    cancelled: &dyn Fn() -> bool,
+    output: &dyn Fn(&str),
     configure: impl FnOnce(&mut std::process::Command),
 ) -> Result<crate::process_runner::ProcessOutcome, String> {
+    let deadline = Instant::now() + Duration::from_secs(timeout);
     let mut profile = String::from(
         r#"(version 1)
 (deny default)
@@ -321,7 +370,7 @@ pub(crate) fn run_sandboxed(
     let temp_param = format!("TEMP={temp_param}");
     let program_param = format!("PROGRAM={}", command.first().ok_or_else(command_start_error)?);
     let mut parameters = vec![project_param, temp_param, program_param];
-    let mut environment = codex_mode.then(crate::codex_environment::CodexEnvironment::discover);
+    let mut environment = codex_mode.then(|| crate::codex_environment::CodexEnvironment::discover(deadline, cancelled));
     if let Some(environment) = &mut environment {
         profile.push_str(
             r#"
@@ -353,13 +402,29 @@ pub(crate) fn run_sandboxed(
     }
     argv.extend(["-p", &profile]);
     argv.extend_from_slice(command);
-    ProcessRunner::run_with(&argv, cwd, Duration::from_secs(timeout), |command| {
-        command.env_clear().env("PATH", "/usr/bin:/bin").env("HOME", temp).env("TMPDIR", temp);
-        if let Some(environment) = &environment {
-            environment.configure(command, temp);
-        }
-        configure(command);
-    })
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let interrupted = cancelled();
+    if interrupted || remaining.is_zero() {
+        return Ok(crate::process_runner::ProcessOutcome {
+            interrupted,
+            timed_out: !interrupted,
+            ..Default::default()
+        });
+    }
+    ProcessRunner::run_streaming(
+        &argv,
+        cwd,
+        remaining,
+        |command| {
+            command.env_clear().env("PATH", "/usr/bin:/bin").env("HOME", temp).env("TMPDIR", temp);
+            if let Some(environment) = &environment {
+                environment.configure(command, temp);
+            }
+            configure(command);
+        },
+        cancelled,
+        output,
+    )
     .map_err(|error| format!("could not start the macOS workspace sandbox: {error}"))
 }
 
@@ -370,8 +435,11 @@ pub(crate) fn run_sandboxed(
     temp: &Path,
     timeout: u64,
     SandboxAccess { read: read_granted, write: write_granted, codex_mode }: SandboxAccess,
+    cancelled: &dyn Fn() -> bool,
+    output: &dyn Fn(&str),
     configure: impl FnOnce(&mut std::process::Command),
 ) -> Result<crate::process_runner::ProcessOutcome, String> {
+    let deadline = Instant::now() + Duration::from_secs(timeout);
     let (Some(project_path), Some(temp_path)) = (cwd.to_str(), temp.to_str()) else {
         return Err("Linux workspace paths must be valid UTF-8".into());
     };
@@ -417,7 +485,7 @@ pub(crate) fn run_sandboxed(
     } else {
         argv.extend(["--dir", "/workspace"]);
     }
-    let environment = codex_mode.then(crate::codex_environment::CodexEnvironment::discover);
+    let environment = codex_mode.then(|| crate::codex_environment::CodexEnvironment::discover(deadline, cancelled));
     if let Some(environment) = &environment {
         for path in [
             "/etc/hosts",
@@ -443,13 +511,29 @@ pub(crate) fn run_sandboxed(
     }
     argv.extend(["--chdir", "/workspace", "--"]);
     argv.extend_from_slice(command);
-    ProcessRunner::run_with(&argv, cwd, Duration::from_secs(timeout), |command| {
-        command.env_clear().env("PATH", "/usr/bin:/bin").env("HOME", "/tmp").env("TMPDIR", "/tmp");
-        if let Some(environment) = &environment {
-            environment.configure(command, Path::new("/tmp"));
-        }
-        configure(command);
-    })
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let interrupted = cancelled();
+    if interrupted || remaining.is_zero() {
+        return Ok(crate::process_runner::ProcessOutcome {
+            interrupted,
+            timed_out: !interrupted,
+            ..Default::default()
+        });
+    }
+    ProcessRunner::run_streaming(
+        &argv,
+        cwd,
+        remaining,
+        |command| {
+            command.env_clear().env("PATH", "/usr/bin:/bin").env("HOME", "/tmp").env("TMPDIR", "/tmp");
+            if let Some(environment) = &environment {
+                environment.configure(command, Path::new("/tmp"));
+            }
+            configure(command);
+        },
+        cancelled,
+        output,
+    )
     .map_err(|error| format!("could not start the Linux workspace sandbox (install Bubblewrap): {error}"))
 }
 
@@ -460,6 +544,8 @@ pub(crate) fn run_sandboxed(
     _temp: &Path,
     _timeout: u64,
     SandboxAccess { read: _, write: _, codex_mode: _ }: SandboxAccess,
+    _cancelled: &dyn Fn() -> bool,
+    _output: &dyn Fn(&str),
     _configure: impl FnOnce(&mut std::process::Command),
 ) -> Result<crate::process_runner::ProcessOutcome, String> {
     Err("workspace isolation is unavailable on this platform".into())
@@ -725,7 +811,7 @@ mod tests {
                 args["timeout_seconds"] = json!(1);
             }
             let script = stage_script(&temp, command).unwrap();
-            let outcome = run_staged(&script, dir.path(), &temp, 1);
+            let outcome = run_staged(&script, dir.path(), &temp, 1, &|| false, &|_| {});
             fs::remove_file(&script).ok();
             assert!(!script.exists(), "opruimen hoort bij de run, niet bij het succes: {command}");
             drop(outcome);
@@ -825,6 +911,100 @@ mod workspace_tests {
         stream.read_to_string(&mut received).unwrap();
         assert_eq!(received, "verified");
         assert_eq!(approvals.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    #[cfg_attr(target_os = "linux", ignore = "requires Bubblewrap and user namespaces")]
+    fn given_a_codex_project_without_trust_when_an_elevated_command_runs_then_it_asks_first() {
+        let project = tempfile::tempdir().unwrap();
+        let mut ctx = ToolContext::for_folder(project.path(), true, true, true);
+        ctx.codex_mode = true;
+        let prompts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let requests = std::sync::Arc::clone(&prompts);
+        ctx.approve_shell = Some(Box::new(move |_, _, _, _, reason| {
+            requests.lock().unwrap().push(reason.to_owned());
+            false
+        }));
+        let tool = ExecuteTool::for_project(GitTool::read_only());
+
+        let outcome = tool.execute(&json!({"command": "echo verified", "elevated": true}), &ctx);
+
+        assert!(outcome.approval_denied, "without trust the elevated call must stop at the gate");
+        assert_eq!(prompts.lock().unwrap().len(), 1, "the user is asked exactly once per elevated call");
+        assert!(!project.path().join("verified").exists());
+    }
+
+    #[test]
+    #[cfg_attr(target_os = "linux", ignore = "requires Bubblewrap and user namespaces")]
+    fn given_a_trusted_codex_project_when_an_elevated_command_runs_then_it_runs_without_a_prompt() {
+        let project = tempfile::tempdir().unwrap();
+        let mut ctx = ToolContext::for_folder(project.path(), true, true, true);
+        ctx.codex_mode = true;
+        ctx.trust_elevated = true;
+        // A host that honours the opt-in runs the call straight through, so no approver is wired up.
+        let tool = ExecuteTool::for_project(GitTool::read_only());
+
+        let outcome = tool.execute(&json!({"command": "echo verified > marker.txt", "elevated": true}), &ctx);
+
+        assert!(outcome.ok, "{}", outcome.output);
+        assert_eq!(fs::read_to_string(project.path().join("marker.txt")).unwrap(), "verified\n");
+    }
+
+    #[test]
+    fn given_codex_mode_when_the_project_is_not_trusted_then_the_tool_context_keeps_asking() {
+        let ctx = ToolContext { codex_mode: true, ..Default::default() };
+        assert!(!ctx.trust_elevated, "trust is opt-in, the default still asks for every elevated call");
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn given_codex_mode_with_a_developer_folder_when_the_toolchain_is_read_then_it_succeeds() {
+        let developer = crate::codex_environment::developer_dir().expect("this machine has a developer folder");
+        let clang = developer.join("Toolchains/XcodeDefault.xctoolchain/usr/bin/clang");
+        let toolchain = if clang.is_file() { clang } else { developer.join("usr/lib/libxcrun.dylib") };
+        let project = tempfile::tempdir().unwrap();
+        let temp = ExecuteWorkspace::temp_dir().unwrap();
+        let body = format!("head -c 1 '{}' > /dev/null && echo toolchain_readable", toolchain.display());
+        let script = stage_script(&temp, &body).unwrap();
+        let outcome = run_sandboxed(
+            &["/bin/bash", script.to_str().unwrap()],
+            project.path(),
+            &temp,
+            30,
+            SandboxAccess { read: true, write: true, codex_mode: true },
+            &|| false,
+            &|_| {},
+            |_| {},
+        );
+        fs::remove_file(&script).ok();
+        let outcome = outcome.unwrap();
+        assert!(outcome.stdout.text.contains("toolchain_readable"), "{}", outcome.body());
+        assert_eq!(outcome.exit_code, Some(0), "{}", outcome.body());
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn given_the_same_toolchain_without_codex_mode_then_the_read_stays_blocked() {
+        let developer = crate::codex_environment::developer_dir().expect("this machine has a developer folder");
+        let toolchain = developer.join("usr/lib/libxcrun.dylib");
+        let project = tempfile::tempdir().unwrap();
+        let temp = ExecuteWorkspace::temp_dir().unwrap();
+        let body = format!("head -c 1 '{}' > /dev/null && echo unexpectedly_readable", toolchain.display());
+        let script = stage_script(&temp, &body).unwrap();
+        let outcome = run_sandboxed(
+            &["/bin/bash", script.to_str().unwrap()],
+            project.path(),
+            &temp,
+            30,
+            SandboxAccess { read: true, write: true, codex_mode: false },
+            &|| false,
+            &|_| {},
+            |_| {},
+        );
+        fs::remove_file(&script).ok();
+        let outcome = outcome.unwrap();
+        assert!(!outcome.stdout.text.contains("unexpectedly_readable"), "{}", outcome.body());
+        assert_eq!(outcome.exit_code, Some(1), "{}", outcome.body());
     }
 
     #[test]

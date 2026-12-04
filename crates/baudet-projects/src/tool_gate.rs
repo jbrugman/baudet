@@ -62,6 +62,7 @@ mod tests {
             permissions,
             agent_instructions: false,
             codex_mode: false,
+            trust_elevated: false,
             archived: false,
             created_at: 0,
         }

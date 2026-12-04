@@ -37,7 +37,7 @@ pub(crate) fn shell_decision<'a>(command: &str, pin: &'a str, ctx: &ToolContext,
         return ShellDecision::Allow;
     }
 
-    if cfg!(any(target_os = "macos", target_os = "linux")) && workspace && ctx.exec_granted && ctx.codex_mode {
+    if cfg!(any(target_os = "macos", target_os = "linux", windows)) && workspace && ctx.exec_granted && ctx.codex_mode {
         return ShellDecision::Allow;
     }
 

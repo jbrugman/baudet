@@ -271,9 +271,22 @@ Claude and Codex runtime settings, hooks, and plugins are outside this feature.
 
 ### Codex mode for trusted projects
 
-On macOS and Linux, enable **Codex mode** in a linked project's folder permissions after granting **Execute**. Shell commands run in the project sandbox without a prompt for each command. For commands such as `./mvnw test` or `cargo test`, the model can explicitly request installed toolchain and outbound network access. Baudet marks those calls in the chat and asks for one-time approval each time. Ordinary calls continue to use the standard sandbox. Project writes and temporary storage are available in either case.
+Enable **Codex mode** in a linked project's folder permissions on macOS, Linux, or Windows. 
+Windows shell commands require **Read**, **Write**, and **Execute**.
+Shell commands run in the project sandbox without a prompt for each command. 
+For commands such as `./mvnw test` or `cargo test`, the model can explicitly request installed toolchain and outbound network access. 
+Baudet marks those calls in the chat and asks for one-time approval each time. 
+Ordinary calls continue to use the standard sandbox. 
+Project writes and temporary storage are available in either case. 
+On Windows, elevated calls retain AppContainer isolation and use toolchains installed under Program Files that the container can read. 
+Windows applies its AppContainer network restrictions.
 
-Projects start with Codex mode off. Linking a different folder or removing Execute revokes the grant. Calls that request the extended access and commands that can write run sequentially.
+A separate opt-in, **Trust elevated access**, removes that last gate for one project: with it on, an elevated request runs without asking and its card reads *Elevated · trusted*. 
+It is off by default, needs Codex mode, and applies to that project alone. 
+Turning Codex mode off or linking another folder drops it again.
+
+Projects start with Codex mode off. Linking a different folder or removing Execute revokes the grant. 
+Calls that request the extended access and commands that can write run sequentially.
 
 ### Data directory
 

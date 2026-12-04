@@ -17,7 +17,7 @@ use baudet_tool::{
     mcp::McpServers,
     project_files::ProjectFilesTool,
     read_file::ReadFileTool,
-    tool::{Tool, ToolCall, ToolContext, ToolRegistry},
+    tool::{approved, Tool, ToolCall, ToolContext, ToolRegistry},
     tool_loop::{ItemSink, LoopOutcome, LoopRun, ToolLoop},
     turn_source::{TurnFuture, TurnRequest, TurnSource},
 };
@@ -194,17 +194,26 @@ impl AppState {
             })
             .collect();
         let codex_mode = full_tools && exec && project.is_some_and(Project::codex_mode_enabled);
+        let trust_elevated = codex_mode && project.is_some_and(Project::trust_elevated_enabled);
         let mut system = s.resolved_system_prompt().to_owned();
         if use_tools {
             system.push_str("\n\n");
             system.push_str(&protocol_for(&names, &extra, git_writes));
             if codex_mode {
-                system.push_str("\nThis project allows you to request elevated shell access. For example, use elevated: true with ./mvnw test when it needs to download dependencies. Each request requires user approval.");
+                let example = if cfg!(windows) { "mvnw.cmd test" } else { "./mvnw test" };
+                system.push_str(&format!(
+                    "\nThis project allows you to request elevated shell access. For example, use elevated: true with {example} when it needs to download dependencies."
+                ));
+                system.push_str(if trust_elevated {
+                    " The user trusts this project, so an elevated request runs without asking."
+                } else {
+                    " Each request requires user approval."
+                });
             }
         }
         let registry = ToolRegistry::new(tools);
         let instructions = project.and_then(AgentInstructions::open);
-        let ctx = tool_context(run, root, read, write, exec, codex_mode);
+        let ctx = tool_context(run, root, read, write, exec, codex_mode, trust_elevated);
         let choices = self.choices.lock().unwrap().clone();
         let backend = self.backend();
         let limits = Self::context_limits(&*backend, s, &choices);
@@ -304,6 +313,8 @@ impl AppState {
                     sink: &sink,
                 }),
         );
+        // A stopped turn already shows its rows as interrupted, so it is not reported as a failure.
+        let stopped = ctx.1.load(Ordering::Relaxed);
         let (messages, response_id, usage, final_event, end_turn, message_phase, mut failure) = match outcome {
             LoopOutcome::Completed { messages, final_turn, .. } => (
                 messages,
@@ -349,7 +360,7 @@ impl AppState {
                 observe(ObservedTurn::Compacted { id: &turn_id, partial: replay.partial });
             }
         }
-        if !ctx.1.load(Ordering::Relaxed) {
+        if !stopped {
             self.apply(&ThreadEvent::TurnCompleted {
                 thread_id: "th_1".into(),
                 turn_id,
@@ -377,6 +388,7 @@ fn tool_context(
     write: bool,
     exec: bool,
     codex_mode: bool,
+    trust_elevated: bool,
 ) -> (ToolContext, Arc<AtomicBool>) {
     let mut ctx = root.map_or_else(ToolContext::default, |root| ToolContext::for_folder(root, read, write, exec));
     let s = run.settings;
@@ -384,40 +396,39 @@ fn tool_context(
     let stopped = Arc::clone(&run.cancelled);
     let automatic = s.tool_mode == ToolMode::Auto;
     ctx.approve = Box::new(move |path, diff| {
-        if stopped.load(Ordering::Relaxed) {
-            return false;
-        }
-        let allowed = automatic
-            || matches!(
-                approval(ApprovalRequest::ApplyPatch { path: path.into(), diff: Some(diff.into()) }),
-                ApprovalDecision::Accept
-            );
-        allowed && !stopped.load(Ordering::Relaxed)
+        let stopped = Arc::clone(&stopped);
+        approved(&move || stopped.load(Ordering::Relaxed), || {
+            automatic
+                || matches!(
+                    approval(ApprovalRequest::ApplyPatch { path: path.into(), diff: Some(diff.into()) }),
+                    ApprovalDecision::Accept
+                )
+        })
     });
     let approval = Arc::clone(&run.approval);
     let stopped = Arc::clone(&run.cancelled);
     let pinned = Arc::new(Mutex::new(s.auto_allow_commands.clone()));
     let approval_pins = Arc::clone(&pinned);
     let request_command = move |command: &str, cwd: &str, timeout, pin: Option<&str>, reason: Option<&str>| {
-        if stopped.load(Ordering::Relaxed) {
-            return false;
-        }
-        match approval(ApprovalRequest::RunCommand {
-            command: command.into(),
-            cwd: Some(cwd.into()),
-            timeout_seconds: i32::try_from(timeout).ok(),
-            always_key: pin.map(str::to_owned),
-            reason: reason.map(str::to_owned),
-        }) {
-            ApprovalDecision::AcceptForSession if !stopped.load(Ordering::Relaxed) => {
-                if let Some(pin) = pin {
-                    approval_pins.lock().unwrap().push(pin.to_owned());
+        let stopped = Arc::clone(&stopped);
+        approved(&move || stopped.load(Ordering::Relaxed), || {
+            match approval(ApprovalRequest::RunCommand {
+                command: command.into(),
+                cwd: Some(cwd.into()),
+                timeout_seconds: i32::try_from(timeout).ok(),
+                always_key: pin.map(str::to_owned),
+                reason: reason.map(str::to_owned),
+            }) {
+                ApprovalDecision::AcceptForSession => {
+                    if let Some(pin) = pin {
+                        approval_pins.lock().unwrap().push(pin.to_owned());
+                    }
+                    true
                 }
-                true
+                ApprovalDecision::Accept => true,
+                _ => false,
             }
-            ApprovalDecision::Accept => !stopped.load(Ordering::Relaxed),
-            _ => false,
-        }
+        })
     };
     let shell_request = request_command.clone();
     ctx.approve_shell = Some(Box::new(move |command, cwd, timeout, pin, reason| {
@@ -429,27 +440,30 @@ fn tool_context(
     let stopped = Arc::clone(&run.cancelled);
     let allowed = Mutex::new(s.mcp_allow_servers.clone());
     ctx.approve_mcp = Box::new(move |server, tool, args| {
-        if stopped.load(Ordering::Relaxed) {
-            return false;
-        }
-        if allowed.lock().unwrap().iter().any(|id| id == server) {
-            return true;
-        }
-        match approval(ApprovalRequest::McpTool {
-            server_id: server.into(),
-            tool: tool.into(),
-            arguments: args.to_string(),
-        }) {
-            ApprovalDecision::Accept => true,
-            ApprovalDecision::AcceptForSession => {
-                allowed.lock().unwrap().push(server.into());
-                true
+        let stopped = Arc::clone(&stopped);
+        approved(&move || stopped.load(Ordering::Relaxed), || {
+            if allowed.lock().unwrap().iter().any(|id| id == server) {
+                return true;
             }
-            _ => false,
-        }
+            match approval(ApprovalRequest::McpTool {
+                server_id: server.into(),
+                tool: tool.into(),
+                arguments: args.to_string(),
+            }) {
+                ApprovalDecision::Accept => true,
+                ApprovalDecision::AcceptForSession => {
+                    allowed.lock().unwrap().push(server.into());
+                    true
+                }
+                _ => false,
+            }
+        })
     });
+    let stopped = Arc::clone(&run.cancelled);
+    ctx.cancelled = Box::new(move || stopped.load(Ordering::Relaxed));
     ctx.auto_approve_safe = s.auto_approve_safe_commands;
     ctx.codex_mode = codex_mode;
+    ctx.trust_elevated = trust_elevated;
     ctx.auto_allow_provider = Box::new(move || pinned.lock().unwrap().clone());
     let trusted = s.trusted_commands.clone();
     ctx.trusted_commands_provider = Box::new(move || trusted.clone());
@@ -770,7 +784,14 @@ impl ItemSink for Sink<'_> {
     fn command_started(&self, item: CommandExecutionItem) {
         self.started(Item::CommandExecution(item));
     }
+    fn command_output(&self, id: &str, chunk: &str) {
+        self.delta(id, ItemKind::CommandExecution, chunk);
+    }
     fn command_completed(&self, item: CommandExecutionItem) {
+        let mut item = item;
+        if self.cancelled.load(Ordering::Relaxed) && item.status == ItemStatus::Failed {
+            item.status = ItemStatus::Interrupted;
+        }
         self.completed(Item::CommandExecution(item));
     }
     fn file_change_started(&self, item: FileChangeItem) {
