@@ -4,6 +4,7 @@ use baudet_core::*;
 fn command_card(item_id: &str) -> Item {
     Item::CommandExecution(CommandExecutionItem {
         codex_mode: false,
+        trust_elevated: false,
         item_id: item_id.to_string(),
         command: "cargo test".to_string(),
         cwd: None,

@@ -89,6 +89,7 @@ pub enum Key {
     ConversationDeletionStartFailed,
     ConversationDeletionFailed,
     TurnStarting,
+    Stopping,
 
     ProjectInstructionsSkills,
     TipProjectInstructionsSkills,
@@ -154,6 +155,9 @@ pub enum Key {
     ReasoningLabel,
     ShowReasoning,
     HideReasoning,
+    ShowShellOutput,
+    HideShellOutput,
+    NoShellOutput,
     CompactRecommended,
     FetchModels,
     UseThisModel,
@@ -238,7 +242,10 @@ pub enum Key {
     CodexModeUnsupported,
     CodexModeNeedsExecute,
     WarningCodexMode,
+    TrustElevated,
+    TipTrustElevated,
     CodexModeCommand,
+    CodexModeCommandTrusted,
     TranscriptWrap,
     TipTranscriptWrap,
     MaxParallelTurnsLabel,
@@ -479,6 +486,7 @@ fn en(k: Key) -> &'static str {
         Key::ConversationDeletionStartFailed => r"could not start conversation deletion",
         Key::ConversationDeletionFailed => r"could not delete conversation: {0}",
         Key::TurnStarting => r"starting",
+        Key::Stopping => r"stopping",
         Key::ProjectInstructionsSkills => r"Project instructions and skills",
         Key::TipProjectInstructionsSkills => {
             r"Trust this project's agent instructions. They are sent to the configured model."
@@ -550,6 +558,9 @@ fn en(k: Key) -> &'static str {
         Key::ReasoningLabel => r"reasoning:",
         Key::ShowReasoning => r"Show reasoning",
         Key::HideReasoning => r"Hide reasoning",
+        Key::ShowShellOutput => r"Show shell output",
+        Key::HideShellOutput => r"Hide shell output",
+        Key::NoShellOutput => r"No shell commands in this turn",
         Key::CompactRecommended => r"  COMPACT RECOMMENDED",
         Key::FetchModels => r"Fetch (GET /models)",
         Key::UseThisModel => r"Use this model",
@@ -670,15 +681,20 @@ fn en(k: Key) -> &'static str {
         Key::ApprovalCancelled => r"cancelled",
         Key::AutoApproveSafe => r"Auto-approve safe read-only commands",
         Key::CodexMode => r"Codex mode",
-        Key::CodexModeUnsupported => r"Codex mode is available on macOS and Linux.",
+        Key::CodexModeUnsupported => r"Codex mode is available on macOS, Linux, and Windows.",
         Key::CodexModeNeedsExecute => r"Enable Execute for this project to use Codex mode.",
         Key::WarningCodexMode => {
-            r"Trusted projects only. Shell commands run without per-command prompts. Explicit requests for toolchain and outbound network access still require approval each time."
+            r"Trusted projects only. Ordinary shell commands run without per-command prompts. Elevated requests for toolchains and outbound network access need approval each time, unless Trust elevated access is on."
         }
         Key::TipCodexMode => {
-            r"Trusted projects only. Shell commands run without per-command prompts. Explicit requests for toolchain and outbound network access still require approval each time."
+            r"Ordinary shell commands run without per-command prompts. Elevated requests for installed toolchains and outbound network access need approval each time. Turn on Trust elevated access to drop that last gate for this project."
+        }
+        Key::TrustElevated => r"Trust elevated access",
+        Key::TipTrustElevated => {
+            r"On: an elevated request for installed toolchains and outbound network runs without asking again. Off (default): every elevated request needs an explicit approval. Ordinary commands keep running as they do now."
         }
         Key::CodexModeCommand => r"Elevated · approval required",
+        Key::CodexModeCommandTrusted => r"Elevated · trusted",
         Key::TranscriptWrap => r"wrap long lines in the transcript",
         Key::TipTranscriptWrap => {
             r"On: a line longer than the pane folds to fit. Off: the line stays whole and a horizontal scrollbar appears, which suits diffs and long paths."
@@ -969,6 +985,7 @@ fn nl(k: Key) -> &'static str {
         Key::ConversationDeletionStartFailed => r"kon het verwijderen van het gesprek niet starten",
         Key::ConversationDeletionFailed => r"kon het gesprek niet verwijderen: {0}",
         Key::TurnStarting => r"starten",
+        Key::Stopping => r"stoppen",
         Key::ProjectInstructionsSkills => r"Projectinstructies en skills",
         Key::TipProjectInstructionsSkills => {
             r"Vertrouw de agentinstructies van dit project. Ze worden naar het ingestelde model gestuurd."
@@ -1040,6 +1057,9 @@ fn nl(k: Key) -> &'static str {
         Key::ReasoningLabel => r"redenering:",
         Key::ShowReasoning => r"Redenering tonen",
         Key::HideReasoning => r"Redenering verbergen",
+        Key::ShowShellOutput => r"Shelluitvoer tonen",
+        Key::HideShellOutput => r"Shelluitvoer verbergen",
+        Key::NoShellOutput => r"Geen shellopdrachten in deze beurt",
         Key::CompactRecommended => r"  COMPACT AANBEVOLEN",
         Key::FetchModels => r"Ophalen (GET /models)",
         Key::UseThisModel => r"Gebruik dit model",
@@ -1162,15 +1182,20 @@ fn nl(k: Key) -> &'static str {
         Key::ApprovalCancelled => r"geannuleerd",
         Key::AutoApproveSafe => r"Veilige alleen-lezen commando's automatisch goedkeuren",
         Key::CodexMode => r"Codex-modus",
-        Key::CodexModeUnsupported => r"Codex-modus is beschikbaar op macOS en Linux.",
+        Key::CodexModeUnsupported => r"Codex-modus is beschikbaar op macOS, Linux en Windows.",
         Key::CodexModeNeedsExecute => r"Geef dit project Execute-rechten om Codex-modus te gebruiken.",
         Key::WarningCodexMode => {
-            r"Alleen voor vertrouwde projecten. Shellcommando’s vragen geen goedkeuring per commando. Expliciete verzoeken om toolchains en uitgaand netwerk vragen elke keer goedkeuring."
+            r"Alleen voor vertrouwde projecten. Gewone shellcommando’s vragen geen goedkeuring per commando. Verzoeken om toolchains en uitgaand netwerk vragen elke keer goedkeuring, tenzij Elevated-rechten vertrouwen aanstaat."
         }
         Key::TipCodexMode => {
-            r"Alleen voor vertrouwde projecten. Shellcommando’s vragen geen goedkeuring per commando. Expliciete verzoeken om toolchains en uitgaand netwerk vragen elke keer goedkeuring."
+            r"Gewone shellcommando’s lopen zonder goedkeuring per commando. Verzoeken om geïnstalleerde toolchains en uitgaand netwerk vragen elke keer goedkeuring. Zet Elevated-rechten vertrouwen aan om die laatste drempel voor dit project weg te nemen."
+        }
+        Key::TrustElevated => r"Elevated-rechten vertrouwen",
+        Key::TipTrustElevated => {
+            r"Aan: een verzoek om geïnstalleerde toolchains en uitgaand netwerk draait zonder nog eens te vragen. Uit (standaard): elk verzoek vraagt expliciete goedkeuring. Gewone commando’s lopen zoals nu."
         }
         Key::CodexModeCommand => r"Elevated · goedkeuring vereist",
+        Key::CodexModeCommandTrusted => r"Elevated · vertrouwd",
         Key::TranscriptWrap => r"lange regels in het transcript afbreken",
         Key::TipTranscriptWrap => {
             r"Aan: een regel breder dan het paneel vouwt zich. Uit: de regel blijft heel en er verschijnt een horizontale scrollbalk, handig voor diffs en lange paden."
@@ -1469,6 +1494,7 @@ fn fr(k: Key) -> &'static str {
         Key::ConversationDeletionStartFailed => r"impossible de lancer la suppression de la conversation",
         Key::ConversationDeletionFailed => r"impossible de supprimer la conversation : {0}",
         Key::TurnStarting => r"démarrage",
+        Key::Stopping => r"arrêt",
         Key::ProjectInstructionsSkills => r"Instructions et skills du projet",
         Key::TipProjectInstructionsSkills => {
             r"Faire confiance aux instructions du projet. Elles sont envoyées au modèle configuré."
@@ -1540,6 +1566,9 @@ fn fr(k: Key) -> &'static str {
         Key::ReasoningLabel => r"raisonnement :",
         Key::ShowReasoning => r"Afficher le raisonnement",
         Key::HideReasoning => r"Masquer le raisonnement",
+        Key::ShowShellOutput => r"Afficher la sortie du shell",
+        Key::HideShellOutput => r"Masquer la sortie du shell",
+        Key::NoShellOutput => r"Aucune commande shell dans ce tour",
         Key::CompactRecommended => r"  COMPRESSION RECOMMANDÉE",
         Key::FetchModels => r"Récupérer (GET /models)",
         Key::UseThisModel => r"Utiliser ce modèle",
@@ -1664,15 +1693,20 @@ fn fr(k: Key) -> &'static str {
         Key::ApprovalCancelled => r"annulé",
         Key::AutoApproveSafe => r"Approuver automatiquement les commandes en lecture seule sûres",
         Key::CodexMode => r"Mode Codex",
-        Key::CodexModeUnsupported => r"Le mode Codex est disponible sur macOS et Linux.",
+        Key::CodexModeUnsupported => r"Le mode Codex est disponible sur macOS, Linux et Windows.",
         Key::CodexModeNeedsExecute => r"Accordez le droit Exécuter à ce projet pour utiliser le mode Codex.",
         Key::WarningCodexMode => {
-            r"Réservé aux projets de confiance. Les commandes shell sont exécutées sans demande individuelle. Chaque demande explicite d’accès aux outils installés et au réseau sortant nécessite une approbation."
+            r"Réservé aux projets de confiance. Les commandes shell ordinaires s’exécutent sans demande individuelle. Chaque demande d’accès aux outils installés et au réseau sortant nécessite une approbation, sauf si la confiance accès étendu est activée."
         }
         Key::TipCodexMode => {
-            r"Réservé aux projets de confiance. Les commandes shell sont exécutées sans demande individuelle. Chaque demande explicite d’accès aux outils installés et au réseau sortant nécessite une approbation."
+            r"Les commandes shell ordinaires s’exécutent sans demande individuelle. Chaque demande d’accès aux outils installés et au réseau sortant nécessite une approbation. Activez Confiance accès étendu pour supprimer cette dernière barrière pour ce projet."
+        }
+        Key::TrustElevated => r"Confiance accès étendu",
+        Key::TipTrustElevated => {
+            r"Activé : une demande d’accès aux outils installés et au réseau sortant s’exécute sans nouvelle demande. Désactivé (par défaut) : chaque demande exige une approbation explicite. Les commandes ordinaires fonctionnent comme avant."
         }
         Key::CodexModeCommand => r"Accès étendu · approbation requise",
+        Key::CodexModeCommandTrusted => r"Accès étendu · approuvé",
         Key::TranscriptWrap => r"retourner les lignes longues dans le transcript",
         Key::TipTranscriptWrap => {
             r"Activé : une ligne plus large que le panneau se replie. Désactivé : la ligne reste entière et une barre de défilement horizontale apparaît, adaptée aux diffs et aux chemins longs."
@@ -1981,6 +2015,7 @@ fn de(k: Key) -> &'static str {
         Key::ConversationDeletionStartFailed => r"Löschen der Unterhaltung konnte nicht gestartet werden",
         Key::ConversationDeletionFailed => r"Unterhaltung konnte nicht gelöscht werden: {0}",
         Key::TurnStarting => r"wird gestartet",
+        Key::Stopping => r"wird beendet",
         Key::ProjectInstructionsSkills => r"Projektanweisungen und Skills",
         Key::TipProjectInstructionsSkills => {
             r"Den Agentenanweisungen dieses Projekts vertrauen. Sie werden an das konfigurierte Modell gesendet."
@@ -2052,6 +2087,9 @@ fn de(k: Key) -> &'static str {
         Key::ReasoningLabel => r"Begründung:",
         Key::ShowReasoning => r"Denkvorgang anzeigen",
         Key::HideReasoning => r"Denkvorgang ausblenden",
+        Key::ShowShellOutput => r"Shell-Ausgabe anzeigen",
+        Key::HideShellOutput => r"Shell-Ausgabe ausblenden",
+        Key::NoShellOutput => r"Keine Shell-Befehle in diesem Zug",
         Key::CompactRecommended => r"  KOMPAKTIERUNG EMPFOHLEN",
         Key::FetchModels => r"Abrufen (GET /models)",
         Key::UseThisModel => r"Dieses Modell verwenden",
@@ -2176,17 +2214,22 @@ fn de(k: Key) -> &'static str {
         Key::ApprovalCancelled => r"abgebrochen",
         Key::AutoApproveSafe => r"Sichere schreibgeschützte Befehle automatisch genehmigen",
         Key::CodexMode => r"Codex-Modus",
-        Key::CodexModeUnsupported => r"Der Codex-Modus ist unter macOS und Linux verfügbar.",
+        Key::CodexModeUnsupported => r"Der Codex-Modus ist unter macOS, Linux und Windows verfügbar.",
         Key::CodexModeNeedsExecute => {
             r"Erteilen Sie diesem Projekt die Berechtigung Ausführen, um den Codex-Modus zu verwenden."
         }
         Key::WarningCodexMode => {
-            r"Nur für vertrauenswürdige Projekte. Shell-Befehle laufen ohne einzelne Bestätigung. Jede explizite Anfrage für installierte Toolchains und ausgehende Netzwerkverbindungen erfordert eine Bestätigung."
+            r"Nur für vertrauenswürdige Projekte. Gewöhnliche Shell-Befehle laufen ohne einzelne Bestätigung. Anfragen für installierte Toolchains und ausgehende Netzwerkverbindungen erfordern jeweils eine Bestätigung, außer Vertrau erweiterten Zugriff ist aktiv."
         }
         Key::TipCodexMode => {
-            r"Nur für vertrauenswürdige Projekte. Shell-Befehle laufen ohne einzelne Bestätigung. Jede explizite Anfrage für installierte Toolchains und ausgehende Netzwerkverbindungen erfordert eine Bestätigung."
+            r"Gewöhnliche Shell-Befehle laufen ohne einzelne Bestätigung. Anfragen für installierte Toolchains und ausgehendes Netz erfordern jeweils eine Bestätigung. Aktivieren Sie Vertrau erweiterten Zugriff, um diese letzte Hürde für dieses Projekt aufzuheben."
+        }
+        Key::TrustElevated => r"Vertrau erweiterten Zugriff",
+        Key::TipTrustElevated => {
+            r"Ein: eine Anfrage für installierte Toolchains und ausgehendes Netz läuft ohne erneute Rückfrage. Aus (Standard): jede Anfrage benötigt eine ausdrückliche Bestätigung. Gewöhnliche Befehle laufen wie bisher."
         }
         Key::CodexModeCommand => r"Erweiterter Zugriff · Bestätigung erforderlich",
+        Key::CodexModeCommandTrusted => r"Erweiterter Zugriff · vertraut",
         Key::TranscriptWrap => r"Lange Zeilen im Transkript umbrechen",
         Key::TipTranscriptWrap => {
             r"Ein: eine Zeile, die breiter als der Bereich ist, wird umgebrochen. Aus: die Zeile bleibt ganz und ein horizontaler Scrollbalken erscheint, passend für Diffs und lange Pfade."

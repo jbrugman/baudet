@@ -31,6 +31,8 @@ impl Captured {
 pub struct ProcessOutcome {
     pub exit_code: Option<i32>,
     pub timed_out: bool,
+    /// The user stopped the turn, so the run was cut short before it timed out.
+    pub interrupted: bool,
     pub stdout: Captured,
     pub stderr: Captured,
     pub duration_ms: u64,
@@ -50,11 +52,19 @@ impl ProcessOutcome {
 const JOIN_MILLIS: u64 = 1_000;
 
 #[derive(Debug, thiserror::Error)]
-#[error("could not run {program}: {source}")]
-pub struct StartError {
-    program: String,
-    #[source]
-    source: std::io::Error,
+pub enum RunError {
+    #[error("could not run {program}: {source}")]
+    Start {
+        program: String,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("could not finish {program}: {source}")]
+    Wait {
+        program: String,
+        #[source]
+        source: std::io::Error,
+    },
 }
 
 // Inherit only platform settings needed to find programs, user configuration and temp files.
@@ -102,7 +112,7 @@ fn given_a_child_environment_with_an_app_secret_when_restricted_then_only_explic
 pub struct ProcessRunner;
 
 impl ProcessRunner {
-    pub fn run(argv: &[&str], dir: &Path, timeout: Duration) -> Result<ProcessOutcome, StartError> {
+    pub fn run(argv: &[&str], dir: &Path, timeout: Duration) -> Result<ProcessOutcome, RunError> {
         Self::run_with(argv, dir, timeout, |_| {})
     }
 
@@ -111,7 +121,29 @@ impl ProcessRunner {
         dir: &Path,
         timeout: Duration,
         configure: impl FnOnce(&mut Command),
-    ) -> Result<ProcessOutcome, StartError> {
+    ) -> Result<ProcessOutcome, RunError> {
+        Self::run_cancellable(argv, dir, timeout, configure, || false)
+    }
+
+    // A stopped turn must not wait for the run to finish on its own.
+    pub fn run_cancellable(
+        argv: &[&str],
+        dir: &Path,
+        timeout: Duration,
+        configure: impl FnOnce(&mut Command),
+        cancelled: impl Fn() -> bool,
+    ) -> Result<ProcessOutcome, RunError> {
+        Self::run_streaming(argv, dir, timeout, configure, cancelled, &|_| {})
+    }
+
+    pub(crate) fn run_streaming(
+        argv: &[&str],
+        dir: &Path,
+        timeout: Duration,
+        configure: impl FnOnce(&mut Command),
+        cancelled: impl Fn() -> bool,
+        output: &dyn Fn(&str),
+    ) -> Result<ProcessOutcome, RunError> {
         let started_at = Instant::now();
         let program = argv.first().copied().unwrap_or_default();
         let mut command = Command::new(program);
@@ -123,20 +155,31 @@ impl ProcessRunner {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
         }
-        let mut child = command.spawn().map_err(|source| StartError { program: program.to_owned(), source })?;
+        let mut child = command.spawn().map_err(|source| RunError::Start { program: program.to_owned(), source })?;
 
-        let out_thread = drain_thread(child.stdout.take(), "stdout");
-        let err_thread = drain_thread(child.stderr.take(), "stderr");
+        let (sender, receiver) = mpsc::channel();
+        let out_thread = drain_stream(child.stdout.take(), sender.clone());
+        let err_thread = drain_stream(child.stderr.take(), sender);
+        let poll_output = || {
+            for chunk in receiver.try_iter() {
+                output(&chunk);
+            }
+        };
 
-        let (exit_code, timed_out) = wait_for_process(&mut child, timeout)
-            .map_err(|source| StartError { program: program.to_owned(), source })?;
+        let (exit_code, ended) = wait_for_process(&mut child, timeout, || {
+            poll_output();
+            cancelled()
+        })
+        .map_err(|source| RunError::Wait { program: program.to_owned(), source })?;
 
         let stdout = collect_drain(out_thread);
         let stderr = collect_drain(err_thread);
 
+        poll_output();
         Ok(ProcessOutcome {
             exit_code,
-            timed_out,
+            timed_out: ended.timed_out(),
+            interrupted: ended.interrupted(),
             stdout,
             stderr,
             duration_ms: started_at.elapsed().as_millis() as u64,
@@ -144,11 +187,33 @@ impl ProcessRunner {
     }
 }
 
+/// Why the waiter stopped watching the run: it finished, timed out, or the user stopped it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    Finished,
+    TimedOut,
+    Interrupted,
+}
+
+impl Ended {
+    fn timed_out(self) -> bool {
+        self == Ended::TimedOut
+    }
+
+    fn interrupted(self) -> bool {
+        self == Ended::Interrupted
+    }
+}
+
 #[cfg(unix)]
-fn wait_for_process(child: &mut std::process::Child, timeout: Duration) -> std::io::Result<(Option<i32>, bool)> {
+fn wait_for_process(
+    child: &mut std::process::Child,
+    timeout: Duration,
+    cancelled: impl Fn() -> bool,
+) -> std::io::Result<(Option<i32>, Ended)> {
     let pid = i32::try_from(child.id()).map_err(std::io::Error::other)?;
     let started = Instant::now();
-    let timed_out = loop {
+    let ended = loop {
         // Observe termination without reaping the leader. Its PID must remain
         // reserved until we have signalled the process group.
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
@@ -157,7 +222,7 @@ fn wait_for_process(child: &mut std::process::Child, timeout: Duration) -> std::
         };
         if observed == 0 {
             if info.si_signo != 0 {
-                break false;
+                break Ended::Finished;
             }
         } else {
             let error = std::io::Error::last_os_error();
@@ -165,12 +230,18 @@ fn wait_for_process(child: &mut std::process::Child, timeout: Duration) -> std::
                 return Err(error);
             }
         }
+        // Cancellation cuts the run short like a timeout does: the group is killed,
+        // so the pipes close and the drains below finish instead of being abandoned.
+        if cancelled() {
+            break Ended::Interrupted;
+        }
         let remaining = timeout.saturating_sub(started.elapsed());
         if remaining.is_zero() {
-            break true;
+            break Ended::TimedOut;
         }
         thread::sleep(remaining.min(Duration::from_millis(5)));
     };
+    let timed_out = ended != Ended::Finished;
     let stopped = if unsafe { libc::kill(-pid, libc::SIGKILL) } == 0 {
         Ok(())
     } else {
@@ -193,29 +264,37 @@ fn wait_for_process(child: &mut std::process::Child, timeout: Duration) -> std::
     }
     let status = child.wait()?;
     stopped?;
-    Ok((if timed_out { None } else { status.code() }, timed_out))
+    Ok((if timed_out { None } else { status.code() }, ended))
 }
 
 #[cfg(not(unix))]
-fn wait_for_process(child: &mut std::process::Child, timeout: Duration) -> std::io::Result<(Option<i32>, bool)> {
+fn wait_for_process(
+    child: &mut std::process::Child,
+    timeout: Duration,
+    cancelled: impl Fn() -> bool,
+) -> std::io::Result<(Option<i32>, Ended)> {
     let started = Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok((status.code(), false));
+            return Ok((status.code(), Ended::Finished));
         }
+        let stopped = cancelled();
         let remaining = timeout.saturating_sub(started.elapsed());
-        if remaining.is_zero() {
+        if stopped || remaining.is_zero() {
             child.kill()?;
             child.wait()?;
-            return Ok((None, true));
+            return Ok((None, if stopped { Ended::Interrupted } else { Ended::TimedOut }));
         }
         thread::sleep(remaining.min(Duration::from_millis(5)));
     }
 }
 
-pub(crate) fn drain_thread<R: Read + Send + 'static>(reader: Option<R>, _label: &str) -> thread::JoinHandle<Captured> {
+pub(crate) fn drain_stream<R: Read + Send + 'static>(
+    reader: Option<R>,
+    output: mpsc::Sender<String>,
+) -> thread::JoinHandle<Captured> {
     thread::spawn(move || match reader {
-        Some(reader) => read_capped(Box::new(reader)),
+        Some(reader) => read_capped(Box::new(reader), output),
         None => Captured::default(),
     })
 }
@@ -230,7 +309,7 @@ pub(crate) fn collect_drain(handle: thread::JoinHandle<Captured>) -> Captured {
     receiver.recv_timeout(Duration::from_millis(JOIN_MILLIS)).unwrap_or_default()
 }
 
-fn read_capped(input: Box<dyn Read>) -> Captured {
+fn read_capped(input: Box<dyn Read>, output: mpsc::Sender<String>) -> Captured {
     // Continue draining after the capture limit to avoid blocking the child.
     let mut buffer = vec![0u8; 8192];
     let mut front: Vec<u8> = Vec::new();
@@ -243,6 +322,10 @@ fn read_capped(input: Box<dyn Read>) -> Captured {
         match reader.read(&mut buffer) {
             Ok(0) | Err(_) => break,
             Ok(n) => {
+                let preview = n.min(CAP_BYTES.saturating_sub(total));
+                if preview > 0 {
+                    let _ = output.send(String::from_utf8_lossy(&buffer[..preview]).into_owned());
+                }
                 total += n;
                 if front.len() < CAP_BYTES {
                     let room = CAP_BYTES - front.len();
@@ -276,6 +359,8 @@ fn render(front: &[u8], tail: &VecDeque<Vec<u8>>, total: usize, truncated: bool)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
 
     fn sh(script: &str, timeout: Duration) -> ProcessOutcome {
         let dir = std::env::temp_dir();
@@ -388,6 +473,83 @@ mod tests {
         assert_eq!(captured, Captured::default(), "wat na de cap valt, is niet meer van deze run");
         assert!(waited >= Duration::from_millis(900), "de cap mag niet weggeslopen worden: {waited:?}");
         assert!(waited < Duration::from_millis(1_600), "de aanroeper moet bij de cap stoppen: {waited:?}");
+    }
+
+    #[test]
+    fn given_a_run_that_outlives_the_stop_request_when_the_stop_flag_is_set_then_the_run_ends_at_once() {
+        let dir = std::env::temp_dir();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let watcher = Arc::clone(&stopped);
+        let flipper = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            watcher.store(true, Ordering::Relaxed);
+        });
+
+        let started = Instant::now();
+        let outcome = ProcessRunner::run_cancellable(
+            &["/bin/sh", "-c", "sleep 30"],
+            &dir,
+            Duration::from_secs(60),
+            |_| {},
+            || stopped.load(Ordering::Relaxed),
+        )
+        .expect("sh moet hier starten");
+        flipper.join().unwrap();
+
+        assert!(outcome.interrupted, "de gebruiker heeft het stoppend, dat moet de run zeggen");
+        assert!(!outcome.timed_out, "een stop is geen timeout, die melding zou het model bedriegen");
+        assert_eq!(outcome.exit_code, None, "een gedoofd proces heeft geen exit code");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "de stop moest onmiddellijk werken: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn given_a_running_shell_when_output_arrives_then_it_is_visible_before_stop_finishes_the_run() {
+        let stopped = std::cell::Cell::new(false);
+        let output = std::cell::RefCell::new(String::new());
+        let outcome = ProcessRunner::run_streaming(
+            &["/bin/sh", "-c", "printf ready; printf warning >&2; exec sleep 30"],
+            &std::env::temp_dir(),
+            Duration::from_secs(10),
+            |_| {},
+            || stopped.get(),
+            &|chunk| {
+                let mut output = output.borrow_mut();
+                output.push_str(chunk);
+                stopped.set(output.contains("ready") && output.contains("warning"));
+            },
+        )
+        .unwrap();
+        assert!(outcome.interrupted);
+        assert_eq!(outcome.stdout.text, "ready");
+        assert_eq!(outcome.stderr.text, "warning");
+    }
+
+    #[test]
+    fn given_a_run_that_finishes_while_nobody_stops_it_when_the_run_ends_then_nothing_is_reported_as_stopped() {
+        let dir = std::env::temp_dir();
+        let outcome = ProcessRunner::run_cancellable(
+            &["/bin/sh", "-c", "echo af"],
+            &dir,
+            Duration::from_secs(10),
+            |_| {},
+            || false,
+        )
+        .expect("sh moet hier starten");
+        assert_eq!(outcome.exit_code, Some(0));
+        assert!(!outcome.interrupted);
+        assert!(!outcome.timed_out);
+        assert_eq!(outcome.stdout.text, "af\n");
+    }
+
+    #[test]
+    fn given_a_wait_failure_when_reported_then_it_says_the_program_could_not_finish() {
+        let error = RunError::Wait { program: "fixture".into(), source: std::io::Error::other("wait failed") };
+        assert_eq!(error.to_string(), "could not finish fixture: wait failed");
     }
 
     #[test]

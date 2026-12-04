@@ -1,4 +1,4 @@
-use crate::process_runner::{collect_drain, drain_thread, ProcessOutcome};
+use crate::process_runner::{collect_drain, drain_stream, ProcessOutcome};
 use std::io;
 use std::mem::size_of;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
@@ -15,7 +15,9 @@ use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeleteAppContainerProfile, GetAppContainerFolderPath,
 };
 use windows_sys::Win32::Security::{
-    FreeSid, GetTokenInformation, TokenIsAppContainer, PSID, SECURITY_CAPABILITIES, TOKEN_QUERY,
+    CreateWellKnownSid, FreeSid, GetTokenInformation, TokenIsAppContainer, WinCapabilityInternetClientSid,
+    WinCapabilityPrivateNetworkClientServerSid, PSID, SECURITY_CAPABILITIES, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES,
+    TOKEN_QUERY, WELL_KNOWN_SID_TYPE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     DefineDosDeviceW, GetLogicalDrives, DDD_EXACT_MATCH_ON_REMOVE, DDD_NO_BROADCAST_SYSTEM, DDD_REMOVE_DEFINITION,
@@ -39,6 +41,7 @@ use windows_sys::Win32::System::Threading::{
 struct Profile {
     name: Vec<u16>,
     sid: PSID,
+    elevated: bool,
 }
 
 // Win32 path normalization walks path components. An AppContainer can open
@@ -115,7 +118,7 @@ impl Profile {
         if result < 0 {
             return Err(io::Error::other(format!("CreateAppContainerProfile failed with {result:#010x}")));
         }
-        Ok(Self { name, sid })
+        Ok(Self { name, sid, elevated: false })
     }
 
     fn sid_string(&self) -> io::Result<Vec<u16>> {
@@ -232,7 +235,7 @@ fn check(result: i32) -> io::Result<()> {
 
 /// Launch with no capabilities or project grants and inherit only the stdio handles.
 pub fn run(executable: &Path, cwd: &Path, command_line: &str, timeout_ms: u32) -> io::Result<ProcessOutcome> {
-    launch(&Profile::unique()?, executable, cwd, command_line, timeout_ms)
+    launch(&Profile::unique()?, executable, cwd, command_line, timeout_ms, &|| false, &|_| {})
 }
 
 /// Grant this profile access to the staged copy only.
@@ -245,17 +248,25 @@ pub fn run_in_workspace(
 ) -> io::Result<ProcessOutcome> {
     let profile = Profile::unique()?;
     profile.grant_workspace(workspace.path(), writable)?;
-    launch(&profile, executable, workspace.path(), command_line, timeout_ms)
+    launch(&profile, executable, workspace.path(), command_line, timeout_ms, &|| false, &|_| {})
+}
+
+pub(crate) struct ProjectAccess {
+    pub writable: bool,
+    pub elevated: bool,
 }
 
 pub(crate) fn run_project(
     root: &Path,
-    writable: bool,
+    ProjectAccess { writable, elevated }: ProjectAccess,
     executable: &Path,
     command_line: &str,
     timeout_ms: u32,
+    cancelled: &dyn Fn() -> bool,
+    output: &dyn Fn(&str),
 ) -> io::Result<ProcessOutcome> {
-    let profile = Profile::unique()?;
+    let mut profile = Profile::unique()?;
+    profile.elevated = elevated;
     let folder = profile.folder()?;
     let workspace = if writable {
         crate::windows_workspace::Workspace::stage_for_write(root, &folder)?
@@ -267,7 +278,7 @@ pub(crate) fn run_project(
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "a Windows command must not contain NUL"));
     }
     let mut drive = WorkspaceDrive::map(workspace.path())?;
-    let outcome = launch(&profile, executable, Path::new(&drive.root()), command_line, timeout_ms)?;
+    let outcome = launch(&profile, executable, Path::new(&drive.root()), command_line, timeout_ms, cancelled, output)?;
     drive.unmap()?;
     drop(drive);
     if writable && outcome.exit_code == Some(0) {
@@ -281,13 +292,61 @@ pub(crate) fn system_cmd() -> io::Result<std::path::PathBuf> {
     Ok(Path::new(&root).join("System32").join("cmd.exe"))
 }
 
+// Well-known capability SIDs are copied into aligned storage owned by the caller.
+fn capability_sid(kind: WELL_KNOWN_SID_TYPE) -> io::Result<[u32; SECURITY_MAX_SID_SIZE as usize / 4]> {
+    let mut buffer = [0; SECURITY_MAX_SID_SIZE as usize / 4];
+    let mut bytes = SECURITY_MAX_SID_SIZE;
+    check(unsafe { CreateWellKnownSid(kind, null_mut(), buffer.as_mut_ptr().cast(), &mut bytes) })?;
+    Ok(buffer)
+}
+
+fn elevated_toolchain_environment() -> Vec<(String, std::ffi::OsString)> {
+    let installations: Vec<_> = ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .filter_map(|path| std::fs::canonicalize(path).ok())
+        .collect();
+    let installed = |path: &Path| {
+        path.is_absolute()
+            && path
+                .canonicalize()
+                .is_ok_and(|path| installations.iter().any(|root| path != *root && path.starts_with(root)))
+    };
+    let mut bins = Vec::new();
+    if let Some(system) = std::env::var_os("SystemRoot") {
+        bins.push(Path::new(&system).join("System32"));
+    }
+    let mut environment = Vec::new();
+    for variable in ["JAVA_HOME", "MAVEN_HOME", "M2_HOME"] {
+        if let Some(value) = std::env::var_os(variable).filter(|path| installed(Path::new(path))) {
+            let bin = Path::new(&value).join("bin");
+            if installed(&bin) {
+                bins.push(bin);
+                environment.push((variable.to_owned(), value));
+            }
+        }
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        bins.extend(std::env::split_paths(&path).filter(|path| path.is_dir() && installed(path)));
+    }
+    if let Ok(path) = std::env::join_paths(bins) {
+        environment.push(("PATH".into(), path));
+    }
+    environment
+}
+
 fn launch(
     profile: &Profile,
     executable: &Path,
     cwd: &Path,
     command_line: &str,
     timeout_ms: u32,
+    cancelled: &dyn Fn() -> bool,
+    output: &dyn Fn(&str),
 ) -> io::Result<ProcessOutcome> {
+    if cancelled() {
+        return Ok(ProcessOutcome { interrupted: true, ..Default::default() });
+    }
     let started_at = Instant::now();
     let job = unsafe { CreateJobObjectW(null(), null()) };
     if job.is_null() {
@@ -305,7 +364,24 @@ fn launch(
         )
     })?;
 
-    let capabilities = SECURITY_CAPABILITIES { AppContainerSid: profile.sid, ..Default::default() };
+    let mut sid_storage = Vec::new();
+    if profile.elevated {
+        sid_storage.push(capability_sid(WinCapabilityInternetClientSid)?);
+        sid_storage.push(capability_sid(WinCapabilityPrivateNetworkClientServerSid)?);
+    }
+    let mut network: Vec<_> = sid_storage
+        .iter_mut()
+        .map(|sid| SID_AND_ATTRIBUTES {
+            Sid: sid.as_mut_ptr().cast(),
+            Attributes: windows_sys::Win32::System::SystemServices::SE_GROUP_ENABLED as u32,
+        })
+        .collect();
+    let capabilities = SECURITY_CAPABILITIES {
+        AppContainerSid: profile.sid,
+        Capabilities: if network.is_empty() { null_mut() } else { network.as_mut_ptr() },
+        CapabilityCount: network.len() as u32,
+        Reserved: 0,
+    };
     let jobs: [HANDLE; 1] = [job.as_raw_handle()];
     let (stdin_reader, stdin_writer) = io::pipe()?;
     drop(stdin_writer);
@@ -343,6 +419,11 @@ fn launch(
     }
     for name in ["LOCALAPPDATA", "SystemRoot", "USERPROFILE"] {
         if let Some(value) = std::env::var_os(name) {
+            environment.extend(name.encode_utf16().chain([b'=' as u16]).chain(value.encode_wide()).chain([0]));
+        }
+    }
+    if profile.elevated {
+        for (name, value) in elevated_toolchain_environment() {
             environment.extend(name.encode_utf16().chain([b'=' as u16]).chain(value.encode_wide()).chain([0]));
         }
     }
@@ -384,26 +465,45 @@ fn launch(
     if is_appcontainer == 0 {
         return Err(io::Error::other("the suspended process has no AppContainer token"));
     }
-    let stdout = drain_thread(Some(stdout_reader), "stdout");
-    let stderr = drain_thread(Some(stderr_reader), "stderr");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let stdout = drain_stream(Some(stdout_reader), sender.clone());
+    let stderr = drain_stream(Some(stderr_reader), sender);
+    let poll_output = || {
+        for chunk in receiver.try_iter() {
+            output(&chunk);
+        }
+    };
     if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
         return Err(io::Error::last_os_error());
     }
-    let exit_code = match unsafe { WaitForSingleObject(process.as_raw_handle(), timeout_ms) } {
-        WAIT_OBJECT_0 => {
-            let mut status = 0;
-            check(unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut status) })?;
-            Some(status as i32)
+    let deadline = Instant::now() + std::time::Duration::from_millis(u64::from(timeout_ms));
+    let (exit_code, interrupted) = loop {
+        poll_output();
+        let interrupted = cancelled();
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if interrupted || remaining.is_zero() {
+            break (None, interrupted);
         }
-        WAIT_TIMEOUT => None,
-        _ => return Err(io::Error::last_os_error()),
+        match unsafe { WaitForSingleObject(process.as_raw_handle(), remaining.as_millis().clamp(1, 10) as u32) } {
+            WAIT_OBJECT_0 => {
+                let mut status = 0;
+                check(unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut status) })?;
+                break (Some(status as i32), false);
+            }
+            WAIT_TIMEOUT => {}
+            _ => return Err(io::Error::last_os_error()),
+        }
     };
     stop_job(job.as_raw_handle())?;
+    let stdout = collect_drain(stdout);
+    let stderr = collect_drain(stderr);
+    poll_output();
     Ok(ProcessOutcome {
         exit_code,
-        timed_out: exit_code.is_none(),
-        stdout: collect_drain(stdout),
-        stderr: collect_drain(stderr),
+        timed_out: exit_code.is_none() && !interrupted,
+        interrupted,
+        stdout,
+        stderr,
         duration_ms: started_at.elapsed().as_millis() as u64,
     })
 }

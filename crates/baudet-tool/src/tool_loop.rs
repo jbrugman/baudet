@@ -20,6 +20,17 @@ const TRUNCATION_SKELETON: &str = "\n\n[... output truncated: keeping the first 
 
 pub const MAX_ITERATIONS_REASON: &str = "The model reached the tool iteration limit.";
 pub const APPROVAL_DENIED_REASON: &str = "Tool execution stopped after the user declined approval.";
+pub const STOPPED_REASON: &str = crate::execute_tool::STOPPED_OUTPUT;
+
+/// A tool call that ends because the user stopped the turn reports this instead of a real result.
+pub fn was_stopped(result: &ToolResult) -> bool {
+    result.interrupted
+}
+
+/// The result a tool call reports when the user stopped the turn before it ran or while it ran.
+fn stopped_result() -> ToolResult {
+    ToolResult { interrupted: true, ..ToolResult::fail(STOPPED_REASON) }
+}
 
 pub const BLANK_NUDGE: &str = "Your previous turn returned neither an answer nor a tool call. If you intend to use a tool, emit the call now; otherwise reply with your final answer.";
 const ACTION_NUDGE: &str = "Your previous tool call was invalid. If the tool is still needed, emit the call with valid arguments; otherwise give your answer.";
@@ -252,6 +263,7 @@ pub trait ItemSink: Send + Sync {
     fn reply_completed(&self, _text: &str) {}
     fn text_delta(&self, _chunk: &str) {}
     fn reasoning_delta(&self, _chunk: &str) {}
+    fn command_output(&self, _id: &str, _chunk: &str) {}
     fn command_completed(&self, _item: CommandExecutionItem) {}
     fn file_change_completed(&self, _item: FileChangeItem) {}
     fn tool_call_completed(&self, _item: ToolCallItem) {}
@@ -261,9 +273,15 @@ pub trait ItemSink: Send + Sync {
     fn tool_call_started(&self, _item: ToolCallItem) {}
 }
 
-fn started_command_card(item_id: String, call: &ToolCall, codex_mode: bool) -> CommandExecutionItem {
+fn started_command_card(
+    item_id: String,
+    call: &ToolCall,
+    codex_mode: bool,
+    trust_elevated: bool,
+) -> CommandExecutionItem {
     CommandExecutionItem {
         codex_mode,
+        trust_elevated,
         item_id,
         command: call.arg_str("command").unwrap_or_default().to_string(),
         cwd: None,
@@ -300,9 +318,16 @@ fn started_tool_call_card(item_id: String, call: &ToolCall) -> ToolCallItem {
     }
 }
 
-fn command_card(item_id: String, call: &ToolCall, result: &ToolResult, codex_mode: bool) -> CommandExecutionItem {
+fn command_card(
+    item_id: String,
+    call: &ToolCall,
+    result: &ToolResult,
+    codex_mode: bool,
+    trust_elevated: bool,
+) -> CommandExecutionItem {
     CommandExecutionItem {
         codex_mode,
+        trust_elevated,
         item_id,
         command: call.arg_str("command").unwrap_or_default().to_string(),
         cwd: result.cwd.clone(),
@@ -663,13 +688,24 @@ impl<'a> ToolLoop<'a> {
             let allowed = repeated_calls.allowed_prefix(&calls);
             let blocked_tool = calls.get(allowed).map(|call| call.tool.clone());
             calls.truncate(allowed);
+            let mut stopped = false;
             if !calls.is_empty() {
                 let results = self.run_calls(run, &calls, &mut msgs, &mut added, &mut undos).await;
                 approval_denied = results.iter().any(|result| result.approval_denied);
+                stopped = results.iter().any(was_stopped);
                 if results.iter().any(|result| result.retry_after_guidance) {
                     repeated_calls = RepeatedCallPolicy::default();
                 }
                 steps.push(ToolStep { assistant_text: turn.text, calls, results });
+            }
+            if stopped {
+                return LoopOutcome::CapReached {
+                    response_id: prev,
+                    steps,
+                    messages: added,
+                    undos,
+                    incomplete_reason: STOPPED_REASON.to_owned(),
+                };
             }
             if let Some(tool) = blocked_tool {
                 return LoopOutcome::CapReached {
@@ -817,7 +853,9 @@ impl<'a> ToolLoop<'a> {
         for (index, call) in calls.iter().enumerate() {
             let item_id = self.announce(run, call);
             let note = guidance.as_ref().and_then(|entries| entries.get(index)).and_then(Option::as_deref);
-            let mut result = if approval_denied {
+            let mut result = if run.ctx.cancelled() {
+                stopped_result()
+            } else if approval_denied {
                 ToolResult::fail("Tool call skipped because the user declined approval for an earlier call.")
             } else if let Some(note) = note.filter(|_| call.tool == "edit_file") {
                 ToolResult {
@@ -827,7 +865,8 @@ impl<'a> ToolLoop<'a> {
                     ))
                 }
             } else {
-                let mut result = self.runner.run(call, run.ctx);
+                let mut result =
+                    self.runner.run_streaming(call, run.ctx, &|chunk| run.sink.command_output(&item_id, chunk));
                 if let Some(note) = note {
                     result.output = format!("{note}\n\n{}", result.output);
                 }
@@ -857,45 +896,39 @@ impl<'a> ToolLoop<'a> {
         let (sender, receiver) = mpsc::channel::<(usize, ToolResult)>();
         let mut slots: Vec<Option<ToolResult>> = (0..calls.len()).map(|_| None).collect();
 
+        let sink = run.sink;
+        let has_shell = calls.iter().any(|call| {
+            self.registry.get(&call.tool).is_some_and(|tool| tool.item_kind() == ItemKind::CommandExecution)
+        });
+        let item_ids = has_shell.then(|| calls.iter().map(|call| self.announce(run, call)).collect::<Vec<_>>());
+
         thread::scope(|scope| {
-            let mut next = 0usize;
-            let mut outstanding = 0usize;
-            while next < calls.len() && outstanding < MAX_PARALLEL_TOOL_CALLS {
-                let call = &calls[next];
-                let slot = next;
-                next += 1;
-                outstanding += 1;
-                let sender = sender.clone();
+            let item_ids = &item_ids;
+            let spawn = |slot: usize, sender: mpsc::Sender<(usize, ToolResult)>| {
+                let call = &calls[slot];
                 let ctx = &ctx;
                 scope.spawn(move || {
-                    let mut result = runner.run(call, ctx.0);
+                    let mut result = runner.run_streaming(call, ctx.0, &|chunk| {
+                        if let Some(ids) = item_ids {
+                            sink.command_output(&ids[slot], chunk);
+                        }
+                    });
                     let undo = result.undo.take();
                     debug_assert!(undo.is_none(), "een paralelle call schrijft niets en heeft dus geen handgreep");
                     let _ = sender.send((slot, result));
                 });
+            };
+
+            let mut next = calls.len().min(MAX_PARALLEL_TOOL_CALLS);
+            for slot in 0..next {
+                spawn(slot, sender.clone());
             }
-            let refill = sender;
-            while outstanding > 0 {
-                match receiver.recv() {
-                    Ok((slot, result)) => {
-                        slots[slot] = Some(result);
-                        outstanding -= 1;
-                    }
-                    Err(_) => break,
-                }
-                while next < calls.len() && outstanding < MAX_PARALLEL_TOOL_CALLS {
-                    let call = &calls[next];
-                    let slot = next;
+            for _ in 0..calls.len() {
+                let Ok((slot, result)) = receiver.recv() else { break };
+                slots[slot] = Some(result);
+                if next < calls.len() {
+                    spawn(next, sender.clone());
                     next += 1;
-                    outstanding += 1;
-                    let sender = refill.clone();
-                    let ctx = &ctx;
-                    scope.spawn(move || {
-                        let mut result = runner.run(call, ctx.0);
-                        let undo = result.undo.take();
-                        debug_assert!(undo.is_none(), "een paralelle call schrijft niets en heeft dus geen handgreep");
-                        let _ = sender.send((slot, result));
-                    });
                 }
             }
         });
@@ -905,7 +938,7 @@ impl<'a> ToolLoop<'a> {
             let mut result = slots[index]
                 .take()
                 .unwrap_or_else(|| ToolResult::fail(format!("tool `{}` produced no result", call.tool)));
-            let item_id = self.announce(run, call);
+            let item_id = item_ids.as_ref().map_or_else(|| self.announce(run, call), |ids| ids[index].clone());
             self.report(run, call, &result, item_id);
             if let Some(undo) = result.undo.take() {
                 undos.push(undo);
@@ -920,13 +953,20 @@ impl<'a> ToolLoop<'a> {
         self.registry.get(&call.tool).is_some_and(|tool| tool.uses_codex_mode(&call.arguments, run.ctx))
     }
 
+    fn trusted_elevated(&self, run: &LoopRun<'_>, call: &ToolCall) -> bool {
+        run.ctx.trust_elevated && self.uses_codex_mode(run, call)
+    }
+
     fn announce(&self, run: &LoopRun<'_>, call: &ToolCall) -> String {
         let sink = run.sink;
         let id = sink.next_item_id();
         match self.registry.get(&call.tool).map(|tool| tool.item_kind()).unwrap_or(ItemKind::ToolCall) {
-            ItemKind::CommandExecution => {
-                sink.command_started(started_command_card(id.clone(), call, self.uses_codex_mode(run, call)))
-            }
+            ItemKind::CommandExecution => sink.command_started(started_command_card(
+                id.clone(),
+                call,
+                self.uses_codex_mode(run, call),
+                self.trusted_elevated(run, call),
+            )),
             ItemKind::FileChange => sink.file_change_started(started_file_change_card(id.clone(), call)),
             _ => sink.tool_call_started(started_tool_call_card(id.clone(), call)),
         }
@@ -937,9 +977,13 @@ impl<'a> ToolLoop<'a> {
         let sink = run.sink;
         let id = item_id;
         match self.registry.get(&call.tool).map(|tool| tool.item_kind()).unwrap_or(ItemKind::ToolCall) {
-            ItemKind::CommandExecution => {
-                sink.command_completed(command_card(id, call, result, self.uses_codex_mode(run, call)))
-            }
+            ItemKind::CommandExecution => sink.command_completed(command_card(
+                id,
+                call,
+                result,
+                self.uses_codex_mode(run, call),
+                self.trusted_elevated(run, call),
+            )),
             ItemKind::FileChange => sink.file_change_completed(file_change_card(id, call, result)),
             _ => sink.tool_call_completed(tool_call_card(id, call, result)),
         }
@@ -1283,6 +1327,16 @@ mod tests {
 
         fn calls_for(text: impl Into<String>, calls: &[(&str, Value)]) -> ScriptedToolTurn {
             (text.into(), calls.iter().map(|(name, args)| (name.to_string(), args.clone())).collect(), None)
+        }
+
+        fn empty() -> StubSource {
+            StubSource {
+                script: Mutex::new(Vec::new()),
+                calls: AtomicUsize::new(0),
+                seen: Mutex::new(Vec::new()),
+                estimates: Mutex::new(Vec::new()),
+                last_id: Mutex::new(None),
+            }
         }
     }
 
@@ -2357,5 +2411,42 @@ mod tests {
         fn execute(&self, _args: &Value, _ctx: &ToolContext) -> ToolResult {
             ToolResult::ok(self.output.clone())
         }
+    }
+
+    #[test]
+    fn given_an_elevated_command_card_when_the_project_opted_into_trust_then_the_card_says_trusted() {
+        let source = StubSource::empty();
+        let registry = ToolRegistry::new(vec![Box::new(crate::execute_tool::ExecuteTool::for_project(
+            crate::git_tool::GitTool::read_only(),
+        ))]);
+        let loop_ = ToolLoop::new(&source, &registry, 1);
+        let call = ToolCall {
+            tool: "run_command".into(),
+            arguments: serde_json::json!({"command": "./mvnw test", "elevated": true}),
+            call_id: Some("call-1".into()),
+            native_call: None,
+        };
+        let sink = RecordingSink::default();
+        let mut ctx = ToolContext::for_folder("/", true, true, true);
+        ctx.codex_mode = true;
+
+        let card_state = |ctx: &ToolContext| {
+            let run = LoopRun {
+                history: &[],
+                ctx,
+                previous_response_id: None,
+                image: None,
+                on_delta: boxed(|_| {}),
+                on_reasoning: boxed(|_| {}),
+                on_message: Box::new(|_: &baudet_core::Msg| {}),
+                sink: &sink,
+            };
+            (loop_.uses_codex_mode(&run, &call), loop_.trusted_elevated(&run, &call))
+        };
+
+        assert_eq!(card_state(&ctx), (true, false), "without the opt-in the card still says approval required");
+
+        ctx.trust_elevated = true;
+        assert_eq!(card_state(&ctx), (true, true), "with the opt-in the elevated card says trusted");
     }
 }

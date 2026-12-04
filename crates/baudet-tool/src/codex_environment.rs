@@ -1,6 +1,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Instant;
 
 #[derive(Default)]
 pub(crate) struct CodexEnvironment {
@@ -8,10 +9,11 @@ pub(crate) struct CodexEnvironment {
     bin_paths: Vec<PathBuf>,
     rustup_home: Option<PathBuf>,
     java_home: Option<PathBuf>,
+    developer_dir: Option<PathBuf>,
 }
 
 impl CodexEnvironment {
-    pub fn discover() -> Self {
+    pub fn discover(deadline: Instant, cancelled: &dyn Fn() -> bool) -> Self {
         let mut environment = Self::default();
         for path in ["/usr/local", "/opt"] {
             let path = Path::new(path);
@@ -20,7 +22,7 @@ impl CodexEnvironment {
         }
         environment.add_bin(Path::new("/opt/homebrew/bin"));
 
-        let java = std::env::var_os("JAVA_HOME").map(PathBuf::from).or_else(default_java_home);
+        let java = std::env::var_os("JAVA_HOME").map(PathBuf::from).or_else(|| default_java_home(deadline, cancelled));
         environment.java_home = java.filter(|path| path.is_absolute() && path.join("bin/java").is_file());
         for path in environment
             .java_home
@@ -54,6 +56,19 @@ impl CodexEnvironment {
                     }
                 }
             }
+        }
+
+        // Apple keeps the compiler, `xcrun` and the SDKs under one developer folder, and the
+        // `xcrun` shim loads its frameworks from the surrounding app folder. Reading them is all
+        // a build needs. Silent absence is fine: without a toolchain there is nothing to allow.
+        if let Some(dir) = discover_developer_dir(deadline, cancelled) {
+            environment.allow_read(&dir);
+            for tools in ["Frameworks", "SharedFrameworks"] {
+                if let Some(support) = dir.parent().map(|contents| contents.join(tools)) {
+                    environment.allow_read(&support);
+                }
+            }
+            environment.developer_dir = Some(dir);
         }
 
         if let Ok(entries) = std::fs::read_dir("/opt") {
@@ -118,6 +133,9 @@ impl CodexEnvironment {
         if let Some(home) = &self.java_home {
             command.env("JAVA_HOME", home);
         }
+        if let Some(dir) = &self.developer_dir {
+            command.env("DEVELOPER_DIR", dir);
+        }
         command.env("MAVEN_USER_HOME", home.join(".m2"));
         let mut maven_opts = OsString::from("-Duser.home=");
         maven_opts.push(home);
@@ -126,13 +144,42 @@ impl CodexEnvironment {
 }
 
 #[cfg(target_os = "macos")]
-fn default_java_home() -> Option<PathBuf> {
-    let output = Command::new("/usr/libexec/java_home").output().ok()?;
-    output.status.success().then_some(())?;
-    Some(PathBuf::from(std::str::from_utf8(&output.stdout).ok()?.trim()))
+fn default_java_home(deadline: Instant, cancelled: &dyn Fn() -> bool) -> Option<PathBuf> {
+    probe_path(&["/usr/libexec/java_home"], deadline, cancelled)
+}
+
+#[cfg(target_os = "macos")]
+fn probe_path(argv: &[&str], deadline: Instant, cancelled: &dyn Fn() -> bool) -> Option<PathBuf> {
+    let budget = deadline.saturating_duration_since(Instant::now()).min(std::time::Duration::from_secs(2));
+    if budget.is_zero() || cancelled() {
+        return None;
+    }
+    let outcome =
+        crate::process_runner::ProcessRunner::run_cancellable(argv, Path::new("/"), budget, |_| {}, cancelled).ok()?;
+    (outcome.exit_code == Some(0)).then(|| PathBuf::from(outcome.stdout.text.trim()))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn default_java_home() -> Option<PathBuf> {
+fn default_java_home(_deadline: Instant, _cancelled: &dyn Fn() -> bool) -> Option<PathBuf> {
+    None
+}
+
+/// The developer folder reported by `$DEVELOPER_DIR` or `xcode-select`, when one is installed.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn developer_dir() -> Option<PathBuf> {
+    discover_developer_dir(Instant::now() + std::time::Duration::from_secs(2), &|| false)
+}
+
+#[cfg(target_os = "macos")]
+fn discover_developer_dir(deadline: Instant, cancelled: &dyn Fn() -> bool) -> Option<PathBuf> {
+    let discovered = std::env::var_os("DEVELOPER_DIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute() && path.is_dir())
+        .or_else(|| probe_path(&["/usr/bin/xcode-select", "-p"], deadline, cancelled))?;
+    discovered.is_dir().then_some(discovered)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn discover_developer_dir(_deadline: Instant, _cancelled: &dyn Fn() -> bool) -> Option<PathBuf> {
     None
 }

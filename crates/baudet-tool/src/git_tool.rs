@@ -283,8 +283,14 @@ impl Tool for GitTool {
             &sandbox_argv,
             &root_for_run,
             temp.path(),
-            TIMEOUT_SECONDS,
-            crate::execute_tool::SandboxAccess { read: true, write: writable, codex_mode: false },
+            crate::execute_tool::SandboxOptions {
+                timeout: TIMEOUT_SECONDS,
+                read: true,
+                write: writable,
+                codex_mode: false,
+            },
+            &ctx.cancelled,
+            &|_| {},
             |command| {
                 command.env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_OPTIONAL_LOCKS", "0");
             },
@@ -292,10 +298,12 @@ impl Tool for GitTool {
         #[cfg(windows)]
         let run = crate::windows_appcontainer::run_project(
             &root_for_run,
-            writable,
+            crate::windows_appcontainer::ProjectAccess { writable, elevated: false },
             &program,
             &sandbox_argv.iter().map(|argument| windows_quote(argument)).collect::<Vec<_>>().join(" "),
             (TIMEOUT_SECONDS * 1000) as u32,
+            &ctx.cancelled,
+            &|_| {},
         );
         let outcome = match run {
             Ok(outcome) => outcome,
@@ -304,6 +312,7 @@ impl Tool for GitTool {
 
         let head = match outcome.exit_code {
             Some(code) => format!("exit code: {code}"),
+            None if outcome.interrupted => "git stopped because the user stopped the turn".to_owned(),
             None => format!("git timed out after {TIMEOUT_SECONDS}s (no exit code)"),
         };
         ToolResult {
@@ -311,6 +320,7 @@ impl Tool for GitTool {
             output: head + &outcome.body(),
             exit_code: outcome.exit_code,
             timed_out: outcome.timed_out,
+            interrupted: outcome.interrupted,
             duration_ms: outcome.duration_ms,
             cwd: Some(root.to_string_lossy().into_owned()),
             ..Default::default()

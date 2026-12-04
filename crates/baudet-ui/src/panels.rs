@@ -380,6 +380,18 @@ pub fn project_sidebar(
                         }
                         if codex_mode {
                             ui.colored_label(crate::palette::DIFF_REMOVED, Texts::get(Key::WarningCodexMode));
+                            let mut trust_elevated = project.trust_elevated_enabled();
+                            let trust_toggle = ui
+                                .add_enabled(
+                                    codex_mode,
+                                    egui::Checkbox::new(&mut trust_elevated, Texts::get(Key::TrustElevated)),
+                                )
+                                .on_hover_text(Texts::get(Key::TipTrustElevated));
+                            if trust_toggle.changed() {
+                                if let Err(error) = model.catalog().set_trust_elevated(&project.id, trust_elevated) {
+                                    intents.push(SidebarIntent::ProjectSettingsError(error.to_string()));
+                                }
+                            }
                         }
                         let mut enabled = project.agent_instructions;
                         let toggle = ui

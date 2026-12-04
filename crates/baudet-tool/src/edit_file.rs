@@ -545,7 +545,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[cfg(unix)]
     #[test]
     fn it_refuses_an_approved_path_whose_parent_now_points_outside_the_project() {
         let dir = tempfile::tempdir().unwrap();
