@@ -52,11 +52,19 @@ impl ProcessOutcome {
 const JOIN_MILLIS: u64 = 1_000;
 
 #[derive(Debug, thiserror::Error)]
-#[error("could not run {program}: {source}")]
-pub struct StartError {
-    program: String,
-    #[source]
-    source: std::io::Error,
+pub enum RunError {
+    #[error("could not run {program}: {source}")]
+    Start {
+        program: String,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("could not finish {program}: {source}")]
+    Wait {
+        program: String,
+        #[source]
+        source: std::io::Error,
+    },
 }
 
 // Inherit only platform settings needed to find programs, user configuration and temp files.
@@ -104,7 +112,7 @@ fn given_a_child_environment_with_an_app_secret_when_restricted_then_only_explic
 pub struct ProcessRunner;
 
 impl ProcessRunner {
-    pub fn run(argv: &[&str], dir: &Path, timeout: Duration) -> Result<ProcessOutcome, StartError> {
+    pub fn run(argv: &[&str], dir: &Path, timeout: Duration) -> Result<ProcessOutcome, RunError> {
         Self::run_with(argv, dir, timeout, |_| {})
     }
 
@@ -113,7 +121,7 @@ impl ProcessRunner {
         dir: &Path,
         timeout: Duration,
         configure: impl FnOnce(&mut Command),
-    ) -> Result<ProcessOutcome, StartError> {
+    ) -> Result<ProcessOutcome, RunError> {
         Self::run_cancellable(argv, dir, timeout, configure, || false)
     }
 
@@ -124,7 +132,7 @@ impl ProcessRunner {
         timeout: Duration,
         configure: impl FnOnce(&mut Command),
         cancelled: impl Fn() -> bool,
-    ) -> Result<ProcessOutcome, StartError> {
+    ) -> Result<ProcessOutcome, RunError> {
         Self::run_streaming(argv, dir, timeout, configure, cancelled, &|_| {})
     }
 
@@ -135,7 +143,7 @@ impl ProcessRunner {
         configure: impl FnOnce(&mut Command),
         cancelled: impl Fn() -> bool,
         output: &dyn Fn(&str),
-    ) -> Result<ProcessOutcome, StartError> {
+    ) -> Result<ProcessOutcome, RunError> {
         let started_at = Instant::now();
         let program = argv.first().copied().unwrap_or_default();
         let mut command = Command::new(program);
@@ -147,7 +155,7 @@ impl ProcessRunner {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
         }
-        let mut child = command.spawn().map_err(|source| StartError { program: program.to_owned(), source })?;
+        let mut child = command.spawn().map_err(|source| RunError::Start { program: program.to_owned(), source })?;
 
         let (sender, receiver) = mpsc::channel();
         let out_thread = drain_stream(child.stdout.take(), sender.clone());
@@ -162,7 +170,7 @@ impl ProcessRunner {
             poll_output();
             cancelled()
         })
-        .map_err(|source| StartError { program: program.to_owned(), source })?;
+        .map_err(|source| RunError::Wait { program: program.to_owned(), source })?;
 
         let stdout = collect_drain(out_thread);
         let stderr = collect_drain(err_thread);
@@ -536,6 +544,12 @@ mod tests {
         assert!(!outcome.interrupted);
         assert!(!outcome.timed_out);
         assert_eq!(outcome.stdout.text, "af\n");
+    }
+
+    #[test]
+    fn given_a_wait_failure_when_reported_then_it_says_the_program_could_not_finish() {
+        let error = RunError::Wait { program: "fixture".into(), source: std::io::Error::other("wait failed") };
+        assert_eq!(error.to_string(), "could not finish fixture: wait failed");
     }
 
     #[test]

@@ -232,7 +232,7 @@ impl Tool for ExecuteTool {
                 None => Err(command_start_error()),
             }
         } else {
-            run_staged(&script, &cwd, temp, timeout, &cancelled, output).ok_or_else(command_start_error)
+            run_staged(&script, &cwd, temp, timeout, &cancelled, output)
         };
         fs::remove_file(&script).ok();
         let outcome = match outcome {
@@ -302,11 +302,11 @@ fn run_staged(
     timeout: u64,
     cancelled: &dyn Fn() -> bool,
     output: &dyn Fn(&str),
-) -> Option<crate::process_runner::ProcessOutcome> {
-    let script_arg = script.to_str()?;
+) -> Result<crate::process_runner::ProcessOutcome, String> {
+    let script_arg = script.to_str().ok_or_else(command_start_error)?;
     let argv = ["/bin/bash", script_arg];
     if cancelled() {
-        return Some(crate::process_runner::ProcessOutcome { interrupted: true, ..Default::default() });
+        return Ok(crate::process_runner::ProcessOutcome { interrupted: true, ..Default::default() });
     }
     ProcessRunner::run_streaming(
         &argv,
@@ -318,7 +318,7 @@ fn run_staged(
         cancelled,
         output,
     )
-    .ok()
+    .map_err(|error| error.to_string())
 }
 
 pub(crate) struct SandboxAccess {
@@ -425,7 +425,7 @@ pub(crate) fn run_sandboxed(
         cancelled,
         output,
     )
-    .map_err(|error| format!("could not start the macOS workspace sandbox: {error}"))
+    .map_err(|error| format!("could not run in the macOS workspace sandbox: {error}"))
 }
 
 #[cfg(target_os = "linux")]
@@ -534,7 +534,12 @@ pub(crate) fn run_sandboxed(
         cancelled,
         output,
     )
-    .map_err(|error| format!("could not start the Linux workspace sandbox (install Bubblewrap): {error}"))
+    .map_err(|error| match &error {
+        crate::process_runner::RunError::Start { source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
+            format!("could not run in the Linux workspace sandbox (install Bubblewrap): {error}")
+        }
+        _ => format!("could not run in the Linux workspace sandbox: {error}"),
+    })
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
