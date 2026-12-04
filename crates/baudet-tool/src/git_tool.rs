@@ -283,8 +283,12 @@ impl Tool for GitTool {
             &sandbox_argv,
             &root_for_run,
             temp.path(),
-            TIMEOUT_SECONDS,
-            crate::execute_tool::SandboxAccess { read: true, write: writable, codex_mode: false },
+            crate::execute_tool::SandboxOptions {
+                timeout: TIMEOUT_SECONDS,
+                read: true,
+                write: writable,
+                codex_mode: false,
+            },
             &ctx.cancelled,
             &|_| {},
             |command| {
