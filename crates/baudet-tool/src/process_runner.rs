@@ -50,7 +50,7 @@ impl ProcessOutcome {
 const JOIN_MILLIS: u64 = 1_000;
 
 #[derive(Debug, thiserror::Error)]
-#[error("could not start {program}: {source}")]
+#[error("could not run {program}: {source}")]
 pub struct StartError {
     program: String,
     #[source]
@@ -128,17 +128,8 @@ impl ProcessRunner {
         let out_thread = drain_thread(child.stdout.take(), "stdout");
         let err_thread = drain_thread(child.stderr.take(), "stderr");
 
-        let timeout_ms = timeout.as_millis() as u64;
-        let outcome = wait_with_timeout(&mut child, timeout_ms);
-        let timed_out = outcome.is_none();
-        let exit_code = match outcome {
-            Some(status) => status.code(),
-            None => {
-                kill_timed_out_process(&mut child);
-                let _ = child.wait();
-                None
-            }
-        };
+        let (exit_code, timed_out) = wait_for_process(&mut child, timeout)
+            .map_err(|source| StartError { program: program.to_owned(), source })?;
 
         let stdout = collect_drain(out_thread);
         let stderr = collect_drain(err_thread);
@@ -153,37 +144,72 @@ impl ProcessRunner {
     }
 }
 
-fn kill_timed_out_process(child: &mut std::process::Child) {
-    #[cfg(unix)]
-    {
-        const SIGKILL: std::ffi::c_int = 9;
-        unsafe extern "C" {
-            fn kill(pid: std::ffi::c_int, sig: std::ffi::c_int) -> std::ffi::c_int;
-        }
-
-        if let Ok(pid) = std::ffi::c_int::try_from(child.id()) {
-            // The unreaped child leads the group created at spawn.
-            if pid > 0 && unsafe { kill(-pid, SIGKILL) } == 0 {
-                return;
+#[cfg(unix)]
+fn wait_for_process(child: &mut std::process::Child, timeout: Duration) -> std::io::Result<(Option<i32>, bool)> {
+    let pid = i32::try_from(child.id()).map_err(std::io::Error::other)?;
+    let started = Instant::now();
+    let timed_out = loop {
+        // Observe termination without reaping the leader. Its PID must remain
+        // reserved until we have signalled the process group.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let observed = unsafe {
+            libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT)
+        };
+        if observed == 0 {
+            if info.si_signo != 0 {
+                break false;
+            }
+        } else {
+            let error = std::io::Error::last_os_error();
+            if error.kind() != std::io::ErrorKind::Interrupted {
+                return Err(error);
             }
         }
+        let remaining = timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            break true;
+        }
+        thread::sleep(remaining.min(Duration::from_millis(5)));
+    };
+    let stopped = if unsafe { libc::kill(-pid, libc::SIGKILL) } == 0 {
+        Ok(())
+    } else {
+        let error = std::io::Error::last_os_error();
+        let no_group = error.raw_os_error() == Some(libc::ESRCH);
+        // Darwin returns EPERM for a group containing only its exited,
+        // unreaped leader. Accept that result only after observing exit.
+        let exited_group =
+            !timed_out && (no_group || cfg!(target_os = "macos") && error.raw_os_error() == Some(libc::EPERM));
+        if exited_group {
+            Ok(())
+        } else if no_group {
+            child.kill()
+        } else {
+            Err(error)
+        }
+    };
+    if stopped.is_err() && timed_out {
+        child.kill()?;
     }
-    let _ = child.kill();
+    let status = child.wait()?;
+    stopped?;
+    Ok((if timed_out { None } else { status.code() }, timed_out))
 }
 
-fn wait_with_timeout(child: &mut std::process::Child, timeout_ms: u64) -> Option<std::process::ExitStatus> {
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+#[cfg(not(unix))]
+fn wait_for_process(child: &mut std::process::Child, timeout: Duration) -> std::io::Result<(Option<i32>, bool)> {
+    let started = Instant::now();
     loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Some(status),
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    return None;
-                }
-                thread::sleep(Duration::from_millis(5));
-            }
-            Err(_) => return Some(std::process::ExitStatus::default()),
+        if let Some(status) = child.try_wait()? {
+            return Ok((status.code(), false));
         }
+        let remaining = timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            child.kill()?;
+            child.wait()?;
+            return Ok((None, true));
+        }
+        thread::sleep(remaining.min(Duration::from_millis(5)));
     }
 }
 
@@ -291,6 +317,16 @@ mod tests {
         assert!(result.timed_out);
         assert_eq!(result.exit_code, None, "een gedoofd proces heeft geen exit code");
         assert!(started.elapsed() < Duration::from_secs(2), "de timeout moet echt doven, niet wachten");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn given_a_command_with_a_background_child_when_the_leader_exits_then_the_child_stops() {
+        let result = sh("(sleep 0.5; echo background-output) & exit 3", Duration::from_secs(10));
+
+        assert_eq!(result.exit_code, Some(3));
+        assert!(!result.timed_out);
+        assert!(result.stdout.text.is_empty());
     }
 
     #[test]
