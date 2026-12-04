@@ -213,6 +213,24 @@ impl TurnAccumulator {
         delta
     }
 
+    pub(crate) fn feed_bounded(&mut self, event: Option<&str>, data: &str) -> Result<Option<Delta>, &'static str> {
+        const MAX_TEXT_BYTES: usize = 8 * 1024 * 1024;
+        const MAX_REASONING_BYTES: usize = 4 * 1024 * 1024;
+        let text_len = self.text.len();
+        let reasoning_len = self.reasoning.len();
+        let delta = self.feed(event, data);
+        let reason = if self.reasoning.len() > MAX_REASONING_BYTES {
+            "The provider stream exceeded the reasoning limit (4 MiB)."
+        } else if self.text.len() > MAX_TEXT_BYTES {
+            "The provider stream exceeded the answer text limit (8 MiB)."
+        } else {
+            return Ok(delta);
+        };
+        self.text.truncate(text_len);
+        self.reasoning.truncate(reasoning_len);
+        Err(reason)
+    }
+
     pub fn finish(self) -> Turn {
         let event_count = self.event_count;
         Turn {

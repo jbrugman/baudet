@@ -42,7 +42,7 @@ struct Wire {
 }
 
 impl Wire {
-    fn start(serve: impl Fn(TcpStream) + Copy + Send + 'static) -> Wire {
+    fn start(serve: impl Fn(TcpStream) + Clone + Send + 'static) -> Wire {
         use std::sync::atomic::{AtomicBool, Ordering};
         let listener = TcpListener::bind("127.0.0.1:0").expect("een vrije poort");
         let addr = listener.local_addr().expect(" een gebonden listener meldt zijn adres");
@@ -53,6 +53,8 @@ impl Wire {
             while !running.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((socket, _)) => {
+                        socket.set_nonblocking(false).unwrap();
+                        let serve = serve.clone();
                         std::thread::spawn(move || serve(socket));
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -152,7 +154,8 @@ fn a_closed_row_carries_the_turn_it_belongs_to() {
     assert_eq!(closing_turn.as_deref(), Some(turn_id.as_str()), "de sluiting hoort de beurt te noemen die hem opende");
 }
 
-fn receive_stream(protocol: Protocol, body: &'static str) -> (Vec<ThreadEvent>, baudet_core::Turn) {
+fn receive_stream(protocol: Protocol, body: &str) -> (Vec<ThreadEvent>, baudet_core::Turn) {
+    let body: std::sync::Arc<str> = body.into();
     let wire = Wire::start(move |mut socket| {
         let mut reader = BufReader::new(&mut socket);
         let mut content_length = 0;
@@ -168,12 +171,16 @@ fn receive_stream(protocol: Protocol, body: &'static str) -> (Vec<ThreadEvent>, 
             }
         }
         reader.read_exact(&mut vec![0; content_length]).unwrap();
-        write!(
-            socket,
-            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{body}",
-            body.len()
-        )
-        .expect("fixture sends its entire SSE body");
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n")
+            .unwrap();
+        for part in body.as_bytes().chunks(16 * 1024) {
+            // Clients can close the connection early on an oversized response.
+            if write_chunk(&mut socket, part).is_err() {
+                return;
+            }
+        }
+        let _ = socket.write_all(b"0\r\n\r\n");
     });
     let endpoint = Endpoint {
         base_url: wire.base_url(),
@@ -186,7 +193,8 @@ fn receive_stream(protocol: Protocol, body: &'static str) -> (Vec<ThreadEvent>, 
     let backend = ResponsesBackend::new(endpoint, None).unwrap();
     let mut handle = backend.send(SendRequest { user_text: "vraag".into(), ..Default::default() }).unwrap();
     let events = drain(&mut handle);
-    (events, handle.take_result().expect("the fixture returned a turn"))
+    let turn = handle.take_result().unwrap_or_else(|| panic!("fixture did not return a turn: {:?}", events.last()));
+    (events, turn)
 }
 
 #[test]
@@ -269,6 +277,31 @@ fn given_a_chat_token_limit_when_the_provider_ends_the_stream_then_the_answer_ro
     );
     assert_eq!(turn.text, "Partial answer");
     assert_eq!(turn.incomplete_reason.as_deref(), Some("length"));
+    assert!(events.iter().any(|event| matches!(event, ThreadEvent::ItemCompleted { item, .. }
+        if item.status() == ItemStatus::Interrupted)));
+}
+
+#[test]
+fn given_an_unterminated_sse_event_over_the_limit_when_streaming_then_the_received_answer_is_retained() {
+    let mut body = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Partial answer\"}\n\n".to_owned();
+    body.push_str("data: ");
+    body.push_str(&"x".repeat(1024 * 1024));
+    let (events, turn) = receive_stream(Protocol::Responses, &body);
+
+    assert_eq!(turn.text, "Partial answer");
+    assert!(turn.incomplete_reason.unwrap().contains("SSE event limit"));
+    assert!(events.iter().any(|event| matches!(event, ThreadEvent::ItemCompleted { item, .. }
+        if item.status() == ItemStatus::Interrupted)));
+}
+
+#[test]
+fn given_several_valid_reasoning_events_when_their_combined_size_exceeds_the_limit_then_the_turn_is_incomplete() {
+    let reasoning = "x".repeat(900 * 1024);
+    let event = format!("data: {{\"type\":\"response.reasoning_text.delta\",\"delta\":\"{reasoning}\"}}\n\n");
+    let (events, turn) = receive_stream(Protocol::Responses, &event.repeat(5));
+
+    assert_eq!(turn.reasoning, reasoning.repeat(4));
+    assert!(turn.incomplete_reason.unwrap().contains("reasoning limit"));
     assert!(events.iter().any(|event| matches!(event, ThreadEvent::ItemCompleted { item, .. }
         if item.status() == ItemStatus::Interrupted)));
 }
