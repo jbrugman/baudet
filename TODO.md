@@ -2,9 +2,6 @@
 
 ## Working rule
 
-Keep local models away from the frontend.
-Do not give them tasks that modify files under `crates/baudet-ui`.
-
 For each implementation prompt, check all affected usages first, keep the diff minimal, and mark the task complete only after a clean compile and passing relevant tests.
 
 ## Harness design recommendations
@@ -31,17 +28,15 @@ Source is [Harness Engineering, §16](https://arxiv.org/pdf/2609.00006#page=67).
 18. **Cheap stuck detection — Done.** Stop before the third consecutive identical call and cap empty replies and tool rounds. **Follow-up** Evaluate a turn-wide elapsed-time cap and protection for alternating failure cycles.
 
 ## P2 — Workspace security
--  Recover interrupted project writeback automatically.
-      A backup manifest records the original paths before writeback. Restore interrupted updates without overwriting independent edits or trusting a manifest supplied by the project. Verify recovery after forced termination.
+-  **Done.** Recover interrupted staged project writeback from a Baudet-managed journal. Forced-termination tests cover restoration and preserve independent edits.
+-  Make direct `edit_file` writes crash-safe.
 
 ## P3 — Reliability and storage
 
 -  Report process wait failures as execution errors.
       Show MCP startup errors alongside the affected server.
       **Prompt:** Report when stdout or stderr capture ends before EOF, keep the drain wait bounded, and count omitted bytes from the raw byte buffers. Verify the reporting with incomplete output and truncated multibyte text.
--  Save settings through a uniquely named temporary file with private permissions from creation.
-      Test concurrent saves.
-      **Prompt:** Cover settings, transcript compaction, and other storage writes that use predictable temporary names. Create unique temporary files with private permissions in the destination directory and preserve atomic replacement. Verify concurrent saves and error handling.
+-  **Done.** Atomically replace settings, compacted transcripts, and rewritten session history through uniquely named private temporary files. Test concurrent saves and failed replacement.
 -  Open the window immediately when the protocol is missing or the server is unreachable.
       Let **Scan endpoint** start discovery.
 -  **Done.** Mark streams that end without a provider completion signal as incomplete and suppress tool calls from the interrupted turn.

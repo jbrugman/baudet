@@ -271,18 +271,15 @@ impl Rollout {
             .checked_add(1)
             .ok_or_else(|| std::io::Error::other("checkpoint generation exhausted"))?;
         let path = self.dir.join(HISTORY_FILE);
-        let temp = path.with_extension("compact.tmp");
-        let mut file = fs::OpenOptions::new().create(true).write(true).truncate(true).open(&temp)?;
-        write_line(&mut file, &Record::CompactionCheckpoint(summary.to_owned()))?;
-        // Keep the text checkpoint readable by older versions.
-        write_line(&mut file, &Record::CheckpointGeneration(generation))?;
-        for msg in messages {
-            write_line(&mut file, &Record::Msg(msg.clone()))?;
-        }
-        file.sync_all()?;
-        let append = fs::OpenOptions::new().append(true).open(&temp)?;
-        fs::rename(&temp, &path)?;
-        self.history_file = append;
+        self.history_file = crate::private_file::replace(&path, |file| {
+            write_line(file.as_file_mut(), &Record::CompactionCheckpoint(summary.to_owned()))?;
+            // Keep the text checkpoint readable by older versions.
+            write_line(file.as_file_mut(), &Record::CheckpointGeneration(generation))?;
+            for msg in messages {
+                write_line(file.as_file_mut(), &Record::Msg(msg.clone()))?;
+            }
+            fs::OpenOptions::new().append(true).open(file.path())
+        })?;
         Ok(generation)
     }
 
@@ -342,7 +339,7 @@ fn open_in(dir: &Path, meta: Session) -> Result<Rollout, std::io::Error> {
         meta_file: append_to(&dir.join(META_FILE))?,
         items_file: append_to(&dir.join(ITEMS_FILE))?,
         history_file: append_to(&dir.join(HISTORY_FILE))?,
-        detail_file: append_to(&dir.join(DETAIL_FILE))?,
+        detail_file: fs::OpenOptions::new().create(true).write(true).truncate(false).open(dir.join(DETAIL_FILE))?,
     })
 }
 

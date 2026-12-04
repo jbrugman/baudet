@@ -3,6 +3,7 @@
 pub mod budget;
 pub mod history;
 pub mod paging;
+pub mod private_file;
 pub mod records;
 pub mod repository;
 pub mod rollout;

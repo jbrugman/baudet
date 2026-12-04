@@ -136,7 +136,8 @@ impl Shared {
             Ok(mut turn) => {
                 turn.incomplete_reason =
                     turn.incomplete_reason.map(|detail| redact(&detail, &self.endpoint.credential));
-                *result.lock().unwrap() = Some(turn.clone());
+                let stored_turn = turn.clone();
+                *result.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(stored_turn);
                 *self.last.lock().unwrap() = turn.final_event.clone();
                 let _ = tx.send(ThreadEvent::TurnCompleted {
                     thread_id: thread_id.to_string(),
@@ -243,49 +244,75 @@ impl Shared {
 
         let mut accumulator = TurnAccumulator::new();
         let mut framer = Framer::new();
-        let mut pending: Vec<u8> = Vec::new();
+        const MAX_EVENT_BYTES: usize = 1024 * 1024;
+        const MAX_STREAM_BYTES: usize = 32 * 1024 * 1024;
+
+        let mut pending = Vec::new();
         let chat = self.endpoint.protocol == Protocol::ChatCompletions;
         let mut terminal_seen = false;
+        let mut event_bytes = 0;
+        let mut stream_bytes = 0;
 
-        'stream: loop {
-            match response.chunk().await {
-                Ok(None) => break,
-                Ok(Some(chunk)) => {
-                    pending.extend_from_slice(&chunk);
-                    while let Some(newline) = pending.iter().position(|byte| *byte == b'\n') {
-                        let line = pending.drain(..=newline).collect::<Vec<u8>>();
-                        let line = String::from_utf8_lossy(&line);
-                        let line = line.trim_end_matches(['\r', '\n']);
-                        if let Some(event) = framer.push_line(line) {
-                            terminal_seen =
-                                self.publish(&event.event, &event.data, &mut accumulator, state, turn_id, tx);
-                        }
-                        if terminal_seen || (chat && framer.done_seen()) {
-                            break 'stream;
-                        }
-                    }
-                }
+        let mut limit_reason = 'stream: loop {
+            let chunk = match response.chunk().await {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => break None,
                 Err(error) => {
                     return Err(BackendError::Core(CoreError::Incomplete {
                         detail: redact(&error.to_string(), &self.endpoint.credential),
                     }));
                 }
-            }
-        }
-        if !(terminal_seen || chat && framer.done_seen()) {
-            if !pending.is_empty() {
-                let line = String::from_utf8_lossy(&pending);
-                if let Some(event) = framer.push_line(line.trim_end_matches('\r')) {
-                    terminal_seen = self.publish(&event.event, &event.data, &mut accumulator, state, turn_id, tx);
+            };
+            for part in chunk.split_inclusive(|byte| *byte == b'\n') {
+                stream_bytes += part.len();
+                event_bytes += part.len();
+                if stream_bytes > MAX_STREAM_BYTES {
+                    break 'stream Some("The provider stream exceeded the response limit (32 MiB).");
                 }
+                if event_bytes > MAX_EVENT_BYTES {
+                    break 'stream Some("The provider stream exceeded the SSE event limit (1 MiB).");
+                }
+                pending.extend_from_slice(part);
+                if part.last() != Some(&b'\n') {
+                    continue;
+                }
+                let line = String::from_utf8_lossy(&pending);
+                let line = line.trim_end_matches(['\r', '\n']);
+                if let Some(event) = framer.push_line(line) {
+                    match self.publish(&event.event, &event.data, &mut accumulator, state, turn_id, tx) {
+                        Ok(terminal) => terminal_seen = terminal,
+                        Err(reason) => break 'stream Some(reason),
+                    }
+                }
+                if terminal_seen || (chat && framer.done_seen()) {
+                    break 'stream None;
+                }
+                if line.is_empty() {
+                    event_bytes = 0;
+                }
+                pending.clear();
             }
-            if let Some(event) = framer.finish() {
-                terminal_seen = self.publish(&event.event, &event.data, &mut accumulator, state, turn_id, tx);
+        };
+        if !(limit_reason.is_some() || terminal_seen || chat && framer.done_seen()) {
+            let last = if pending.is_empty() {
+                None
+            } else {
+                let line = String::from_utf8_lossy(&pending);
+                framer.push_line(line.trim_end_matches('\r'))
+            };
+            if let Some(event) = last.or_else(|| framer.finish()) {
+                match self.publish(&event.event, &event.data, &mut accumulator, state, turn_id, tx) {
+                    Ok(terminal) => terminal_seen = terminal,
+                    Err(reason) => limit_reason = Some(reason),
+                }
             }
         }
         let missing_terminal = !(terminal_seen || (chat && (framer.done_seen() || accumulator.chat_finish_seen())));
         let mut turn = accumulator.finish();
-        if missing_terminal {
+        if let Some(reason) = limit_reason {
+            turn.final_event = Some("stream_limit_exceeded".into());
+            turn.incomplete_reason = Some(reason.into());
+        } else if missing_terminal {
             turn.incomplete_reason
                 .get_or_insert_with(|| "The stream ended before the provider reported completion.".to_owned());
         }
@@ -307,18 +334,18 @@ impl Shared {
         state: &mut StreamState,
         turn_id: &str,
         tx: &tokio::sync::mpsc::UnboundedSender<ThreadEvent>,
-    ) -> bool {
-        let delta: Option<Delta> = accumulator.feed(event.as_deref(), data);
+    ) -> Result<bool, &'static str> {
+        let delta: Option<Delta> = accumulator.feed_bounded(event.as_deref(), data)?;
         if let Some(delta) = delta {
             for produced in events_for_payload(state, turn_id, &delta) {
                 let _ = tx.send(produced);
             }
         }
-        self.endpoint.protocol == Protocol::Responses
+        Ok(self.endpoint.protocol == Protocol::Responses
             && matches!(
                 accumulator.final_event(),
                 Some("response.completed" | "response.incomplete" | "response.failed")
-            )
+            ))
     }
 }
 

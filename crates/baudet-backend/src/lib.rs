@@ -60,7 +60,9 @@ impl TurnHandle {
 
     // After the terminal event, this exposes metadata not carried by display events.
     pub fn take_result(&mut self) -> Option<baudet_core::Turn> {
-        self.result.as_ref()?.lock().unwrap().take()
+        // The lock protects only an Option<Turn>. Taking it cannot expose a
+        // partially mutated turn, so preserve any result even if the lock is poisoned.
+        self.result.as_ref()?.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
     }
 
     pub fn events(&mut self) -> &mut mpsc::UnboundedReceiver<ThreadEvent> {
@@ -91,4 +93,27 @@ pub trait Backend: Send + Sync {
     }
 
     fn resolve_approval(&self, _item_id: &str, _decision: baudet_core::ApprovalDecision) {}
+}
+
+#[cfg(test)]
+mod result_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn given_a_poisoned_result_lock_when_a_complete_turn_is_taken_then_it_is_returned_once() {
+        let result = Arc::new(Mutex::new(Some(baudet_core::Turn::text("answer"))));
+        let poisoned = Arc::clone(&result);
+        assert!(std::thread::spawn(move || {
+            let _guard = poisoned.lock().unwrap();
+            panic!("test poisons the result slot");
+        })
+        .join()
+        .is_err());
+        let (_, events) = mpsc::unbounded_channel();
+        let mut handle = TurnHandle::new("turn", events, |_| {}, || {}).with_result(result);
+
+        assert_eq!(handle.take_result().unwrap().text, "answer");
+        assert!(handle.take_result().is_none());
+    }
 }
