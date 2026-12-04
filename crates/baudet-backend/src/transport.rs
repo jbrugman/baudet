@@ -272,7 +272,7 @@ impl Shared {
                 }
             }
         }
-        if !terminal_seen && !(chat && framer.done_seen()) {
+        if !(terminal_seen || chat && framer.done_seen()) {
             if !pending.is_empty() {
                 let line = String::from_utf8_lossy(&pending);
                 if let Some(event) = framer.push_line(line.trim_end_matches('\r')) {
