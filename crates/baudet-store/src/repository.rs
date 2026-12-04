@@ -88,19 +88,15 @@ impl Repository {
     ) -> std::io::Result<()> {
         let rollout = Rollout::open(root, &session.session_id)?;
         let path = rollout.path().join("history.jsonl");
-        let temp = path.with_extension("jsonl.tmp");
-        {
+        crate::private_file::replace(&path, |file| {
             use std::io::Write;
-            let mut file = std::fs::File::create(&temp)?;
             for msg in &messages {
-                let line =
-                    serde_json::to_string(&crate::records::Record::Msg(msg.clone())).map_err(std::io::Error::other)?;
-                file.write_all(line.as_bytes())?;
+                serde_json::to_writer(&mut *file, &crate::records::Record::Msg(msg.clone()))
+                    .map_err(std::io::Error::other)?;
                 file.write_all(b"\n")?;
             }
-            file.flush()?;
-        }
-        std::fs::rename(&temp, &path)?;
+            Ok(())
+        })?;
         session.messages = messages;
         session.persisted_messages = session.messages.len();
         Ok(())

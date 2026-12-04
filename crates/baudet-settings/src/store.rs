@@ -82,23 +82,8 @@ impl SettingsFile {
         let body = serde_json::to_string_pretty(settings)
             .map_err(|e| WriteError::Io { path: self.path.clone(), detail: e.to_string() })?
             + "\n";
-        let temp = sibling_temp(&self.path);
-        let result = (|| -> Result<(), std::io::Error> {
-            let mut file = std::fs::File::create(&temp)?;
-            permissions::restrict(&mut file)?;
-            file.write_all(body.as_bytes())?;
-            file.sync_all()?;
-            drop(file);
-            std::fs::rename(&temp, &self.path)?;
-            Ok(())
-        })();
-        match result {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                let _ = std::fs::remove_file(&temp);
-                Err(WriteError::Io { path: self.path.clone(), detail: error.to_string() })
-            }
-        }
+        baudet_store::private_file::replace(&self.path, |file| file.write_all(body.as_bytes()))
+            .map_err(|error| WriteError::Io { path: self.path.clone(), detail: error.to_string() })
     }
 
     fn refusal_reason(&self) -> Option<String> {
@@ -115,32 +100,6 @@ pub enum WriteError {
     Io { path: PathBuf, detail: String },
     #[error("refusing to overwrite {path}, which is not readable as settings: {reason}")]
     WouldDiscard { path: PathBuf, reason: String },
-}
-
-fn sibling_temp(path: &Path) -> PathBuf {
-    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "settings".into());
-    path.with_file_name(format!("{name}.tmp"))
-}
-
-#[cfg(unix)]
-mod permissions {
-    use std::fs::File;
-    use std::io;
-    use std::os::unix::fs::PermissionsExt;
-
-    pub fn restrict(file: &mut File) -> io::Result<()> {
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))
-    }
-}
-
-#[cfg(not(unix))]
-mod permissions {
-    use std::fs::File;
-    use std::io;
-
-    pub fn restrict(_file: &mut File) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -263,7 +222,27 @@ mod tests {
     }
 
     #[test]
-    fn the_temp_name_stays_in_the_same_folder() {
-        assert_eq!(sibling_temp(Path::new("/a/b/settings.json")), PathBuf::from("/a/b/settings.json.tmp"));
+    fn given_concurrent_settings_saves_when_both_finish_then_the_file_contains_one_complete_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = SettingsFile::at(dir.path().join("settings.json"));
+        let start = std::sync::Barrier::new(2);
+        let first = Settings { model: Some("first".repeat(8192)), ..Settings::default() };
+        let second = Settings { model: Some("second".repeat(8192)), ..Settings::default() };
+        std::thread::scope(|scope| {
+            let one = scope.spawn(|| {
+                start.wait();
+                file.write(&first)
+            });
+            let two = scope.spawn(|| {
+                start.wait();
+                file.write(&second)
+            });
+            one.join().unwrap().unwrap();
+            two.join().unwrap().unwrap();
+        });
+
+        let actual = file.read();
+        assert!(actual == ReadOutcome::Loaded(first) || actual == ReadOutcome::Loaded(second));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }
