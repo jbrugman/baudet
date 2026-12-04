@@ -341,6 +341,10 @@ fn execute_network(command: &str, arguments: &[String], writes: GitWrites, ctx: 
         let identity = same_file::Handle::from_path(&root)?;
         validate_branch(branch)?;
         let push = command == "push";
+        // An interrupted pull can have moved .git/config into its backup directory.
+        if !push {
+            crate::windows_workspace::Workspace::recover_pending(&root)?;
+        }
         let destination = git_network_destination(&root, remote, push)?;
         let ssh_config =
             (destination.url.scheme() == "ssh").then(|| resolve_ssh_config(&destination, &root)).transpose()?;
@@ -357,7 +361,7 @@ fn execute_network(command: &str, arguments: &[String], writes: GitWrites, ctx: 
         let (push_copy, pull_workspace) = if push {
             (Some(crate::windows_workspace::stage_git_directory(&root)?), None)
         } else {
-            (None, Some(crate::windows_workspace::Workspace::stage(&root)?))
+            (None, Some(crate::windows_workspace::Workspace::stage_for_write(&root, &std::env::temp_dir())?))
         };
         let staging_path = push_copy
             .as_ref()

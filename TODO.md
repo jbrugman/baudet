@@ -44,7 +44,7 @@ Source is [Harness Engineering, §16](https://arxiv.org/pdf/2609.00006#page=67).
       **Prompt:** Cover settings, transcript compaction, and other storage writes that use predictable temporary names. Create unique temporary files with private permissions in the destination directory and preserve atomic replacement. Verify concurrent saves and error handling.
 -  Open the window immediately when the protocol is missing or the server is unreachable.
       Let **Scan endpoint** start discovery.
--  Mark interrupted streams as incomplete and prevent the tool loop from acting on an incomplete turn.
+-  **Done.** Mark streams that end without a provider completion signal as incomplete and suppress tool calls from the interrupted turn.
 -  Finish the turn with an error when a parallel tool fails.
       Enforce thread safety for shared callbacks through Rust's type system.
 -  Require an explicit scheme for plain HTTP endpoints.

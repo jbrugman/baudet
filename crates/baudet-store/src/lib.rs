@@ -41,6 +41,11 @@ pub fn data_dir() -> std::path::PathBuf {
     if let Some(path) = std::env::var_os("BAUDET_HOME") {
         return std::path::PathBuf::from(path);
     }
+    default_data_dir()
+}
+
+/// The platform data directory, independent of Baudet's explicit home override.
+pub fn default_data_dir() -> std::path::PathBuf {
     let home = std::env::var("HOME").map(std::path::PathBuf::from).unwrap_or_default();
     if cfg!(target_os = "macos") {
         return home.join("Library").join("Application Support").join("Baudet");

@@ -87,6 +87,44 @@ To share settings, projects and chats, both ACP and the desktop app must use the
 Grant **Execute** to enable sandboxed shell commands in ACP. Each command requires one-time approval. The ACP integration ignores MCP servers supplied by IntelliJ.
 See [JetBrains’ custom agent setup](https://www.jetbrains.com/help/ai-assistant/acp.html#add-a-custom-agent) for configuration details.
 
+## Reach Baudet from other agents with A2A
+
+Baudet speaks the Agent Client Protocol. It does not implement the [Agent2Agent (A2A) protocol](https://a2a-protocol.org/latest/), and it never opens a listening port.
+An editor starts Baudet and owns that connection.
+
+The A2A project’s own server, [a2a-serve](https://github.com/a2aproject/a2a-serve), serves any ACP agent as an A2A agent.
+That is how another agent, a messenger, or your phone can reach Baudet without Baudet gaining network code:
+
+```bash
+brew tap a2aproject/a2a-cli https://github.com/a2aproject/a2a-cli
+brew install a2aproject/a2a-cli/a2a-serve
+a2a-serve start acp --command '/Applications/Baudet.app/Contents/MacOS/baudet-ui --acp'
+a2a send -a "$(a2a-serve status --url=local)" 'What does this project do?'
+```
+
+Three things about that setup:
+
+- a2a-serve is pre-1.0. Its commands, flags, and configuration keys change between releases.
+- It supports Linux and macOS with Docker, and publishes no Windows binaries.
+  Without Docker on macOS it runs the agent on the host with no isolation.
+- Approvals move out of Baudet. a2a-serve has its own approval flow for tool calls and its own sandbox.
+  Those approvals do not replace Baudet’s dialogs: the project’s **Read**, **Write**, and **Execute** rights and the selected **Tool mode** still decide what Baudet will do at all.
+
+Anyone who can reach the served agent can use your configured model and every project access you granted.
+Serve a project only to callers you trust, and give an exposed agent its own data directory with `--home`.
+See [a2a-serve’s security notes](https://github.com/a2aproject/a2a-serve/blob/main/docs/advanced/security.md) before you expose one.
+
+Baudet has no built-in way to call an A2A agent in return. If you want that, install the official [`a2a` command-line client](https://github.com/a2aproject/a2a-cli) and its skill under `.agents/skills/` or `.claude/skills/`, then enable **Project instructions and skills**.
+The model then reaches A2A agents through the shell, under the project’s **Execute** permission and Baudet’s shell approval rules.
+A reply from an external agent is untrusted text. Treat it the way you treat a fetched web page.
+
+**This is heavy for a local model.** An A2A exchange is not one tool call.
+The model reads a verbose Agent Card, keeps task and context identifiers straight across turns, answers `INPUT_REQUIRED` interruptions,
+and merges streamed updates into a single reply. Every one of those takes tokens from the context window that is already the scarce resource here,
+and every one adds another way for an answer to stop before it is finished.
+That is why Baudet leaves this to the shell and the skills folder instead of adding it to the built-in tool surface.
+Keep the external agent to one clear subtask, ask for a short answer, and expect a small local model to lose the thread on a long delegation.
+
 ## Current state
 
 **What works**

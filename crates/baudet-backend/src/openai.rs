@@ -162,6 +162,7 @@ pub struct TurnAccumulator {
     calls: Vec<FunctionCall>,
     response_arguments: std::collections::HashMap<String, ResponseArguments>,
     chat_calls: std::collections::BTreeMap<u64, FunctionCall>,
+    chat_finish_seen: bool,
     events: Vec<(String, u32)>,
     samples: Vec<(String, String)>,
     response_id: Option<String>,
@@ -233,6 +234,10 @@ impl TurnAccumulator {
         self.event_count
     }
 
+    pub(crate) fn chat_finish_seen(&self) -> bool {
+        self.chat_finish_seen
+    }
+
     pub fn final_event(&self) -> Option<&str> {
         self.final_event.as_deref()
     }
@@ -277,6 +282,7 @@ impl TurnAccumulator {
                 }
             }
             if let Some(reason) = choice.and_then(|choice| string_field(choice, "finish_reason")) {
+                self.chat_finish_seen = true;
                 if reason == "stop" {
                     self.final_event = Some("response.completed".into());
                 }

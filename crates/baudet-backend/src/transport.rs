@@ -244,9 +244,10 @@ impl Shared {
         let mut accumulator = TurnAccumulator::new();
         let mut framer = Framer::new();
         let mut pending: Vec<u8> = Vec::new();
+        let chat = self.endpoint.protocol == Protocol::ChatCompletions;
         let mut terminal_seen = false;
 
-        loop {
+        'stream: loop {
             match response.chunk().await {
                 Ok(None) => break,
                 Ok(Some(chunk)) => {
@@ -256,32 +257,43 @@ impl Shared {
                         let line = String::from_utf8_lossy(&line);
                         let line = line.trim_end_matches(['\r', '\n']);
                         if let Some(event) = framer.push_line(line) {
-                            terminal_seen |=
+                            terminal_seen =
                                 self.publish(&event.event, &event.data, &mut accumulator, state, turn_id, tx);
-                            if terminal_seen {
-                                break;
-                            }
                         }
-                    }
-                    if terminal_seen {
-                        break;
+                        if terminal_seen || (chat && framer.done_seen()) {
+                            break 'stream;
+                        }
                     }
                 }
                 Err(error) => {
-                    if terminal_seen {
-                        break;
-                    }
                     return Err(BackendError::Core(CoreError::Incomplete {
                         detail: redact(&error.to_string(), &self.endpoint.credential),
                     }));
                 }
             }
         }
-        if let Some(event) = framer.finish() {
-            self.publish(&event.event, &event.data, &mut accumulator, state, turn_id, tx);
+        if !(terminal_seen || chat && framer.done_seen()) {
+            if !pending.is_empty() {
+                let line = String::from_utf8_lossy(&pending);
+                if let Some(event) = framer.push_line(line.trim_end_matches('\r')) {
+                    terminal_seen = self.publish(&event.event, &event.data, &mut accumulator, state, turn_id, tx);
+                }
+            }
+            if let Some(event) = framer.finish() {
+                terminal_seen = self.publish(&event.event, &event.data, &mut accumulator, state, turn_id, tx);
+            }
         }
-        let turn = accumulator.finish();
-        for closing in state.close_open_rows(turn_id, ItemStatus::Completed) {
+        let missing_terminal = !(terminal_seen || (chat && (framer.done_seen() || accumulator.chat_finish_seen())));
+        let mut turn = accumulator.finish();
+        if missing_terminal {
+            turn.incomplete_reason
+                .get_or_insert_with(|| "The stream ended before the provider reported completion.".to_owned());
+        }
+        let status = match turn.incomplete_reason {
+            Some(_) => ItemStatus::Interrupted,
+            None => ItemStatus::Completed,
+        };
+        for closing in state.close_open_rows(turn_id, status) {
             let _ = tx.send(closing);
         }
         Ok(turn)
@@ -296,16 +308,17 @@ impl Shared {
         turn_id: &str,
         tx: &tokio::sync::mpsc::UnboundedSender<ThreadEvent>,
     ) -> bool {
-        let terminal = event.as_deref() == Some("response.completed")
-            || event.as_deref() == Some("response.incomplete")
-            || event.as_deref() == Some("response.failed");
         let delta: Option<Delta> = accumulator.feed(event.as_deref(), data);
         if let Some(delta) = delta {
             for produced in events_for_payload(state, turn_id, &delta) {
                 let _ = tx.send(produced);
             }
         }
-        terminal
+        self.endpoint.protocol == Protocol::Responses
+            && matches!(
+                accumulator.final_event(),
+                Some("response.completed" | "response.incomplete" | "response.failed")
+            )
     }
 }
 

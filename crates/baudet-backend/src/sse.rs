@@ -49,6 +49,7 @@ pub struct Framer {
     event: Option<String>,
     data: String,
     have_data: bool,
+    done_seen: bool,
 }
 
 impl Framer {
@@ -81,7 +82,12 @@ impl Framer {
         self.have_data
     }
 
+    pub(crate) fn done_seen(&self) -> bool {
+        self.done_seen
+    }
+
     fn take_event(&mut self) -> Option<SseEvent> {
+        self.done_seen |= self.have_data && self.data == "[DONE]";
         let event = if self.have_data && !self.data.is_empty() && self.data != "[DONE]" {
             Some(SseEvent { event: self.event.take(), data: std::mem::take(&mut self.data) })
         } else {
