@@ -257,7 +257,11 @@ pub(crate) fn run_project(
 ) -> io::Result<ProcessOutcome> {
     let profile = Profile::unique()?;
     let folder = profile.folder()?;
-    let workspace = crate::windows_workspace::Workspace::stage_in(root, &folder)?;
+    let workspace = if writable {
+        crate::windows_workspace::Workspace::stage_for_write(root, &folder)?
+    } else {
+        crate::windows_workspace::Workspace::stage_in(root, &folder)?
+    };
     profile.grant_workspace(workspace.path(), writable)?;
     if command_line.contains('\0') {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "a Windows command must not contain NUL"));

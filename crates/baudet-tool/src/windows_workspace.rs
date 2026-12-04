@@ -7,6 +7,9 @@ use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
+mod recovery;
+use recovery::{Backup, FileId, Journal, Recovery};
+
 const MAX_ENTRIES: usize = 40_000;
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_DEPTH: usize = 128;
@@ -31,9 +34,27 @@ impl Workspace {
         Self::stage_in(root, &std::env::temp_dir())
     }
 
+    pub(crate) fn recover_pending(root: &Path) -> io::Result<()> {
+        let root = root.canonicalize()?;
+        let original = Dir::open_ambient_dir(&root, ambient_authority())?;
+        Recovery::lock(&root, &original)?.recover(&root, &original)
+    }
+
+    pub(crate) fn stage_for_write(root: &Path, parent: &Path) -> io::Result<Self> {
+        let root = root.canonicalize()?;
+        let original = Dir::open_ambient_dir(&root, ambient_authority())?;
+        let recovery = Recovery::lock(&root, &original)?;
+        recovery.recover(&root, &original)?;
+        Self::stage_from(root, original, parent)
+    }
+
     pub(crate) fn stage_in(root: &Path, parent: &Path) -> io::Result<Self> {
         let root = root.canonicalize()?;
         let original = Dir::open_ambient_dir(&root, ambient_authority())?;
+        Self::stage_from(root, original, parent)
+    }
+
+    fn stage_from(root: PathBuf, original: Dir, parent: &Path) -> io::Result<Self> {
         let baseline = snapshot(&original)?;
         let copy = tempfile::Builder::new().prefix("baudet-project-").tempdir_in(parent)?;
         let destination = Dir::open_ambient_dir(copy.path(), ambient_authority())?;
@@ -76,16 +97,60 @@ impl Workspace {
     /// Stage every replacement before changing the project. Keep removed files
     /// available until all project operations succeed.
     pub fn commit(&self) -> io::Result<()> {
+        let recovery = Recovery::lock(&self.root, &self.original)?;
+        self.commit_with(&recovery, || {})
+    }
+
+    fn commit_with(&self, recovery: &Recovery, after_backup: impl FnOnce()) -> io::Result<()> {
+        recovery.recover(&self.root, &self.original)?;
         let changes = self.changes()?;
         if changes.is_empty() {
             return Ok(());
         }
         let scratch_path =
             Path::new(self.copy.path().file_name().ok_or_else(|| io::Error::other("missing workspace name"))?);
-        self.original.create_dir(scratch_path)?;
+        let mut builder = cap_std::fs::DirBuilder::new();
+        builder.recursive(false);
+        #[cfg(unix)]
+        {
+            use cap_std::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        self.original.create_dir_with(scratch_path, &builder)?;
         let scratch = self.original.open_dir(scratch_path)?;
+        let mut recovery_record = None;
         let mut undo = Vec::new();
         let result = (|| {
+            let mut journal = Journal {
+                root: self.root.clone(),
+                root_id: FileId::of(&self.original.try_clone()?.into_std_file())?,
+                scratch: scratch_path.to_owned(),
+                scratch_id: FileId::of(&scratch.try_clone()?.into_std_file())?,
+                directories: Vec::new(),
+                backups: Vec::new(),
+            };
+            for (index, (path, replacement)) in changes.iter().enumerate() {
+                match self.baseline.get(path) {
+                    Some(Entry::File { .. }) => journal.backups.push(Backup {
+                        path: path.clone(),
+                        index,
+                        id: FileId::of(&self.original.open(path)?.into_std())?,
+                    }),
+                    Some(Entry::Directory)
+                        if replacement.is_none() || matches!(replacement, Some(Entry::File { .. })) =>
+                    {
+                        journal.directories.push(path.clone());
+                    }
+                    _ => {}
+                }
+            }
+            #[cfg(unix)]
+            {
+                scratch.open(".")?.sync_all()?;
+                self.original.open(".")?.sync_all()?;
+            }
+            recovery_record = Some((recovery.record(&journal)?, journal));
+
             #[cfg(not(windows))]
             for (index, (_, entry)) in changes.iter().enumerate() {
                 if let Some(Entry::File { bytes, mode }) = entry {
@@ -95,25 +160,6 @@ impl Workspace {
                     set_file_mode(&file, *mode)?;
                     file.sync_all()?;
                 }
-            }
-
-            // Persist the recovery mapping before moving any original file.
-            // The in-memory undo list still handles ordinary operation errors.
-            let backups = changes
-                .iter()
-                .enumerate()
-                .filter(|(_, (path, _))| matches!(self.baseline.get(path.as_path()), Some(Entry::File { .. })))
-                .map(|(index, (path, _))| (format!("old-{index}"), path))
-                .collect::<BTreeMap<_, _>>();
-            let mut manifest = scratch.open_with("backups.json", OpenOptions::new().write(true).create_new(true))?;
-            serde_json::to_writer(&mut manifest, &backups)?;
-            manifest.sync_all()?;
-            drop(manifest);
-            #[cfg(unix)]
-            {
-                // Directory capabilities may use O_PATH, which fsync rejects.
-                scratch.open(".")?.sync_all()?;
-                self.original.open(".")?.sync_all()?;
             }
 
             // Remove children before parents. Preserve the original file itself,
@@ -151,6 +197,8 @@ impl Workspace {
                     _ => {}
                 }
             }
+
+            after_backup();
 
             // Create parents before children. The destination must remain absent
             // so an independent concurrent creation is never overwritten.
@@ -211,11 +259,25 @@ impl Workspace {
                 )));
             }
             drop(scratch);
-            let _ = self.original.remove_dir_all(scratch_path);
+            let cleanup = if let Some((path, journal)) = recovery_record {
+                recovery.finish(&path, &self.original, &journal)
+            } else {
+                self.original.remove_dir_all(scratch_path)
+            };
+            if let Err(cleanup_error) = cleanup {
+                return Err(io::Error::new(
+                    error.kind(),
+                    format!(
+                        "project writeback failed: {error}; cleanup failed: {cleanup_error}; recovery directory: {}",
+                        self.root.join(scratch_path).display()
+                    ),
+                ));
+            }
             return Err(error);
         }
         drop(scratch);
-        self.original.remove_dir_all(scratch_path)
+        let (path, journal) = recovery_record.expect("successful writeback has a recovery journal");
+        recovery.finish(&path, &self.original, &journal)
     }
 }
 
@@ -517,5 +579,129 @@ mod tests {
         assert!(workspace.commit().is_err());
         assert_eq!(fs::read(project.path().join("a")).unwrap(), b"outside");
         assert_eq!(fs::read_dir(project.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn given_a_writeback_conflict_and_failed_cleanup_when_commit_returns_then_it_reports_both_errors() {
+        let fixture = tempfile::tempdir().unwrap();
+        let project = fixture.path().join("project");
+        fs::create_dir(&project).unwrap();
+        fs::write(project.join("a"), b"original").unwrap();
+        let workspace = Workspace::stage(&project).unwrap();
+        fs::write(workspace.path().join("a"), b"replacement").unwrap();
+        fs::create_dir(workspace.path().join("0-dir")).unwrap();
+        let recovery = Recovery::lock_in(&workspace.root, &workspace.original, fixture.path()).unwrap();
+
+        let error = workspace
+            .commit_with(&recovery, || {
+                fs::create_dir(project.join("0-dir")).unwrap();
+                let journal = fs::read_dir(fixture.path().join("writeback-recovery"))
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path())
+                    .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+                    .unwrap();
+                fs::create_dir(journal.with_extension("done")).unwrap();
+            })
+            .unwrap_err();
+
+        let backup = workspace.root.join(workspace.path().file_name().unwrap());
+        let message = error.to_string();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert!(message.contains("project writeback failed:"), "{message}");
+        assert!(message.contains("cleanup failed:"), "{message}");
+        assert!(message.contains(backup.to_str().unwrap()), "{message}");
+        assert_eq!(fs::read(backup.join("old-1")).unwrap(), b"original");
+        assert_eq!(fs::read(project.join("a")).unwrap(), b"original");
+    }
+}
+
+#[cfg(test)]
+mod crash_tests {
+    use super::*;
+    use std::fs;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    const CHILD_CASE: &str = "windows_workspace::crash_tests::writeback_child";
+
+    #[test]
+    fn writeback_child() {
+        let Some(fixture) = std::env::var_os("BAUDET_WRITEBACK_CRASH_FIXTURE") else {
+            return;
+        };
+        let fixture = PathBuf::from(fixture);
+        let workspace = Workspace::stage(&fixture.join("project")).unwrap();
+        for path in ["a.txt", "b.txt"] {
+            fs::write(workspace.path().join(path), b"replacement").unwrap();
+        }
+        let recovery = Recovery::lock_in(&workspace.root, &workspace.original, &fixture).unwrap();
+        workspace
+            .commit_with(&recovery, || {
+                fs::write(fixture.join("ready"), b"").unwrap();
+                loop {
+                    std::thread::park();
+                }
+            })
+            .unwrap();
+    }
+
+    fn interrupt_writeback(fixture: &Path) -> PathBuf {
+        let project = fixture.join("project");
+        fs::create_dir(&project).unwrap();
+        fs::write(project.join("a.txt"), b"original A").unwrap();
+        fs::write(project.join("b.txt"), b"original B").unwrap();
+
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", CHILD_CASE])
+            .env("BAUDET_WRITEBACK_CRASH_FIXTURE", fixture)
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        while !fixture.join("ready").exists() {
+            if child.try_wait().unwrap().is_some() {
+                panic!("writeback child exited before moving the original files");
+            }
+            if start.elapsed() >= Duration::from_secs(10) {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("writeback child did not reach the interruption point");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(!project.join("a.txt").exists());
+        assert!(!project.join("b.txt").exists());
+        project.canonicalize().unwrap()
+    }
+
+    #[test]
+    fn given_a_process_killed_after_backups_are_moved_when_writeback_reopens_then_originals_are_restored() {
+        let fixture = tempfile::tempdir().unwrap();
+        let project = interrupt_writeback(fixture.path());
+        let root = Dir::open_ambient_dir(&project, ambient_authority()).unwrap();
+
+        Recovery::lock_in(&project, &root, fixture.path()).unwrap().recover(&project, &root).unwrap();
+
+        assert_eq!(fs::read(project.join("a.txt")).unwrap(), b"original A");
+        assert_eq!(fs::read(project.join("b.txt")).unwrap(), b"original B");
+        assert_eq!(fs::read_dir(&project).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn given_an_independent_edit_after_a_kill_when_writeback_reopens_then_it_is_preserved_and_reported() {
+        let fixture = tempfile::tempdir().unwrap();
+        let project = interrupt_writeback(fixture.path());
+        let root = Dir::open_ambient_dir(&project, ambient_authority()).unwrap();
+        fs::write(project.join("a.txt"), b"independent edit").unwrap();
+
+        let recovery = Recovery::lock_in(&project, &root, fixture.path()).unwrap();
+        for _ in 0..2 {
+            let error = recovery.recover(&project, &root).unwrap_err();
+            assert!(error.to_string().contains("a.txt"));
+            assert_eq!(fs::read(project.join("a.txt")).unwrap(), b"independent edit");
+            assert_eq!(fs::read(project.join("b.txt")).unwrap(), b"original B");
+        }
     }
 }

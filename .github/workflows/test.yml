@@ -74,4 +74,4 @@ jobs:
       - name: Windows AppContainer process
         run: cargo test --locked -p baudet-tool --test windows_appcontainer
       - name: Windows workspace snapshot
-        run: cargo test --locked -p baudet-tool --lib windows_workspace::tests
+        run: "cargo test --locked -p baudet-tool --lib windows_workspace::"
