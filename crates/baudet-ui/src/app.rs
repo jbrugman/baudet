@@ -1183,6 +1183,12 @@ impl TranscriptApp {
 
         self.thinking_dock(ui);
         let input_height = ui.available_height().max(1.0);
+        // The shortcut hint can wrap in a narrow composer. Give its rows
+        // priority over the frame and text field padding.
+        let hint_height = 2.0 * ui.text_style_height(&egui::TextStyle::Body);
+        let vertical_padding = ((input_height - hint_height) * 0.5).clamp(0.0, 7.0) as i8;
+        let editor_margin = vertical_padding.min(2);
+        let inset = vertical_padding - editor_margin;
         let composer_id = ui.make_persistent_id(COMPOSER_FIELD);
         let send_requested = (can_start || can_steer)
             && ui.memory(|memory| memory.has_focus(composer_id))
@@ -1193,7 +1199,6 @@ impl TranscriptApp {
             .min_scrolled_height(0.0)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let inset = 5;
                 egui::Frame::NONE
                     .inner_margin(egui::Margin::symmetric(0, inset))
                     .show(ui, |ui| {
@@ -1202,6 +1207,7 @@ impl TranscriptApp {
                             egui::TextEdit::multiline(&mut self.input)
                                 .id(composer_id)
                                 .hint_text(Texts::get(Key::ComposerPlaceholder))
+                                .margin(egui::Margin::symmetric(4, editor_margin))
                                 .desired_rows(1)
                                 .min_size(egui::vec2(0.0, (input_height - 2.0 * f32::from(inset)).max(0.0)))
                                 .lock_focus(false)

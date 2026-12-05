@@ -89,6 +89,41 @@ fn het_palet_geeft_de_knoppen_het_veld_dat_de_tekenaar_haalt() {
 }
 
 #[test]
+fn chatknoppen_staan_op_volgorde_boven_het_invoerveld() {
+    let ctx = egui::Context::default();
+    baudet_ui::palette::install(&ctx);
+    let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
+    let mut narrow = input();
+    narrow.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(650.0, 360.0)));
+    ctx.run_ui(narrow.clone(), |ui| app.paint(ui)).drop_without_applying_deltas();
+    let out = ctx.run_ui(narrow, |ui| app.paint(ui));
+    let composer = egui::containers::PanelState::load(&ctx, egui::Id::new("composer")).unwrap().outer_rect;
+    let visible_text = |label| {
+        out.shapes
+            .iter()
+            .find_map(|shape| {
+                let egui::Shape::Text(text) = &shape.shape else { return None };
+                let rect = egui::Rect::from_min_size(text.pos, text.galley.size());
+                (text.galley.text() == label && composer.contains_rect(rect) && shape.clip_rect.contains_rect(rect))
+                    .then_some(rect)
+            })
+            .unwrap_or_else(|| panic!("{label} is niet volledig zichtbaar in {composer:?}"))
+    };
+    use baudet_i18n::{Key, Texts};
+    let buttons = [Key::SendButton, Key::CompactButton, Key::StopButton].map(|key| visible_text(Texts::get(key)));
+    let input = visible_text("Ask something…  (Ctrl+Enter sends)");
+    for button in buttons {
+        assert!(button.bottom() <= input.top(), "{button:?} hoort boven het invoerveld");
+    }
+    let [send, compact, stop] = buttons;
+    assert!(compact.top() >= send.bottom() || compact.left() >= send.right());
+    assert!(stop.left() > send.right().max(compact.right()));
+    assert!((stop.top() - send.top()).abs() < 2.0);
+    assert!(composer.right() - stop.right() < 30.0);
+    out.drop_without_applying_deltas();
+}
+
+#[test]
 fn de_koplijn_blijft_buiten_de_tekst_van_hidden_files() {
     let ctx = egui::Context::default();
     baudet_ui::palette::install(&ctx);
