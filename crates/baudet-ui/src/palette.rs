@@ -1,6 +1,6 @@
 #![allow(dead_code, reason = "measured values whose consumers arrive with a later phase")]
 
-use egui::{Color32, Context, CornerRadius, Stroke, Visuals};
+use egui::{Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals};
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
     Color32::from_rgb(r, g, b)
@@ -62,6 +62,7 @@ pub(crate) const ACTION_SPACING: egui::Vec2 = egui::vec2(16.0, 10.0);
 pub const EDGE_GRAB: f32 = 14.0;
 
 pub fn install(ctx: &Context) {
+    install_system_fonts(ctx);
     let mut v = Visuals::dark();
     v.panel_fill = PANEL;
     v.window_fill = PANEL;
@@ -104,6 +105,83 @@ pub fn install(ctx: &Context) {
     });
 
     ctx.all_styles_mut(|style| style.interaction.resize_grab_radius_side = EDGE_GRAB);
+}
+
+/// Faces worth their bytes when Ubuntu Light or Hack cannot draw a glyph,
+/// best value first: symbols first (the common gap), then CJK per script.
+/// A family the machine does not have is skipped, and the budget keeps a
+/// font-rich system from loading all of it into the app.
+const SYSTEM_FALLBACKS: &[&str] = &[
+    "Apple Symbols",
+    "Segoe UI Symbol",
+    "DejaVu Sans",
+    "Hiragino Sans GB",
+    "Heiti SC",
+    "Noto Sans CJK SC",
+    "Microsoft YaHei",
+    "Apple SD Gothic Neo",
+];
+
+/// Bytes of system font data the app keeps in memory for that fallback.
+const FALLBACK_BUDGET: u64 = 64 * 1024 * 1024;
+
+/// Names under which a system face is registered.
+const SYSTEM_PREFIX: &str = "system:";
+
+/// Append one face to a fallback chain, unless it is already there. The key
+/// is also the name in `FontDefinitions::font_data`, so a chain entry and the
+/// data behind it cannot drift apart.
+fn push_system(key: &str, chain: &mut Vec<String>) {
+    if !chain.iter().any(|entry| entry == key) {
+        chain.push(key.to_owned());
+    }
+}
+
+/// The bytes behind a system face, or `None` for a source we cannot read.
+fn source_bytes(source: &fontdb::Source) -> Option<Vec<u8>> {
+    match source {
+        fontdb::Source::Binary(data) => Some(data.as_ref().as_ref().to_vec()),
+        fontdb::Source::File(path) => std::fs::read(path).ok(),
+        fontdb::Source::SharedFile(path, _) => std::fs::read(path).ok(),
+    }
+}
+
+/// Put a few faces of the machine behind the built-in egui families, so a
+/// character Ubuntu Light or Hack does not carry (Cyrillic, CJK, symbols)
+/// falls on a real glyph instead of on epaint's empty box `◻`. The built-in
+/// fonts stay primary: only what they lack moves on to the system faces.
+pub fn install_system_fonts(ctx: &Context) {
+    let mut definitions = FontDefinitions::default();
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    let mut used = 0_u64;
+    for wanted in SYSTEM_FALLBACKS {
+        if used >= FALLBACK_BUDGET {
+            break;
+        }
+        let Some(face) = db.faces().find(|face| {
+            face.style == fontdb::Style::Normal && face.families.first().is_some_and(|(family, _)| family == wanted)
+        }) else {
+            // The machine simply does not carry this family.
+            continue;
+        };
+        let Some(bytes) = source_bytes(&face.source) else {
+            continue;
+        };
+        if used + bytes.len() as u64 > FALLBACK_BUDGET {
+            continue;
+        }
+        used += bytes.len() as u64;
+        // One face per wanted family: the key carries the family, so it can
+        // never collide with a built-in font or with another candidate.
+        let key = format!("{SYSTEM_PREFIX}{wanted}");
+        definitions
+            .font_data
+            .insert(key.clone(), std::sync::Arc::new(FontData { index: face.index, ..FontData::from_owned(bytes) }));
+        push_system(&key, definitions.families.get_mut(&FontFamily::Proportional).expect("built-in families"));
+        push_system(&key, definitions.families.get_mut(&FontFamily::Monospace).expect("built-in families"));
+    }
+    ctx.set_fonts(definitions);
 }
 
 pub fn diff_ink(kind: DiffLine) -> Color32 {
@@ -195,6 +273,49 @@ mod tests {
         assert_eq!(visuals.selection.bg_fill, SELECTION);
         assert_ne!(visuals.selection.bg_fill, BUTTON);
         assert!(contrast(SELECTION, PANEL) < contrast(BUTTON, PANEL));
+    }
+
+    #[test]
+    fn een_systeemfont_gaat_achter_de_keten_en_nooit_dubbel() {
+        let mut chain = vec!["Ubuntu-Light".to_owned()];
+        push_system("system:HiraginoSansGB", &mut chain);
+        push_system("system:HiraginoSansGB", &mut chain);
+        assert_eq!(chain, ["Ubuntu-Light".to_owned(), "system:HiraginoSansGB".to_owned()]);
+    }
+
+    #[test]
+    fn elke_ketenverwijzing_vindt_zijn_fontdata() {
+        let ctx = Context::default();
+        install(&ctx);
+        // Fonts are applied at the start of a frame, so ask after one.
+        let mut out = ctx.run_ui(egui::RawInput::default(), |_| {});
+        out.textures_delta.clear();
+        let definitions = ctx.fonts(|fonts| fonts.definitions().clone());
+        assert_eq!(definitions.families[&FontFamily::Proportional].first().map(String::as_str), Some("Ubuntu-Light"));
+        assert_eq!(definitions.families[&FontFamily::Monospace].first().map(String::as_str), Some("Hack"));
+        for chain in definitions.families.values() {
+            for entry in chain {
+                assert!(
+                    definitions.font_data.contains_key(entry),
+                    "chain names {entry} but no font data carries that name"
+                );
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn de_gevonden_kandidaten_staan_in_de_lijst() {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        let found = |wanted: &str| {
+            db.faces().any(|face| {
+                face.style == fontdb::Style::Normal && face.families.first().is_some_and(|(family, _)| family == wanted)
+            })
+        };
+        assert!(found("Apple Symbols"), "the mac symbol font moved");
+        assert!(found("Hiragino Sans GB"), "the simplified Chinese face moved");
+        assert!(found("Apple SD Gothic Neo"), "the Korean face moved");
     }
 
     fn contrast(a: Color32, b: Color32) -> f32 {
