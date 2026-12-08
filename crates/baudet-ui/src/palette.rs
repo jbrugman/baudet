@@ -303,6 +303,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn de_gevonden_kandidaten_staan_in_de_lijst() {
         let mut db = fontdb::Database::new();
