@@ -159,13 +159,9 @@ pub fn install_system_fonts(ctx: &Context) {
         if used >= FALLBACK_BUDGET {
             break;
         }
-        let Some(face) = db
-            .faces()
-            .find(|face| {
-                face.style == fontdb::Style::Normal
-                    && face.families.first().is_some_and(|(family, _)| family == wanted)
-            })
-        else {
+        let Some(face) = db.faces().find(|face| {
+            face.style == fontdb::Style::Normal && face.families.first().is_some_and(|(family, _)| family == wanted)
+        }) else {
             // The machine simply does not carry this family.
             continue;
         };
@@ -179,10 +175,9 @@ pub fn install_system_fonts(ctx: &Context) {
         // One face per wanted family: the key carries the family, so it can
         // never collide with a built-in font or with another candidate.
         let key = format!("{SYSTEM_PREFIX}{wanted}");
-        definitions.font_data.insert(
-            key.clone(),
-            std::sync::Arc::new(FontData { index: face.index, ..FontData::from_owned(bytes) }),
-        );
+        definitions
+            .font_data
+            .insert(key.clone(), std::sync::Arc::new(FontData { index: face.index, ..FontData::from_owned(bytes) }));
         push_system(&key, definitions.families.get_mut(&FontFamily::Proportional).expect("built-in families"));
         push_system(&key, definitions.families.get_mut(&FontFamily::Monospace).expect("built-in families"));
     }
@@ -296,10 +291,7 @@ mod tests {
         let mut out = ctx.run_ui(egui::RawInput::default(), |_| {});
         out.textures_delta.clear();
         let definitions = ctx.fonts(|fonts| fonts.definitions().clone());
-        assert_eq!(
-            definitions.families[&FontFamily::Proportional].first().map(String::as_str),
-            Some("Ubuntu-Light")
-        );
+        assert_eq!(definitions.families[&FontFamily::Proportional].first().map(String::as_str), Some("Ubuntu-Light"));
         assert_eq!(definitions.families[&FontFamily::Monospace].first().map(String::as_str), Some("Hack"));
         for chain in definitions.families.values() {
             for entry in chain {
@@ -317,8 +309,7 @@ mod tests {
         db.load_system_fonts();
         let found = |wanted: &str| {
             db.faces().any(|face| {
-                face.style == fontdb::Style::Normal
-                    && face.families.first().is_some_and(|(family, _)| family == wanted)
+                face.style == fontdb::Style::Normal && face.families.first().is_some_and(|(family, _)| family == wanted)
             })
         };
         assert!(found("Apple Symbols"), "the mac symbol font moved");
