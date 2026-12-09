@@ -416,10 +416,8 @@ mod tests {
 
     #[test]
     fn a_chatty_run_neither_hangs_the_pipe_nor_floods_the_text() {
-        let result = sh(
-            "for i in $(seq 1 8000); do echo 'a line of text to take up some width'; done",
-            Duration::from_secs(30),
-        );
+        let result =
+            sh("for i in $(seq 1 8000); do echo 'a line of text to take up some width'; done", Duration::from_secs(30));
         assert!(result.stdout.length > CAP_BYTES * 4, "the stream must really exceed the cap");
         assert!(result.stdout.truncated);
         assert!(result.stdout.text.len() < result.stdout.length, "the kept text stays below what there was");

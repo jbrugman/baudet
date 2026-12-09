@@ -914,7 +914,7 @@ impl<'a> ToolLoop<'a> {
                         }
                     });
                     let undo = result.undo.take();
-                    debug_assert!(undo.is_none(), "een paralelle call schrijft niets en heeft dus geen handgreep");
+                    debug_assert!(undo.is_none(), "a parallel call writes nothing and therefore has no handle");
                     let _ = sender.send((slot, result));
                 });
             };
@@ -1044,12 +1044,12 @@ mod tests {
     #[test]
     fn an_observation_names_the_call_and_its_verdict() {
         let text =
-            observation(&call("read_file", &json!({"file": "a.txt"}), Some("call_7")), &ToolResult::ok("inhoud"));
+            observation(&call("read_file", &json!({"file": "a.txt"}), Some("call_7")), &ToolResult::ok("content"));
         assert!(text.contains("for call call_7"), "{text}");
         assert!(text.contains(": `read_file`"), "{text}");
-        assert!(text.contains(" succeeded (ok=true): inhoud"), "{text}");
+        assert!(text.contains(" succeeded (ok=true): content"), "{text}");
         assert!(!text.contains("ok=false"), "{text}");
-        assert!(!text.contains("Do not send the same call again"), "een geslaagde call hoeft niet te corrigeren");
+        assert!(!text.contains("Do not send the same call again"), "a successful call needs no correction");
     }
 
     #[test]
@@ -1071,7 +1071,7 @@ mod tests {
 
     #[test]
     fn text_under_the_cap_comes_back_unchanged() {
-        let text = "een regel\nmet\nmeerdere regels";
+        let text = "one line\nwith\nseveral lines";
         assert_eq!(cap_model_text(text, CAP), text);
         assert_eq!(cap_model_text("", CAP), "");
     }
@@ -1081,7 +1081,7 @@ mod tests {
         let huge = "x".repeat(CAP * 3);
         let capped = cap_model_text(&huge, CAP);
         let width = capped.chars().count() - CAP;
-        assert!(width <= 14, "ouder dan het plafond met {width} tekens");
+        assert!(width <= 14, "over the ceiling by {width} chars");
         assert!(capped.contains("output truncated"), "{capped}");
         assert!(capped.starts_with('x') && capped.ends_with('x'));
         assert!(capped.chars().count() < huge.chars().count());
@@ -1091,7 +1091,7 @@ mod tests {
     fn capping_never_splits_a_character() {
         let text = "é".repeat(CAP * 3);
         let capped = cap_model_text(&text, CAP);
-        assert!(capped.chars().all(|c| c == 'é' || c.is_ascii()), "geen vervangingstekens");
+        assert!(capped.chars().all(|c| c == 'é' || c.is_ascii()), "no replacement characters");
         assert!(!capped.contains('\u{fffd}'), "{capped}");
         assert!(capped.chars().count() < text.chars().count());
     }
@@ -1224,7 +1224,7 @@ mod tests {
         }
         fn execute(&self, args: &Value, _ctx: &ToolContext) -> ToolResult {
             if self.barrier {
-                let gate = self.gate.clone().expect("een barrier-call draagt een poort");
+                let gate = self.gate.clone().expect("a barrier call carries a gate");
                 gate.arrive();
                 gate.wait();
             }
@@ -1353,10 +1353,10 @@ mod tests {
                 if let Some(delta) = request.history.last() {
                     (request.on_delta)(&delta.content);
                 }
-                (request.on_reasoning)("denk");
+                (request.on_reasoning)("think");
                 let (text, wanted, end_turn) = {
                     let script = self.script.lock().unwrap();
-                    script.get(index).cloned().unwrap_or_else(|| Self::prose("einde"))
+                    script.get(index).cloned().unwrap_or_else(|| Self::prose("end"))
                 };
                 let id = format!("resp-{index}");
                 *self.last_id.lock().unwrap() = Some(id.clone());
@@ -1476,17 +1476,17 @@ mod tests {
         let reader = StubTool::new("read_file");
         let reg = ToolRegistry::new(vec![Box::new(reader)]);
         let src = source(vec![
-            StubSource::calls_for("kijk", &[("read_file", json!({"file": "a"}))]),
-            StubSource::prose("klaar"),
+            StubSource::calls_for("look", &[("read_file", json!({"file": "a"}))]),
+            StubSource::prose("done"),
         ]);
         let sink = RecordingSink::default();
-        let outcome = drive_into(&reg, &src, &[Msg::user("vraag")], &ctx(), 4, |l| l, &sink).await;
+        let outcome = drive_into(&reg, &src, &[Msg::user("question")], &ctx(), 4, |l| l, &sink).await;
         assert!(matches!(outcome, LoopOutcome::Completed { .. }));
         let lines = sink.lines();
-        let opened = lines.iter().position(|l| l.starts_with("open toolcall")).expect("rij geopend");
-        let closed = lines.iter().position(|l| l.starts_with("toolcall item")).expect("rij gesloten");
-        assert!(opened < closed, "kaart open vóór de afronding: {lines:?}");
-        assert_eq!(id_of(&lines[opened]), id_of(&lines[closed]), "één rij per call: {lines:?}");
+        let opened = lines.iter().position(|l| l.starts_with("open toolcall")).expect("row opened");
+        let closed = lines.iter().position(|l| l.starts_with("toolcall item")).expect("row closed");
+        assert!(opened < closed, "card opened before the finish: {lines:?}");
+        assert_eq!(id_of(&lines[opened]), id_of(&lines[closed]), "one row per call: {lines:?}");
     }
 
     #[tokio::test]
@@ -1495,19 +1495,19 @@ mod tests {
         let witness = SinkWitnessTool { lines: sink.shared(), item: ItemKind::FileChange };
         let reg = ToolRegistry::new(vec![Box::new(witness)]);
         let src = source(vec![
-            StubSource::calls_for("schrijf", &[("witness", json!({"file": "b"}))]),
-            StubSource::prose("klaar"),
+            StubSource::calls_for("write", &[("witness", json!({"file": "b"}))]),
+            StubSource::prose("done"),
         ]);
-        let outcome = drive_into(&reg, &src, &[Msg::user("vraag")], &ctx(), 4, |l| l, &sink).await;
+        let outcome = drive_into(&reg, &src, &[Msg::user("question")], &ctx(), 4, |l| l, &sink).await;
         assert!(matches!(outcome, LoopOutcome::Completed { .. }));
         let lines = sink.lines();
-        let opened = lines.iter().position(|l| l.starts_with("open filechange")).expect("schrijfkaart geopend");
-        let inside = lines.iter().position(|l| l == "inside-execute").expect("de tool heeft gewerkt");
-        let closed = lines.iter().position(|l| l.starts_with("filechange item")).expect("gesloten");
-        assert!(opened < inside, "gemeld aan een rij die er al stond: {lines:?}");
-        assert!(inside < closed, "dezelfde rij sluit ná het werk: {lines:?}");
-        assert!(lines[opened].contains('b'), "de kaart noemt het pad dat de call vroeg: {lines:?}");
-        assert_eq!(id_of(&lines[opened]), id_of(&lines[closed]), "openen en sluiten gaan over één rij");
+        let opened = lines.iter().position(|l| l.starts_with("open filechange")).expect("write card opened");
+        let inside = lines.iter().position(|l| l == "inside-execute").expect("the tool did its work");
+        let closed = lines.iter().position(|l| l.starts_with("filechange item")).expect("row closed");
+        assert!(opened < inside, "reported on a row that already stood: {lines:?}");
+        assert!(inside < closed, "the same row closes after the work: {lines:?}");
+        assert!(lines[opened].contains('b'), "the card names the path the call asked for: {lines:?}");
+        assert_eq!(id_of(&lines[opened]), id_of(&lines[closed]), "opening and closing concern one row");
     }
 
     #[tokio::test]
@@ -1519,32 +1519,26 @@ mod tests {
         b.parallel = true;
         let reg = ToolRegistry::new(vec![Box::new(a), Box::new(b)]);
         let src = source(vec![
-            StubSource::calls_for(
-                "twee lezingen",
-                &[("read_file", json!({"file": "a"})), ("grep", json!({"file": "b"}))],
-            ),
-            StubSource::prose("klaar"),
+            StubSource::calls_for("two reads", &[("read_file", json!({"file": "a"})), ("grep", json!({"file": "b"}))]),
+            StubSource::prose("done"),
         ]);
         let sink = RecordingSink::default();
-        let outcome = drive_into(&reg, &src, &[Msg::user("vraag")], &ctx(), 4, |l| l, &sink).await;
+        let outcome = drive_into(&reg, &src, &[Msg::user("question")], &ctx(), 4, |l| l, &sink).await;
         assert!(matches!(outcome, LoopOutcome::Completed { .. }));
         let lines = sink.lines();
         let opened: Vec<usize> =
             lines.iter().enumerate().filter(|(_, l)| l.starts_with("open ")).map(|(i, _)| i).collect();
-        assert_eq!(opened.len(), 2, "elke call opent een rij: {lines:?}");
+        assert_eq!(opened.len(), 2, "each call opens a row: {lines:?}");
         assert!(
             lines[opened[0]].contains("read_file") && lines[opened[1]].contains("grep"),
-            "de openingen volgen het model: {lines:?}"
+            "the openings follow the model: {lines:?}"
         );
         for marker in ["command", "filechange", "toolcall"] {
             let opens: Vec<Option<String>> =
                 lines.iter().filter(|l| l.starts_with(&format!("open {marker} "))).map(|l| id_of(l)).collect();
             let closed: Vec<Option<String>> =
                 lines.iter().filter(|l| l.starts_with(&format!("{marker} item"))).map(|l| id_of(l)).collect();
-            assert_eq!(
-                opens, closed,
-                "elke opening sluit op dezelfde rij, in dezelfde volgorde: {marker} in {lines:?}"
-            );
+            assert_eq!(opens, closed, "each opening closes on the same row, in the same order: {marker} in {lines:?}");
         }
     }
 
@@ -1556,51 +1550,51 @@ mod tests {
     #[tokio::test]
     async fn a_prose_turn_ends_the_run_without_calling_a_tool() {
         let reg = two_readers();
-        let src = source(vec![StubSource::prose("het antwoord")]);
-        let (outcome, sink) = drive(&reg, &src, &[Msg::user("vraag")], &ctx(), 4, |l| l).await;
+        let src = source(vec![StubSource::prose("the answer")]);
+        let (outcome, sink) = drive(&reg, &src, &[Msg::user("question")], &ctx(), 4, |l| l).await;
         let LoopOutcome::Completed { final_text, cap_reached, steps, .. } = &outcome else {
-            panic!("verwacht een finale, got {outcome:?}");
+            panic!("expected a final, got {outcome:?}");
         };
-        assert_eq!(final_text, "het antwoord");
-        assert!(!*cap_reached, "een beurt zonder calls is geen kap");
+        assert_eq!(final_text, "the answer");
+        assert!(!*cap_reached, "a turn without calls is no cap");
         assert_eq!(steps.len(), 1);
         assert!(steps[0].calls.is_empty());
         assert_eq!(turns(&src), 1);
         assert_eq!(sink.count("reply-started"), 1);
-        assert_eq!(sink.count("reply-completed het antwoord"), 1);
+        assert_eq!(sink.count("reply-completed the answer"), 1);
     }
 
     #[tokio::test]
     async fn one_tool_call_returns_and_the_next_turn_finishes() {
         let reg = two_readers();
         let src = source(vec![
-            StubSource::calls_for(" ik lees even", &[("read_file", json!({"file": "a.txt"}))]),
-            StubSource::prose("klaar"),
+            StubSource::calls_for(" I am reading a moment", &[("read_file", json!({"file": "a.txt"}))]),
+            StubSource::prose("done"),
         ]);
-        let (outcome, sink) = drive(&reg, &src, &[Msg::user("vraag")], &ctx(), 4, |l| l).await;
+        let (outcome, sink) = drive(&reg, &src, &[Msg::user("question")], &ctx(), 4, |l| l).await;
         let LoopOutcome::Completed { steps, messages, cap_reached, .. } = &outcome else {
-            panic!("verwacht een finale, got {outcome:?}");
+            panic!("expected a final, got {outcome:?}");
         };
         assert!(!*cap_reached);
-        assert_eq!(steps.len(), 2, "één call-stap en één finale");
+        assert_eq!(steps.len(), 2, "one call step and one final");
         assert_eq!(steps[0].calls.len(), 1);
         assert_eq!(steps[0].results[0].output, "(read_file a.txt)");
-        let obs = messages.iter().find(|m| m.role == "user").expect("observatie ontbreekt");
+        let obs = messages.iter().find(|m| m.role == "user").expect("the observation is missing");
         assert!(obs.content.contains(" succeeded (ok=true): (read_file a.txt)"), "{}", obs.content);
-        assert!(obs.content.contains("call-0-0"), "de call-id van de bron staat erin");
+        assert!(obs.content.contains("call-0-0"), "the call-id of the source is in it");
         assert_eq!(
             sink.lines(),
             vec![
                 "reply-started",
-                "delta vraag",
-                "reasoning denk",
-                "reply-completed  ik lees even",
+                "delta question",
+                "reasoning think",
+                "reply-completed  I am reading a moment",
                 "open toolcall item-1 read_file",
                 "toolcall item-1 read_file",
                 "reply-started",
                 "delta Tool observation for call call-0-0: `read_file` succeeded (ok=true): (read_file a.txt)",
-                "reasoning denk",
-                "reply-completed klaar",
+                "reasoning think",
+                "reply-completed done",
             ]
         );
     }
@@ -1613,7 +1607,7 @@ mod tests {
         std::fs::write(&file, "old").unwrap();
         let registry = ToolRegistry::new(vec![Box::new(crate::edit_file::EditFileTool)]);
         let source = source(vec![
-            StubSource::ongoing("Ik haal het nieuws opnieuw op."),
+            StubSource::ongoing("I am fetching the news again."),
             StubSource::calls_for(
                 format!("Proceeding.\n{FINAL_DONE}"),
                 &[(
@@ -1623,7 +1617,7 @@ mod tests {
                     }),
                 )],
             ),
-            StubSource::prose(format!("De wijziging is geweigerd.\n{FINAL_BLOCKED}")),
+            StubSource::prose(format!("The change was declined.\n{FINAL_BLOCKED}")),
         ]);
         let approvals = std::sync::Arc::new(AtomicUsize::new(0));
         let observed = approvals.clone();
@@ -1635,7 +1629,7 @@ mod tests {
         });
 
         // When the user requests the news.
-        let (outcome, _) = drive(&registry, &source, &[Msg::user("Haal het nieuws op")], &context, 4, |loop_| {
+        let (outcome, _) = drive(&registry, &source, &[Msg::user("Fetch the news")], &context, 4, |loop_| {
             loop_.require_completion(true)
         })
         .await;
@@ -1646,7 +1640,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(file).unwrap(), "old");
         assert!(!outcome.messages().iter().any(is_retry_nudge));
         assert!(
-            matches!(outcome, LoopOutcome::Completed { final_text, .. } if final_text == "De wijziging is geweigerd.")
+            matches!(outcome, LoopOutcome::Completed { final_text, .. } if final_text == "The change was declined.")
         );
     }
 
@@ -1705,10 +1699,10 @@ mod tests {
     #[tokio::test]
     async fn given_tools_when_the_model_returns_news_then_the_answer_completes_without_retry() {
         let registry = two_readers();
-        let answer = "Ik heb het nieuws opgehaald. Het belangrijkste bericht staat bovenaan.";
+        let answer = "I fetched the news. The main story is at the top.";
         let source = source(vec![StubSource::prose(format!("{answer}\n{FINAL_DONE}"))]);
 
-        let (outcome, _) = drive(&registry, &source, &[Msg::user("Haal het nieuws op")], &ctx(), 4, |loop_| {
+        let (outcome, _) = drive(&registry, &source, &[Msg::user("Fetch the news")], &ctx(), 4, |loop_| {
             loop_.require_completion(true)
         })
         .await;
@@ -1722,16 +1716,16 @@ mod tests {
         let registry = two_readers();
         let source = source(vec![
             StubSource::calls_for("", &[("read_file", json!({"file": "first.txt"}))]),
-            StubSource::prose(format!("Alleen de samenvatting.\n{FINAL_DONE}")),
+            StubSource::prose(format!("Only the summary.\n{FINAL_DONE}")),
         ]);
-        let queue = Mutex::new(VecDeque::from(["Geef alleen een samenvatting.".to_owned()]));
+        let queue = Mutex::new(VecDeque::from(["Give only a summary.".to_owned()]));
 
         let sink = RecordingSink::default();
         let outcome = ToolLoop::new(&source, &registry, 3)
             .require_completion(true)
             .with_steering(Some(&queue))
             .run(&mut LoopRun {
-                history: &[Msg::user("Lees het bestand")],
+                history: &[Msg::user("Read the file")],
                 ctx: &ctx(),
                 previous_response_id: None,
                 image: None,
@@ -1744,14 +1738,10 @@ mod tests {
 
         assert_eq!(turns(&source), 2);
         assert!(queue.lock().unwrap().is_empty());
-        assert_eq!(sink.count("delta Lees het bestand"), 1);
-        assert_eq!(sink.count("delta Geef alleen een samenvatting."), 1);
+        assert_eq!(sink.count("delta Read the file"), 1);
+        assert_eq!(sink.count("delta Give only a summary."), 1);
         assert_eq!(
-            outcome
-                .messages()
-                .iter()
-                .filter(|msg| msg.role == "user" && msg.content == "Geef alleen een samenvatting.")
-                .count(),
+            outcome.messages().iter().filter(|msg| msg.role == "user" && msg.content == "Give only a summary.").count(),
             1
         );
     }
@@ -1793,10 +1783,10 @@ mod tests {
     #[tokio::test]
     async fn given_a_complete_answer_when_no_marker_is_present_then_it_finishes_immediately() {
         let registry = two_readers();
-        let answer = "Ik ga het bestand nu aanpassen.";
+        let answer = "I am going to edit the file now.";
         let source = source(vec![StubSource::prose(answer)]);
 
-        let (outcome, sink) = drive(&registry, &source, &[Msg::user("Geef het overzicht")], &ctx(), 4, |loop_| {
+        let (outcome, sink) = drive(&registry, &source, &[Msg::user("Give the overview")], &ctx(), 4, |loop_| {
             loop_.require_completion(true)
         })
         .await;
@@ -1806,9 +1796,9 @@ mod tests {
             sink.lines(),
             vec![
                 "reply-started",
-                "delta Geef het overzicht",
-                "reasoning denk",
-                "reply-completed Ik ga het bestand nu aanpassen.",
+                "delta Give the overview",
+                "reasoning think",
+                "reply-completed I am going to edit the file now.",
             ]
         );
         let LoopOutcome::Completed { final_text, final_turn, messages, .. } = outcome else {
@@ -1828,7 +1818,7 @@ mod tests {
             StubSource::calls_for("", &[("read_file", json!({"file": "first.txt"}))]),
         ]);
 
-        let (outcome, _) = drive(&registry, &source, &[Msg::user("Lees de bron")], &ctx(), 8, |loop_| loop_).await;
+        let (outcome, _) = drive(&registry, &source, &[Msg::user("Read the source")], &ctx(), 8, |loop_| loop_).await;
 
         let LoopOutcome::CapReached { steps, incomplete_reason, .. } = outcome else {
             panic!("the repeated call should stop the turn");
@@ -1845,10 +1835,10 @@ mod tests {
             StubSource::calls_for("", &[("read_file", json!({"file": "first.txt"}))]),
             StubSource::calls_for("", &[("read_file", json!({"file": "first.txt"}))]),
             StubSource::calls_for("", &[("read_file", json!({"file": "second.txt"}))]),
-            StubSource::prose("Beide bronnen gelezen."),
+            StubSource::prose("Both sources read."),
         ]);
 
-        let (outcome, _) = drive(&registry, &source, &[Msg::user("Lees de bronnen")], &ctx(), 8, |loop_| loop_).await;
+        let (outcome, _) = drive(&registry, &source, &[Msg::user("Read the sources")], &ctx(), 8, |loop_| loop_).await;
 
         let LoopOutcome::Completed { steps, .. } = outcome else {
             panic!("the call with different arguments should run");
@@ -1863,14 +1853,14 @@ mod tests {
     async fn given_a_tool_call_after_a_retry_when_the_model_stalls_again_then_one_more_retry_can_use_a_tool() {
         let registry = two_readers();
         let source = source(vec![
-            StubSource::ongoing("Ik lees de eerste bron."),
+            StubSource::ongoing("I am reading the first source."),
             StubSource::calls_for("", &[("read_file", json!({"file": "first.txt"}))]),
-            StubSource::ongoing("Ik lees ook de tweede bron."),
+            StubSource::ongoing("I am reading the second source too."),
             StubSource::calls_for("", &[("read_file", json!({"file": "second.txt"}))]),
-            StubSource::prose(format!("Beide bronnen gelezen.\n{FINAL_DONE}")),
+            StubSource::prose(format!("Both sources read.\n{FINAL_DONE}")),
         ]);
 
-        let (outcome, _) = drive(&registry, &source, &[Msg::user("Vergelijk beide bronnen")], &ctx(), 2, |loop_| {
+        let (outcome, _) = drive(&registry, &source, &[Msg::user("Compare both sources")], &ctx(), 2, |loop_| {
             loop_.require_completion(true)
         })
         .await;
@@ -1880,7 +1870,7 @@ mod tests {
         };
         assert_eq!(turns(&source), 5);
         assert_eq!(final_turn.incomplete_reason, None);
-        assert_eq!(final_text, "Beide bronnen gelezen.");
+        assert_eq!(final_text, "Both sources read.");
         assert_eq!(
             steps.iter().flat_map(|step| &step.results).map(|result| result.output.as_str()).collect::<Vec<_>>(),
             ["(read_file first.txt)", "(read_file second.txt)"]
@@ -1890,19 +1880,18 @@ mod tests {
     #[tokio::test]
     async fn given_an_announced_commit_when_the_retry_calls_git_then_the_commit_call_runs() {
         let registry = ToolRegistry::new(vec![Box::new(StubTool::new("git"))]);
-        let announcement = "Ik commit de gestagede bestanden.";
+        let announcement = "I am committing the staged files.";
         let arguments = json!({"command": "commit", "message": "Document workspace approval"});
         let source = source(vec![
             StubSource::ongoing(announcement),
             StubSource::calls_for("", &[("git", arguments.clone())]),
-            StubSource::prose(format!("De commit is gemaakt.\n{FINAL_DONE}")),
+            StubSource::prose(format!("The commit is made.\n{FINAL_DONE}")),
         ]);
 
-        let (outcome, _) =
-            drive(&registry, &source, &[Msg::user("Commit de gestagede bestanden")], &ctx(), 4, |loop_| {
-                loop_.require_completion(true)
-            })
-            .await;
+        let (outcome, _) = drive(&registry, &source, &[Msg::user("Commit the staged files")], &ctx(), 4, |loop_| {
+            loop_.require_completion(true)
+        })
+        .await;
 
         let LoopOutcome::Completed { final_turn, steps, .. } = outcome else {
             panic!("the commit should complete");
@@ -1915,13 +1904,12 @@ mod tests {
     #[tokio::test]
     async fn given_an_announced_edit_when_recovery_returns_a_final_answer_then_that_answer_is_shown() {
         let registry = two_readers();
-        let answer = "Dit project heeft geen schrijfrechten.";
-        let source = source(vec![StubSource::ongoing("Ik ga het bestand nu aanpassen."), StubSource::prose(answer)]);
+        let answer = "This project has no write rights.";
+        let source = source(vec![StubSource::ongoing("I am going to edit the file now."), StubSource::prose(answer)]);
 
-        let (outcome, sink) = drive(&registry, &source, &[Msg::user("Pas het bestand aan")], &ctx(), 4, |loop_| {
-            loop_.require_completion(true)
-        })
-        .await;
+        let (outcome, sink) =
+            drive(&registry, &source, &[Msg::user("Edit the file")], &ctx(), 4, |loop_| loop_.require_completion(true))
+                .await;
 
         assert_eq!(turns(&source), 2);
         assert!(sink.lines().contains(&format!("reply-completed {answer}")));
@@ -1935,10 +1923,10 @@ mod tests {
         let source = source(vec![
             StubSource::prose("```baudet-tool\n{invalid JSON\n```"),
             StubSource::calls_for("", &[("read_file", json!({"file": "notes.txt"}))]),
-            StubSource::prose("De notities zijn gelezen."),
+            StubSource::prose("The notes are read."),
         ]);
 
-        let (outcome, _) = drive(&registry, &source, &[Msg::user("Lees de notities")], &ctx(), 4, |loop_| {
+        let (outcome, _) = drive(&registry, &source, &[Msg::user("Read the notes")], &ctx(), 4, |loop_| {
             loop_.require_completion(true)
         })
         .await;
@@ -1948,7 +1936,7 @@ mod tests {
         };
         assert_eq!(turns(&source), 3);
         assert_eq!(steps[0].results[0].output, "(read_file notes.txt)");
-        assert_eq!(final_text, "De notities zijn gelezen.");
+        assert_eq!(final_text, "The notes are read.");
         assert!(final_turn.incomplete_reason.is_none());
     }
 
@@ -1986,12 +1974,12 @@ mod tests {
     async fn given_an_announcement_retry_when_the_model_only_promises_again_then_the_turn_reports_missing_completion() {
         let registry = two_readers();
         let source = source(vec![
-            StubSource::ongoing("Ik haal het nieuws opnieuw op."),
-            StubSource::ongoing("Ik zal de bron openen."),
-            StubSource::ongoing("Ik haal 'm opnieuw op — nu de volledige feed, zodat ik de nieuwste items (die vooraan staan) goed kan zien."),
+            StubSource::ongoing("I am fetching the news again."),
+            StubSource::ongoing("I will open the source."),
+            StubSource::ongoing("Fetching it again — the full feed this time, so I can read the newest items."),
         ]);
 
-        let (outcome, _) = drive(&registry, &source, &[Msg::user("Haal het nieuws op")], &ctx(), 4, |loop_| {
+        let (outcome, _) = drive(&registry, &source, &[Msg::user("Fetch the news")], &ctx(), 4, |loop_| {
             loop_.require_completion(true)
         })
         .await;
@@ -2004,17 +1992,17 @@ mod tests {
     #[tokio::test]
     async fn the_nudge_fights_a_blank_turn_but_never_reaches_the_transcript() {
         let reg = two_readers();
-        let src = source(vec![StubSource::prose("..."), StubSource::prose("."), StubSource::prose("nu wel")]);
-        let (outcome, _sink) = drive(&reg, &src, &[Msg::user("vraag")], &ctx(), 6, |l| l).await;
+        let src = source(vec![StubSource::prose("..."), StubSource::prose("."), StubSource::prose("now then")]);
+        let (outcome, _sink) = drive(&reg, &src, &[Msg::user("question")], &ctx(), 6, |l| l).await;
         let LoopOutcome::Completed { final_text, messages, .. } = &outcome else {
-            panic!("verwacht een finale, got {outcome:?}");
+            panic!("expected a final, got {outcome:?}");
         };
-        assert_eq!(final_text, "nu wel");
-        assert_eq!(turns(&src), 3, "twee nudges en dan de echte beurt");
+        assert_eq!(final_text, "now then");
+        assert_eq!(turns(&src), 3, "two nudges and then the real turn");
         let counts: Vec<usize> = seen(&src).iter().map(|(_, _, len)| *len).collect();
-        assert_eq!(counts, vec![1, 2, 3], "de werkende kop groeit met alleen de nudge erbij");
-        assert!(!messages.iter().any(|m| m.content == BLANK_NUDGE), "de nudge blijft buiten het transcript");
-        assert_eq!(messages.len(), 1, "alleen de echte finale wordt gepersisteerd");
+        assert_eq!(counts, vec![1, 2, 3], "the working head grows by only the nudge added");
+        assert!(!messages.iter().any(|m| m.content == BLANK_NUDGE), "the nudge stays out of the transcript");
+        assert_eq!(messages.len(), 1, "only the real final is persisted");
     }
 
     #[tokio::test]
@@ -2022,7 +2010,7 @@ mod tests {
         let reg = two_readers();
         let blanks = StubSource::prose(" ");
         let src = source(vec![blanks.clone(), blanks.clone(), blanks.clone(), blanks]);
-        let (outcome, _sink) = drive(&reg, &src, &[Msg::user("vraag")], &ctx(), 9, |l| l).await;
+        let (outcome, _sink) = drive(&reg, &src, &[Msg::user("question")], &ctx(), 9, |l| l).await;
         assert_eq!(turns(&src), 3);
         let LoopOutcome::Completed { final_text, .. } = &outcome else { panic!("got {outcome:?}") };
         assert_eq!(final_text, " ");
@@ -2031,18 +2019,18 @@ mod tests {
     #[tokio::test]
     async fn an_empty_tool_turn_settles_in_prose_before_the_cap() {
         let reg = two_readers();
-        let asking = StubSource::calls_for("werk", &[("read_file", json!({"file": "a"}))]);
-        let src = source(vec![asking.clone(), asking, StubSource::prose("genoeg gedaan")]);
-        let (outcome, _sink) = drive(&reg, &src, &[Msg::user("vraag")], &ctx(), 2, |l| l).await;
+        let asking = StubSource::calls_for("work", &[("read_file", json!({"file": "a"}))]);
+        let src = source(vec![asking.clone(), asking, StubSource::prose("enough done")]);
+        let (outcome, _sink) = drive(&reg, &src, &[Msg::user("question")], &ctx(), 2, |l| l).await;
         let LoopOutcome::Completed { cap_reached, steps, messages, final_text, .. } = &outcome else {
-            panic!("verwacht een finale, got {outcome:?}");
+            panic!("expected a final, got {outcome:?}");
         };
-        assert!(*cap_reached, "het antwoord kwam pas na het budget");
-        assert_eq!(steps.len(), 3, "twee call-stappen en de settle-beurt");
-        assert_eq!(turns(&src), 3, "twee beurten plus de settle-poging");
-        assert!(steps[2].calls.is_empty(), "de settle-stap vraagt niets");
-        assert_eq!(final_text, "genoeg gedaan");
-        assert_eq!(messages.last().map(|m| m.content.as_str()), Some("genoeg gedaan"));
+        assert!(*cap_reached, "the answer only came after the budget");
+        assert_eq!(steps.len(), 3, "two call steps and the settle turn");
+        assert_eq!(turns(&src), 3, "two turns plus the settle attempt");
+        assert!(steps[2].calls.is_empty(), "the settle step asks for nothing");
+        assert_eq!(final_text, "enough done");
+        assert_eq!(messages.last().map(|m| m.content.as_str()), Some("enough done"));
     }
 
     #[tokio::test]
@@ -2051,24 +2039,24 @@ mod tests {
         let src = source(
             ["a", "b", "c", "d"]
                 .into_iter()
-                .map(|file| StubSource::calls_for("werk", &[("read_file", json!({"file": file}))]))
+                .map(|file| StubSource::calls_for("work", &[("read_file", json!({"file": file}))]))
                 .collect(),
         );
-        let (outcome, _sink) = drive(&reg, &src, &[Msg::user("vraag")], &ctx(), 3, |l| l).await;
+        let (outcome, _sink) = drive(&reg, &src, &[Msg::user("question")], &ctx(), 3, |l| l).await;
         let LoopOutcome::CapReached { incomplete_reason, steps, .. } = &outcome else {
-            panic!("verwacht een kap, got {outcome:?}")
+            panic!("expected a cap, got {outcome:?}")
         };
         assert_eq!(incomplete_reason, MAX_ITERATIONS_REASON);
-        assert_eq!(steps.len(), 3, "alleen de call-stappen; de settle-beurt vroeg weer een call");
-        assert_eq!(turns(&src), 4, "drie beurten plus de settle-poging");
+        assert_eq!(steps.len(), 3, "only the call steps; the settle turn asked for a call again");
+        assert_eq!(turns(&src), 4, "three turns plus the settle attempt");
     }
 
     #[tokio::test]
     async fn an_empty_registry_offers_the_model_no_tools() {
         let reg = ToolRegistry::default();
         assert!(reg.is_empty());
-        let src = source(vec![StubSource::prose("antwoord")]);
-        let (outcome, _sink) = drive(&reg, &src, &[Msg::user("vraag")], &ctx(), 3, |l| l).await;
+        let src = source(vec![StubSource::prose("answer")]);
+        let (outcome, _sink) = drive(&reg, &src, &[Msg::user("question")], &ctx(), 3, |l| l).await;
         assert!(matches!(outcome, LoopOutcome::Completed { .. }));
         assert_eq!(turns(&src), 1);
     }
@@ -2077,13 +2065,13 @@ mod tests {
     async fn the_card_kind_comes_from_the_tool_and_undos_are_carried() {
         let reg = writer_only();
         let src = source(vec![
-            StubSource::calls_for("schrijf", &[("edit_file", json!({"file": "g.txt"}))]),
-            StubSource::prose("gedaan"),
+            StubSource::calls_for("write", &[("edit_file", json!({"file": "g.txt"}))]),
+            StubSource::prose("finished"),
         ]);
-        let (outcome, sink) = drive(&reg, &src, &[Msg::user("vraag")], &ctx(), 4, |l| l).await;
+        let (outcome, sink) = drive(&reg, &src, &[Msg::user("question")], &ctx(), 4, |l| l).await;
         let lines = sink.lines();
         assert!(lines.iter().any(|l| l == "filechange item-1 g.txt"), "{lines:?}");
-        assert!(!lines.iter().any(|l| l.starts_with("toolcall")), "niet de generieke kaart: {lines:?}");
+        assert!(!lines.iter().any(|l| l.starts_with("toolcall")), "not the generic card: {lines:?}");
         let LoopOutcome::Completed { undos, .. } = &outcome else { panic!("got {outcome:?}") };
         assert_eq!(undos.len(), 1);
         (undos[0])();
@@ -2093,20 +2081,20 @@ mod tests {
     async fn an_unknown_tool_is_reported_as_a_failed_observation() {
         let reg = two_readers();
         let src = source(vec![
-            StubSource::calls_for("vreemd", &[("bestaan_niet", json!({}))]),
-            StubSource::prose("ik stel bij"),
+            StubSource::calls_for("strange", &[("does_not_exist", json!({}))]),
+            StubSource::prose("I correct myself"),
         ]);
-        let (outcome, sink) = drive(&reg, &src, &[Msg::user("vraag")], &ctx(), 4, |l| l).await;
+        let (outcome, sink) = drive(&reg, &src, &[Msg::user("question")], &ctx(), 4, |l| l).await;
         assert!(matches!(outcome, LoopOutcome::Completed { .. }));
-        assert!(sink.lines().iter().any(|l| l.starts_with("toolcall item-1 bestaan_niet")), "{:?}", sink.lines());
-        let obs = outcome.messages().iter().find(|m| m.role == "user").expect("observatie");
+        assert!(sink.lines().iter().any(|l| l.starts_with("toolcall item-1 does_not_exist")), "{:?}", sink.lines());
+        let obs = outcome.messages().iter().find(|m| m.role == "user").expect("the observation");
         assert!(obs.content.contains("failed (ok=false): no tool named"), "{}", obs.content);
     }
 
     #[tokio::test]
     async fn streaming_reaches_both_the_sink_and_the_caller() {
         let reg = two_readers();
-        let src = source(vec![StubSource::prose("antwoord")]);
+        let src = source(vec![StubSource::prose("answer")]);
         let rights = ctx();
         let sink = RecordingSink::default();
         let deltas = std::sync::Arc::new(Mutex::new(Vec::new()));
@@ -2114,7 +2102,7 @@ mod tests {
         let seen_deltas = deltas.clone();
         let seen_reasonings = reasonings.clone();
         let mut run = LoopRun {
-            history: &[Msg::user("losse tekst")],
+            history: &[Msg::user("loose text")],
             ctx: &rights,
             previous_response_id: None,
             image: None,
@@ -2125,24 +2113,24 @@ mod tests {
         };
         let outcome = ToolLoop::new(&src, &reg, 3).run(&mut run).await;
         assert!(matches!(outcome, LoopOutcome::Completed { .. }));
-        assert_eq!(*seen_deltas.lock().unwrap(), vec!["losse tekst".to_string()]);
-        assert_eq!(*seen_reasonings.lock().unwrap(), vec!["denk".to_string()]);
-        assert_eq!(sink.count("delta losse tekst"), 1);
-        assert_eq!(sink.count("reasoning denk"), 1);
+        assert_eq!(*seen_deltas.lock().unwrap(), vec!["loose text".to_string()]);
+        assert_eq!(*seen_reasonings.lock().unwrap(), vec!["think".to_string()]);
+        assert_eq!(sink.count("delta loose text"), 1);
+        assert_eq!(sink.count("reasoning think"), 1);
     }
 
     #[tokio::test]
     async fn an_image_plays_once_and_a_chain_rides_only_when_asked() {
         let reg = two_readers();
-        let asking = StubSource::calls_for("werk", &[("read_file", json!({"file": "a"}))]);
-        let src = source(vec![asking, StubSource::prose("klaar")]);
+        let asking = StubSource::calls_for("work", &[("read_file", json!({"file": "a"}))]);
+        let src = source(vec![asking, StubSource::prose("done")]);
         let rights = ctx();
         let sink = RecordingSink::default();
         let mut run = LoopRun {
-            history: &[Msg::user("bekijk dit")],
+            history: &[Msg::user("look at this")],
             ctx: &rights,
-            previous_response_id: Some("resp-uit-de-sessie"),
-            image: Some("base64-afbeelding"),
+            previous_response_id: Some("resp-from-the-session"),
+            image: Some("base64-image"),
             on_delta: Box::new(|_| {}),
             on_reasoning: Box::new(|_| {}),
             on_message: Box::new(|_| {}),
@@ -2151,9 +2139,9 @@ mod tests {
         let outcome = ToolLoop::new(&src, &reg, 4).chain_response_id(true).run(&mut run).await;
         assert!(matches!(outcome, LoopOutcome::Completed { .. }));
         let looked = seen(&src);
-        assert_eq!(looked[0].1.as_deref(), Some("base64-afbeelding"));
-        assert_eq!(looked[1].1, None, "een beeld speelt niet twee keer mee");
-        assert_eq!(looked[0].0.as_deref(), Some("resp-uit-de-sessie"));
+        assert_eq!(looked[0].1.as_deref(), Some("base64-image"));
+        assert_eq!(looked[1].1, None, "an image does not come along twice");
+        assert_eq!(looked[0].0.as_deref(), Some("resp-from-the-session"));
         assert_eq!(looked[1].0.as_deref(), Some("resp-0"));
         assert_eq!(outcome.response_id(), Some("resp-1"));
     }
@@ -2161,9 +2149,9 @@ mod tests {
     #[tokio::test]
     async fn without_a_chain_every_turn_starts_from_the_client() {
         let reg = two_readers();
-        let asking = StubSource::calls_for("werk", &[("read_file", json!({"file": "a"}))]);
-        let src = source(vec![asking, StubSource::prose("klaar")]);
-        let (outcome, _sink) = drive(&reg, &src, &[Msg::user("vraag")], &ctx(), 4, |l| l).await;
+        let asking = StubSource::calls_for("work", &[("read_file", json!({"file": "a"}))]);
+        let src = source(vec![asking, StubSource::prose("done")]);
+        let (outcome, _sink) = drive(&reg, &src, &[Msg::user("question")], &ctx(), 4, |l| l).await;
         assert!(matches!(outcome, LoopOutcome::Completed { .. }));
         let looked = seen(&src);
         assert_eq!(looked[0].0, None);
@@ -2175,10 +2163,10 @@ mod tests {
     async fn a_chained_run_stops_before_a_request_it_cannot_afford() {
         let reg = two_readers();
         let src =
-            source(vec![StubSource::calls_for("had nooit mogen starten", &[("read_file", json!({"file": "a"}))])]);
+            source(vec![StubSource::calls_for("should never have started", &[("read_file", json!({"file": "a"}))])]);
         let sink = RecordingSink::default();
         let history = [Msg::user("x".repeat(3_000))];
-        assert!(estimate_tokens_of(&history) > 10, "de kop moet het plafond overschrijden");
+        assert!(estimate_tokens_of(&history) > 10, "the head must exceed the ceiling");
         let outcome = drive_chained(
             &reg,
             &src,
@@ -2186,25 +2174,25 @@ mod tests {
             &ctx(),
             4,
             |l| l.context_ceiling(10),
-            (&sink, Some("resp-vorige-beurt")),
+            (&sink, Some("resp-previous-turn")),
         )
         .await;
         let LoopOutcome::CapReached { incomplete_reason, steps, .. } = &outcome else {
-            panic!("verwacht een kap, got {outcome:?}");
+            panic!("expected a cap, got {outcome:?}");
         };
         assert_eq!(incomplete_reason, CONTEXT_LIMIT_REASON);
-        assert!(steps.is_empty(), "geen enkele stap: het verzoek is nooit verstuurd");
-        assert_eq!(turns(&src), 0, "de bron heeft geen enkele beurt gezien");
-        assert!(sink.lines().is_empty(), "er is niets op het scherm gezet: {:?}", sink.lines());
+        assert!(steps.is_empty(), "no step at all: the request was never sent");
+        assert_eq!(turns(&src), 0, "the source saw no turn at all");
+        assert!(sink.lines().is_empty(), "nothing reached the screen: {:?}", sink.lines());
     }
 
     #[tokio::test]
     async fn a_chained_run_keeps_going_while_the_ceiling_leaves_room() {
         let reg = two_readers();
-        let asking = StubSource::calls_for("werk", &[("read_file", json!({"file": "a"}))]);
-        let src = source(vec![asking.clone(), asking, StubSource::prose("had af kunnen sluiten")]);
-        let history = [Msg::user("vraag")];
-        assert!(estimate_tokens_of(&history) <= 60, "de eerste beurt moet door het plafond heen passen");
+        let asking = StubSource::calls_for("work", &[("read_file", json!({"file": "a"}))]);
+        let src = source(vec![asking.clone(), asking, StubSource::prose("could have wrapped up")]);
+        let history = [Msg::user("question")];
+        assert!(estimate_tokens_of(&history) <= 60, "the first turn must fit within the ceiling");
         let outcome = drive_chained(
             &reg,
             &src,
@@ -2212,27 +2200,27 @@ mod tests {
             &ctx(),
             5,
             |l| l.context_ceiling(60),
-            (&RecordingSink::default(), Some("resp-vorige-beurt")),
+            (&RecordingSink::default(), Some("resp-previous-turn")),
         )
         .await;
         let LoopOutcome::CapReached { incomplete_reason, steps, .. } = &outcome else {
-            panic!("verwacht een kap, got {outcome:?}");
+            panic!("expected a cap, got {outcome:?}");
         };
         assert_eq!(incomplete_reason, CONTEXT_LIMIT_REASON);
-        assert_eq!(steps.len(), 2, "twee betaalbare beurten draaiden, het derde verzoek niet");
-        assert_eq!(turns(&src), 2, "het derde verzoek is nooit verstuurd");
-        let verzocht = src.estimates.lock().unwrap().clone();
-        assert_eq!(verzocht.len(), 2, "de bron zag precies twee verzoeken");
-        assert!(verzocht.iter().all(|e| *e <= 60), "élk verzoek dat de bron zag, pastte: {verzocht:?}");
-        println!("schatting per verzoek dat de bron zag: {verzocht:?} van plafond 60");
+        assert_eq!(steps.len(), 2, "two affordable turns ran, the third request did not");
+        assert_eq!(turns(&src), 2, "the third request was never sent");
+        let requested = src.estimates.lock().unwrap().clone();
+        assert_eq!(requested.len(), 2, "the source saw exactly two requests");
+        assert!(requested.iter().all(|e| *e <= 60), "every request the source saw fitted: {requested:?}");
+        println!("estimate per request the source saw: {requested:?} of ceiling 60");
     }
 
     #[tokio::test]
     async fn the_ceiling_is_enforced_without_a_server_session() {
         let reg = two_readers();
-        let asking = StubSource::calls_for("werk", &[("read_file", json!({"file": "a"}))]);
-        let src = source(vec![asking, StubSource::prose("klaar")]);
-        let (outcome, _sink) = drive(&reg, &src, &[Msg::user("vraag")], &ctx(), 5, |l| l.context_ceiling(1)).await;
+        let asking = StubSource::calls_for("work", &[("read_file", json!({"file": "a"}))]);
+        let src = source(vec![asking, StubSource::prose("done")]);
+        let (outcome, _sink) = drive(&reg, &src, &[Msg::user("question")], &ctx(), 5, |l| l.context_ceiling(1)).await;
         assert!(matches!(outcome, LoopOutcome::CapReached { incomplete_reason, .. }
             if incomplete_reason == CONTEXT_LIMIT_REASON));
         assert_eq!(turns(&src), 0);
@@ -2263,10 +2251,10 @@ mod tests {
     #[tokio::test]
     async fn a_budget_of_zero_still_leaves_the_loop_one_request() {
         let reg = one(StubTool::new("read_file"));
-        let src = source(vec![StubSource::prose("een enkele beurt volstond")]);
-        let (outcome, _sink) = drive(&reg, &src, &[Msg::user("vraag")], &ctx(), 0, |l| l).await;
-        assert!(matches!(outcome, LoopOutcome::Completed { .. }), "budget 0 mag de lus niet leeg maken: {outcome:?}");
-        assert_eq!(turns(&src), 1, "één verzoek, niet nul");
+        let src = source(vec![StubSource::prose("a single turn sufficed")]);
+        let (outcome, _sink) = drive(&reg, &src, &[Msg::user("question")], &ctx(), 0, |l| l).await;
+        assert!(matches!(outcome, LoopOutcome::Completed { .. }), "a budget of 0 must not empty the loop: {outcome:?}");
+        assert_eq!(turns(&src), 1, "one request, not zero");
     }
 
     #[tokio::test]
@@ -2280,20 +2268,20 @@ mod tests {
         ]);
         let src = source(vec![
             StubSource::calls_for(
-                "lees en schrijf",
+                "read and write",
                 &[("read_file", json!({"file": "a"})), ("edit_file", json!({"file": "b"}))],
             ),
-            StubSource::prose("klaar"),
+            StubSource::prose("done"),
         ]);
         let started = std::time::Instant::now();
-        let (outcome, sink) = drive(&reg, &src, &[Msg::user("vraag")], &ctx(), 4, |l| l).await;
+        let (outcome, sink) = drive(&reg, &src, &[Msg::user("question")], &ctx(), 4, |l| l).await;
         let elapsed = started.elapsed();
         assert!(matches!(outcome, LoopOutcome::Completed { .. }));
-        assert!(elapsed >= std::time::Duration::from_millis(55), "serialiteit moet meetbaar zijn: {elapsed:?}");
+        assert!(elapsed >= std::time::Duration::from_millis(55), "seriality must be measurable: {elapsed:?}");
         let lines = sink.lines();
         let read = lines.iter().position(|l| l.starts_with("toolcall")).unwrap();
         let write = lines.iter().position(|l| l.starts_with("filechange")).unwrap();
-        assert!(read < write, "de kaarten volgen het model, niet de afloop: {lines:?}");
+        assert!(read < write, "the cards follow the model, not the finish: {lines:?}");
     }
 
     #[tokio::test]
@@ -2310,17 +2298,17 @@ mod tests {
         let reg = ToolRegistry::new(vec![Box::new(reader_a), Box::new(reader_b)]);
         let src = source(vec![
             StubSource::calls_for(
-                "twee lezingen",
-                &[("grep", json!({"file": "twee"})), ("read_file", json!({"file": "een"}))],
+                "two reads",
+                &[("grep", json!({"file": "second"})), ("read_file", json!({"file": "first"}))],
             ),
-            StubSource::prose("klaar"),
+            StubSource::prose("done"),
         ]);
-        let (outcome, sink) = drive(&reg, &src, &[Msg::user("vraag")], &ctx(), 4, |l| l).await;
+        let (outcome, sink) = drive(&reg, &src, &[Msg::user("question")], &ctx(), 4, |l| l).await;
         let LoopOutcome::Completed { steps, .. } = &outcome else { panic!("got {outcome:?}") };
-        assert_eq!(gate.peak(), 2, "de calls hebben elkander werkelijk gepasseerd");
+        assert_eq!(gate.peak(), 2, "the calls really passed each other");
         assert_eq!(steps[0].calls[0].tool, "grep");
-        assert_eq!(steps[0].results[0].output, "(grep twee)");
-        assert_eq!(steps[0].results[1].output, "(read_file een)");
+        assert_eq!(steps[0].results[0].output, "(grep second)");
+        assert_eq!(steps[0].results[1].output, "(read_file first)");
         let lines = sink.lines();
         let positions: Vec<usize> = ["toolcall item-1 grep", "toolcall item-2 read_file"]
             .iter()
@@ -2331,11 +2319,11 @@ mod tests {
                     .unwrap_or_else(|| panic!("missing {needle} in {lines:?}"))
             })
             .collect();
-        assert!(positions[0] < positions[1], "de kaarten volgen het model: {lines:?}");
+        assert!(positions[0] < positions[1], "the cards follow the model: {lines:?}");
         let between = &lines[positions[0] + 1..positions[1]];
         assert!(
             between.iter().all(|l| l.starts_with("open toolcall item-2 ")),
-            "geen vreemde rij tussen twee kaarten: {lines:?}"
+            "no foreign row between two cards: {lines:?}"
         );
         let observations: Vec<&str> =
             outcome.messages().iter().filter(|m| m.role == "user").map(|m| m.content.as_str()).collect();
@@ -2351,8 +2339,8 @@ mod tests {
         reader.delay = Some(std::time::Duration::from_millis(30));
         let reg = one(reader);
         let asks: Vec<(&str, Value)> = (1..=4).map(|n| ("read_file", json!({"file": format!("f{n}")}))).collect();
-        let src = source(vec![StubSource::calls_for("vier keer", &asks), StubSource::prose("klaar")]);
-        let (outcome, sink) = drive(&reg, &src, &[Msg::user("vraag")], &ctx(), 4, |l| l).await;
+        let src = source(vec![StubSource::calls_for("four times", &asks), StubSource::prose("done")]);
+        let (outcome, sink) = drive(&reg, &src, &[Msg::user("question")], &ctx(), 4, |l| l).await;
         let LoopOutcome::Completed { steps, .. } = &outcome else { panic!("got {outcome:?}") };
         assert_eq!(steps[0].results.len(), 4);
         assert_eq!(steps[0].results.iter().filter(|r| r.ok).count(), 4);
@@ -2366,7 +2354,7 @@ mod tests {
             .filter(|l| l.starts_with("toolcall item-"))
             .map(|l| l.split_whitespace().nth(1).unwrap_or_default().to_string())
             .collect();
-        assert_eq!(ids, vec!["item-1", "item-2", "item-3", "item-4"], "de kaarten volgen het model");
+        assert_eq!(ids, vec!["item-1", "item-2", "item-3", "item-4"], "the cards follow the model");
     }
 
     #[tokio::test]
@@ -2376,15 +2364,15 @@ mod tests {
         big.inner.parallel = true;
         let reg = ToolRegistry::new(vec![Box::new(big)]);
         let src = source(vec![
-            StubSource::calls_for("grote uitvoer", &[("read_file", json!({"file": "groot"}))]),
-            StubSource::prose("klaar"),
+            StubSource::calls_for("large output", &[("read_file", json!({"file": "big"}))]),
+            StubSource::prose("done"),
         ]);
-        let (outcome, _sink) = drive(&reg, &src, &[Msg::user("vraag")], &ctx(), 4, |l| l).await;
-        let obs = outcome.messages().iter().find(|m| m.role == "user").expect("observatie");
+        let (outcome, _sink) = drive(&reg, &src, &[Msg::user("question")], &ctx(), 4, |l| l).await;
+        let obs = outcome.messages().iter().find(|m| m.role == "user").expect("the observation");
         assert!(obs.content.contains("output truncated"), "{}", &obs.content[..120]);
-        assert!(obs.content.starts_with("Tool observation"), "kop blijft vooraan");
-        assert!(obs.content.ends_with('y'), "staart blijft bewaard");
-        assert!(obs.content.chars().count() <= CAP + 14, "ouder dan het plafond: {}", obs.content.chars().count());
+        assert!(obs.content.starts_with("Tool observation"), "the head stays in front");
+        assert!(obs.content.ends_with('y'), "the tail is kept");
+        assert!(obs.content.chars().count() <= CAP + 14, "over the ceiling: {}", obs.content.chars().count());
     }
 
     struct StubToolWithOutput {
