@@ -97,7 +97,10 @@ fn chatknoppen_staan_op_volgorde_boven_het_invoerveld() {
     narrow.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(650.0, 360.0)));
     ctx.run_ui(narrow.clone(), |ui| app.paint(ui)).drop_without_applying_deltas();
     let out = ctx.run_ui(narrow, |ui| app.paint(ui));
-    let composer = egui::containers::PanelState::load(&ctx, egui::Id::new("composer")).unwrap().outer_rect;
+    let composer =
+        egui::containers::PanelState::load(&ctx, baudet_ui::panel_id(baudet_ui::root_ui_id(&ctx), &["composer"]))
+            .unwrap()
+            .outer_rect;
     let visible_text = |label| {
         out.shapes
             .iter()

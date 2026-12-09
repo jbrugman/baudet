@@ -141,7 +141,7 @@ fn file_tree_controls(
             .horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = palette::ACTION_SPACING;
                 let refresh = ui
-                    .scope_builder(egui::UiBuilder::new().id(root.with((TREE_REFRESH, "refresh"))), |ui| {
+                    .scope_builder(egui::UiBuilder::new().scope_id(root.with((TREE_REFRESH, "refresh"))), |ui| {
                         ui.button(Texts::get(Key::FileTreeRefreshButton))
                             .on_hover_text(Texts::get(Key::TipFileTreeRefresh))
                             .clicked()
@@ -193,6 +193,25 @@ fn file_tree_controls(
 }
 
 pub const SIDEBAR_ADD: &str = "sidebar-add-project";
+
+pub(crate) const CONTENT_SCOPE: &str = "content";
+
+/// The [`egui::Id`] a panel is stored under: a panel salts the scope of the ui it is shown in.
+pub fn panel_id(root: egui::Id, salts: &[&str]) -> egui::Id {
+    salts.iter().fold(root, |id, salt| id.with_salt(egui::IdSalt::new(salt)))
+}
+
+/// The [`egui::Id`] of a panel shown inside the content of the side panel called `panel`.
+pub fn side_panel_id(root: egui::Id, panel: &str, salt: &str) -> egui::Id {
+    panel_id(root, &[panel, CONTENT_SCOPE, salt])
+}
+
+/// The [`egui::Id`] of a panel shown inside the central column, which egui nests in two unnamed child ui's.
+pub fn central_panel_id(root: egui::Id, salt: &str) -> egui::Id {
+    // A child ui salts its parent with `Id::with`, which re-hashes the salt, unlike a panel.
+    let child = |id: egui::Id| id.with(egui::IdSalt::new("child"));
+    child(child(root)).with_salt(egui::IdSalt::new(salt))
+}
 
 pub const ASK_OK: &str = "sidebar-ask-ok";
 pub const CONFIRM_YES: &str = "sidebar-confirm-yes";
@@ -273,6 +292,7 @@ fn side_panel(
     let max = max.min(ui.available_width()).floor().max(0.0);
     let visible = visible.min(max);
     let left = id == "projects";
+    let content_id = panel_id(root_ui_id(ui.ctx()), &[id, CONTENT_SCOPE]);
     let response = panel
         .resizable(false)
         .show_separator_line(false)
@@ -280,7 +300,7 @@ fn side_panel(
         .frame(egui::Frame::side_top_panel(ui.style()))
         .show(ui, |ui| {
             if visible > 0.0 {
-                let mut content = ui.new_child(egui::UiBuilder::new().id_salt("content"));
+                let mut content = ui.new_child(egui::UiBuilder::new().scope_id(content_id));
                 content.set_clip_rect(ui.clip_rect().intersect(content.max_rect()));
                 body(&mut content);
             }
@@ -313,7 +333,7 @@ pub fn project_sidebar(
         let root = crate::app::root_ui_id(ui.ctx());
         if ui
             .scope_builder(
-                egui::UiBuilder::new().id(root.with((SIDEBAR_ADD, "add"))).sense(egui::Sense::click()),
+                egui::UiBuilder::new().scope_id(root.with((SIDEBAR_ADD, "add"))).sense(egui::Sense::click()),
                 |ui| {
                     ui.add(egui::Button::new(Texts::get(Key::AddProjectButton)).sense(egui::Sense::hover()))
                         .on_hover_text(Texts::get(Key::TipAdd));
@@ -327,86 +347,89 @@ pub fn project_sidebar(
         }
 
         // Reserve space for project permissions before allocating the scrolling tree.
-        let footer_id = egui::Id::new("project-details");
+        let footer_salt = "project-details";
+        let footer_id = side_panel_id(root_ui_id(ui.ctx()), "projects", footer_salt);
         let previous = egui::containers::PanelState::load(ui.ctx(), footer_id);
-        let footer = Panel::bottom(footer_id).frame(egui::Frame::NONE).show(ui, |ui| match model.permission_state() {
-            None => {
-                ui.horizontal(|ui| {
-                    ui.label(Texts::get(Key::LinkedFolderLabel));
-                    ui.label(dim(Texts::get(Key::NoLinkedFolder)));
-                });
-            }
-            Some(state) => {
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.strong(Texts::get(Key::FolderPermissionsTitle));
-                    ScrollArea::horizontal().id_salt("project-folder").show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(Texts::get(Key::LinkedFolderLabel));
-                            ui.add(
-                                egui::Label::new(
-                                    state.folder.as_deref().unwrap_or_else(|| Texts::get(Key::NoLinkedFolder)),
-                                )
-                                .extend(),
-                            );
-                        });
+        let footer =
+            Panel::bottom(footer_salt).frame(egui::Frame::NONE).show(ui, |ui| match model.permission_state() {
+                None => {
+                    ui.horizontal(|ui| {
+                        ui.label(Texts::get(Key::LinkedFolderLabel));
+                        ui.label(dim(Texts::get(Key::NoLinkedFolder)));
                     });
-                    if let Some(capability) = &state.disk_capability {
-                        ui.label(dim(capability.clone()));
-                    }
-                    permission_boxes(ui, &state, model);
-                    if let Some(project) = model.selected_project() {
-                        let mut codex_mode = project.codex_mode_enabled();
-                        let hint = if !baudet_projects::Project::supports_codex_mode() {
-                            Key::CodexModeUnsupported
-                        } else if !project.can_enable_codex_mode() {
-                            Key::CodexModeNeedsExecute
-                        } else {
-                            Key::TipCodexMode
-                        };
-                        let toggle = ui
-                            .add_enabled(
-                                project.can_enable_codex_mode(),
-                                egui::Checkbox::new(&mut codex_mode, Texts::get(Key::CodexMode)),
-                            )
-                            .on_disabled_hover_text(Texts::get(hint))
-                            .on_hover_text(Texts::get(hint));
-                        if toggle.changed() {
-                            if let Err(error) = model.catalog().set_codex_mode(&project.id, codex_mode) {
-                                intents.push(SidebarIntent::ProjectSettingsError(error.to_string()));
-                            }
+                }
+                Some(state) => {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.strong(Texts::get(Key::FolderPermissionsTitle));
+                        ScrollArea::horizontal().id_salt("project-folder").show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(Texts::get(Key::LinkedFolderLabel));
+                                ui.add(
+                                    egui::Label::new(
+                                        state.folder.as_deref().unwrap_or_else(|| Texts::get(Key::NoLinkedFolder)),
+                                    )
+                                    .extend(),
+                                );
+                            });
+                        });
+                        if let Some(capability) = &state.disk_capability {
+                            ui.label(dim(capability.clone()));
                         }
-                        if hint == Key::CodexModeUnsupported {
-                            ui.label(dim(Texts::get(hint)));
-                        }
-                        if codex_mode {
-                            ui.colored_label(crate::palette::DIFF_REMOVED, Texts::get(Key::WarningCodexMode));
-                            let mut trust_elevated = project.trust_elevated_enabled();
-                            let trust_toggle = ui
+                        permission_boxes(ui, &state, model);
+                        if let Some(project) = model.selected_project() {
+                            let mut codex_mode = project.codex_mode_enabled();
+                            let hint = if !baudet_projects::Project::supports_codex_mode() {
+                                Key::CodexModeUnsupported
+                            } else if !project.can_enable_codex_mode() {
+                                Key::CodexModeNeedsExecute
+                            } else {
+                                Key::TipCodexMode
+                            };
+                            let toggle = ui
                                 .add_enabled(
-                                    codex_mode,
-                                    egui::Checkbox::new(&mut trust_elevated, Texts::get(Key::TrustElevated)),
+                                    project.can_enable_codex_mode(),
+                                    egui::Checkbox::new(&mut codex_mode, Texts::get(Key::CodexMode)),
                                 )
-                                .on_hover_text(Texts::get(Key::TipTrustElevated));
-                            if trust_toggle.changed() {
-                                if let Err(error) = model.catalog().set_trust_elevated(&project.id, trust_elevated) {
+                                .on_disabled_hover_text(Texts::get(hint))
+                                .on_hover_text(Texts::get(hint));
+                            if toggle.changed() {
+                                if let Err(error) = model.catalog().set_codex_mode(&project.id, codex_mode) {
                                     intents.push(SidebarIntent::ProjectSettingsError(error.to_string()));
                                 }
                             }
+                            if hint == Key::CodexModeUnsupported {
+                                ui.label(dim(Texts::get(hint)));
+                            }
+                            if codex_mode {
+                                ui.colored_label(crate::palette::DIFF_REMOVED, Texts::get(Key::WarningCodexMode));
+                                let mut trust_elevated = project.trust_elevated_enabled();
+                                let trust_toggle = ui
+                                    .add_enabled(
+                                        codex_mode,
+                                        egui::Checkbox::new(&mut trust_elevated, Texts::get(Key::TrustElevated)),
+                                    )
+                                    .on_hover_text(Texts::get(Key::TipTrustElevated));
+                                if trust_toggle.changed() {
+                                    if let Err(error) = model.catalog().set_trust_elevated(&project.id, trust_elevated)
+                                    {
+                                        intents.push(SidebarIntent::ProjectSettingsError(error.to_string()));
+                                    }
+                                }
+                            }
+                            let mut enabled = project.agent_instructions;
+                            let toggle = ui
+                                .add_enabled(
+                                    project.can_load_agent_instructions(),
+                                    egui::Checkbox::new(&mut enabled, Texts::get(Key::ProjectInstructionsSkills)),
+                                )
+                                .on_hover_text(Texts::get(Key::TipProjectInstructionsSkills));
+                            if toggle.changed() {
+                                let _ = model.catalog().set_agent_instructions(&project.id, enabled);
+                            }
                         }
-                        let mut enabled = project.agent_instructions;
-                        let toggle = ui
-                            .add_enabled(
-                                project.can_load_agent_instructions(),
-                                egui::Checkbox::new(&mut enabled, Texts::get(Key::ProjectInstructionsSkills)),
-                            )
-                            .on_hover_text(Texts::get(Key::TipProjectInstructionsSkills));
-                        if toggle.changed() {
-                            let _ = model.catalog().set_agent_instructions(&project.id, enabled);
-                        }
-                    }
-                });
-            }
-        });
+                    });
+                }
+            });
         if previous.map(|state| state.size().y) != Some(footer.response.rect.height()) {
             ui.ctx().request_repaint();
         }
@@ -526,7 +549,7 @@ pub fn ask_dialog(ui: &mut Ui, model: &mut SidebarModel) -> Vec<SidebarIntent> {
     }
     let (hoek, afmeting) = vraag_vensterhoek(ui.ctx());
     egui::Window::new(Texts::get(ask_title(model)))
-        .id(egui::Id::new("ask-dialog"))
+        .id(egui::Id::unique("ask-dialog"))
         .current_pos(hoek)
         .default_size(afmeting)
         .movable(false)
@@ -577,7 +600,9 @@ fn ask_and_confirm(ui: &mut Ui, model: &mut SidebarModel, intents: &mut Vec<Side
             let submitted = field.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let ok = ui
                 .scope_builder(
-                    egui::UiBuilder::new().id(root_ui_id(ui.ctx()).with((ASK_OK, "ok"))).sense(egui::Sense::click()),
+                    egui::UiBuilder::new()
+                        .scope_id(root_ui_id(ui.ctx()).with((ASK_OK, "ok")))
+                        .sense(egui::Sense::click()),
                     |ui| {
                         ui.add(egui::Button::new(Texts::get(Key::Yes)).sense(egui::Sense::hover()));
                     },
@@ -600,7 +625,7 @@ fn ask_and_confirm(ui: &mut Ui, model: &mut SidebarModel, intents: &mut Vec<Side
             let yes = ui
                 .scope_builder(
                     egui::UiBuilder::new()
-                        .id(root_ui_id(ui.ctx()).with((CONFIRM_YES, "yes")))
+                        .scope_id(root_ui_id(ui.ctx()).with((CONFIRM_YES, "yes")))
                         .sense(egui::Sense::click()),
                     |ui| {
                         ui.add(egui::Button::new(Texts::get(Key::DeleteButton)).sense(egui::Sense::hover()));
@@ -642,7 +667,7 @@ fn row_menu(
 ) {
     let picked = egui::Popup::context_menu(row)
         .show(|ui: &mut Ui| {
-            ui.scope_builder(egui::UiBuilder::new().id(crate::app::root_ui_id(ui.ctx()).with(ROW_MENU)), |ui| {
+            ui.scope_builder(egui::UiBuilder::new().scope_id(crate::app::root_ui_id(ui.ctx()).with(ROW_MENU)), |ui| {
                 menu_item(ui, model, project.as_deref(), session.as_deref())
             })
             .inner
@@ -872,7 +897,7 @@ fn file_row(ui: &mut Ui, path: &Path, change: Option<ChangeKind>, root: &Path, a
             )
             .on_hover_text(path.display().to_string());
         });
-        actions.interact(ui, egui::Id::new(("file-row", path)), root, path);
+        actions.interact(ui, egui::Id::unique(("file-row", path)), root, path);
     });
 }
 
@@ -998,7 +1023,7 @@ fn change_row(ui: &mut Ui, file: &ChangedFile, root: &Path, actions: &mut FileRo
                 });
             }
         });
-        actions.interact(ui, egui::Id::new(("change-row", &file.path)), root, &root.join(&file.path));
+        actions.interact(ui, egui::Id::unique(("change-row", &file.path)), root, &root.join(&file.path));
     });
 }
 
@@ -1097,7 +1122,7 @@ impl egui::Widget for Toggle {
     fn ui(self, ui: &mut Ui) -> egui::Response {
         let right_side = self.right_side;
         let response = ui
-            .scope_builder(egui::UiBuilder::new().id(self.id).sense(egui::Sense::click()), |ui| {
+            .scope_builder(egui::UiBuilder::new().scope_id(self.id).sense(egui::Sense::click()), |ui| {
                 ui.add(
                     egui::Button::new("").min_size(egui::vec2(TOGGLE_WIDTH, TOGGLE_SIZE)).sense(egui::Sense::hover()),
                 );

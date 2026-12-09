@@ -103,6 +103,8 @@ pub struct TranscriptApp {
     shot: Option<std::path::PathBuf>,
     frames: u32,
     shot_done: bool,
+    shot_requested: bool,
+    shot_pixels: Arc<std::sync::Mutex<Option<Arc<ColorImage>>>>,
     fetch_models_on_start: bool,
     shot_send: Option<String>,
     workspace: Workspace,
@@ -197,6 +199,8 @@ impl TranscriptApp {
             shot: None,
             frames: 0,
             shot_done: false,
+            shot_requested: false,
+            shot_pixels: Arc::default(),
             fetch_models_on_start: false,
             shot_send: None,
             workspace: Workspace::default(),
@@ -606,7 +610,7 @@ impl TranscriptApp {
                             let clicked = ui
                                 .scope_builder(
                                     UiBuilder::new()
-                                        .id(root.with((TABSTRIP, candidate.label())))
+                                        .scope_id(root.with((TABSTRIP, candidate.label())))
                                         .max_rect(slot)
                                         .layout(egui::Layout::top_down(egui::Align::Center)),
                                     |ui| {
@@ -892,7 +896,7 @@ pub const COMPOSER_FIELD: &str = "composer-field";
 
 // Use the root address for toolbar controls and tests.
 pub fn root_ui_id(ctx: &egui::Context) -> Id {
-    Id::new((ctx.viewport_id(), "__top_ui"))
+    ctx.viewport_id().root_ui_id()
 }
 
 impl TranscriptApp {
@@ -928,7 +932,7 @@ impl TranscriptApp {
         } else {
             (Key::HelpGuide, Key::HelpBodyChat)
         };
-        let modal = egui::Modal::new(Id::new("baudet-help")).show(ctx, |ui| {
+        let modal = egui::Modal::new(Id::unique("baudet-help")).show(ctx, |ui| {
             ui.set_width(620.0_f32.min((ctx.content_rect().width() - 32.0).max(1.0)));
             ui.heading(Texts::get(title));
             if about {
@@ -1266,22 +1270,22 @@ impl TranscriptApp {
         }
         let listing_settled = !self.fetch_models_on_start || self.settings.listing_answered();
         let settled = !self.busy && !self.rows.is_empty() && listing_settled;
-        if settled || self.frames >= Self::SHOT_FRAMES {
+        if !self.shot_requested && (settled || self.frames >= Self::SHOT_FRAMES) {
             if !settled {
                 eprintln!(
                     "screenshot: the turn had not settled after {} frames; writing the window as-is",
                     self.frames
                 );
             }
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+            self.shot_requested = true;
+            let arrived = Arc::clone(&self.shot_pixels);
+            ctx.request_screenshot(move |image| {
+                *arrived.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(image);
+            });
         }
-        let picture = ctx.input(|i| {
-            i.events.iter().find_map(|event| match event {
-                egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                _ => None,
-            })
-        });
-        let Some(picture) = picture else { return };
+        let Some(picture) = self.shot_pixels.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take() else {
+            return;
+        };
         if let Err(error) = write_png(&path, &picture) {
             eprintln!("could not write the picture to {}: {error}", path.display());
             std::process::exit(1);
@@ -1349,6 +1353,11 @@ impl Drop for TranscriptApp {
 #[cfg(test)]
 mod geometry_tests {
     use super::*;
+
+    // A panel stores its state under a child id of the ui it is shown in, which is the root ui here.
+    fn panel_state(ctx: &egui::Context, salt: &str) -> egui::containers::PanelState {
+        egui::containers::PanelState::load(ctx, root_ui_id(ctx).with_salt(egui::IdSalt::new(salt))).unwrap()
+    }
 
     fn isolated_app() -> (tempfile::TempDir, TranscriptApp) {
         let root = tempfile::tempdir().unwrap();
@@ -1476,6 +1485,7 @@ mod geometry_tests {
                     egui::Event::MouseWheel {
                         unit: egui::MouseWheelUnit::Point,
                         phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
                         delta: egui::vec2(0.0, wheel),
                         modifiers: egui::Modifiers::NONE,
                     },
@@ -2131,7 +2141,7 @@ mod geometry_tests {
             out.textures_delta.clear();
             out
         };
-        let panel = |id| egui::containers::PanelState::load(&ctx, egui::Id::new(id)).unwrap().outer_rect;
+        let panel = |id| panel_state(&ctx, id).outer_rect;
         let text = |out: &egui::FullOutput, label: &str| {
             out.shapes
                 .iter()
@@ -2246,7 +2256,12 @@ mod geometry_tests {
         };
         paint(Vec::new());
         let out = paint(Vec::new());
-        let card = egui::containers::PanelState::load(&ctx, egui::Id::new("tool-approval")).unwrap().outer_rect;
+        let card = egui::containers::PanelState::load(
+            &ctx,
+            crate::panels::central_panel_id(root_ui_id(&ctx), "tool-approval"),
+        )
+        .unwrap()
+        .outer_rect;
         let locate_button = |key| {
             out.shapes.iter().find_map(|shape| match &shape.shape {
                 egui::Shape::Text(text) if text.galley.text() == Texts::get(key) => {
@@ -2427,7 +2442,7 @@ mod geometry_tests {
             assert!(stop.left() > reasoning.right());
         };
         let grips = |out: &egui::FullOutput| {
-            let panel = egui::containers::PanelState::load(&ctx, egui::Id::new("composer")).unwrap().outer_rect;
+            let panel = panel_state(&ctx, "composer").outer_rect;
             let mut grips: Vec<_> = out
                 .shapes
                 .iter()
@@ -2496,8 +2511,7 @@ mod geometry_tests {
                 ..Default::default()
             };
             let output = ctx.run_ui(input, |ui| app.paint(ui));
-            let widths = ["projects", "filetree"]
-                .map(|id| egui::containers::PanelState::load(&ctx, egui::Id::new(id)).unwrap().size().x);
+            let widths = ["projects", "filetree"].map(|id| panel_state(&ctx, id).size().x);
             assert_eq!(widths, expected);
             assert_eq!(app.side_widths, Some([93.0, 107.0]));
             assert!(!output.viewport_output.values().flat_map(|viewport| &viewport.commands).any(|command| matches!(
@@ -2533,7 +2547,7 @@ mod geometry_tests {
         };
         ctx.run_ui(input, |ui| reopened.paint(ui)).drop_without_applying_deltas();
         for (id, width) in [("projects", 245.0), ("filetree", 365.0)] {
-            let panel = egui::containers::PanelState::load(&ctx, egui::Id::new(id)).unwrap();
+            let panel = panel_state(&ctx, id);
             assert_eq!(panel.size().x, width);
         }
     }
@@ -3857,11 +3871,11 @@ fn live_backend(
 }
 
 fn write_png(path: &std::path::Path, picture: &ColorImage) -> Result<(), String> {
-    let [width, height] = picture.size;
+    let [width, height] = picture.resolution();
     if width == 0 || height == 0 {
         return Err("the window drew nothing".to_string());
     }
-    let bytes: Vec<u8> = picture.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
+    let bytes: Vec<u8> = picture.pixels().iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
     }

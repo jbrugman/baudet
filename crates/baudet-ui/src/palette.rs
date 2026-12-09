@@ -89,7 +89,7 @@ pub fn install(ctx: &Context) {
     v.widgets.inactive.bg_stroke = Stroke::new(1.0, BUTTON_BORDER);
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
     v.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
-    v.code_bg_color = CARD;
+    v.code.bg_color = CARD;
     ctx.set_visuals_of(egui::Theme::Dark, v);
 
     ctx.style_mut_of(egui::Theme::Dark, |style| {

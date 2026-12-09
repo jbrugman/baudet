@@ -50,7 +50,7 @@ pub(crate) fn show(ui: &mut Ui, source: &str, show_text: impl FnOnce(&mut Ui, &s
         return;
     }
 
-    let key = egui::Id::new(("svg-preview", source));
+    let key = egui::Id::unique(("svg-preview", source));
     let cached = ui.ctx().data_mut(|data| data.get_temp::<Preview>(key));
     let state = cached.unwrap_or_else(|| {
         let (sender, receiver) = mpsc::channel();
@@ -82,7 +82,7 @@ pub(crate) fn show(ui: &mut Ui, source: &str, show_text: impl FnOnce(&mut Ui, &s
     };
     match texture {
         Ok(texture) => {
-            let size = texture.size_vec2();
+            let size = texture.resolution_vec2();
             let scale = (ui.available_width().max(1.0) / size.x).min(1.0);
             ui.image((texture.id(), size * scale));
         }

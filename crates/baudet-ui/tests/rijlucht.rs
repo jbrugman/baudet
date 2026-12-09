@@ -35,7 +35,11 @@ fn settings() -> Geschilderd {
         });
     });
     let vormen: Vec<egui::Shape> = out.shapes.iter().map(|c| c.shape.clone()).collect();
-    let panel = |id| egui::containers::PanelState::load(&ctx, egui::Id::new(id)).unwrap().outer_rect;
+    let panel = |id| {
+        egui::containers::PanelState::load(&ctx, baudet_ui::panel_id(baudet_ui::root_ui_id(&ctx), &[id]))
+            .unwrap()
+            .outer_rect
+    };
     let midden = panel("projects").right()..=panel("filetree").left();
     out.drop_without_applying_deltas();
     drop(ctx);
