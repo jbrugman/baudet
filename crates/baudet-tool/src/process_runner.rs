@@ -364,7 +364,7 @@ mod tests {
 
     fn sh(script: &str, timeout: Duration) -> ProcessOutcome {
         let dir = std::env::temp_dir();
-        ProcessRunner::run(&["/bin/sh", "-c", script], &dir, timeout).expect("sh moet hier starten")
+        ProcessRunner::run(&["/bin/sh", "-c", script], &dir, timeout).expect("sh must start here")
     }
 
     #[test]
@@ -381,18 +381,18 @@ mod tests {
     #[test]
     fn it_keeps_the_exit_code_of_a_clean_run() {
         let result = sh("exit 3", Duration::from_secs(10));
-        assert_eq!(result.exit_code, Some(3), "de code moet heel blijven, die is de feedback voor het model");
+        assert_eq!(result.exit_code, Some(3), "the exit code must survive, it is the feedback for the model");
         assert!(!result.timed_out);
     }
 
     #[test]
     fn it_captures_both_streams_without_mixing_them() {
-        let result = sh("echo naar-stdout; echo naar-stderr >&2", Duration::from_secs(10));
+        let result = sh("echo to-stdout; echo to-stderr >&2", Duration::from_secs(10));
         assert_eq!(result.exit_code, Some(0));
-        assert_eq!(result.stdout.text, "naar-stdout\n");
-        assert_eq!(result.stderr.text, "naar-stderr\n");
-        assert_eq!(result.stdout.length, 12);
-        assert_eq!(result.stderr.length, 12);
+        assert_eq!(result.stdout.text, "to-stdout\n");
+        assert_eq!(result.stderr.text, "to-stderr\n");
+        assert_eq!(result.stdout.length, 10);
+        assert_eq!(result.stderr.length, 10);
     }
 
     #[test]
@@ -400,8 +400,8 @@ mod tests {
         let started = Instant::now();
         let result = sh("sleep 2", Duration::from_millis(200));
         assert!(result.timed_out);
-        assert_eq!(result.exit_code, None, "een gedoofd proces heeft geen exit code");
-        assert!(started.elapsed() < Duration::from_secs(2), "de timeout moet echt doven, niet wachten");
+        assert_eq!(result.exit_code, None, "a killed process has no exit code");
+        assert!(started.elapsed() < Duration::from_secs(2), "the timeout must really kill, not wait");
     }
 
     #[test]
@@ -417,29 +417,29 @@ mod tests {
     #[test]
     fn a_chatty_run_neither_hangs_the_pipe_nor_floods_the_text() {
         let result = sh(
-            "for i in $(seq 1 8000); do echo 'regel met tekst om wat breedte te vullen'; done",
+            "for i in $(seq 1 8000); do echo 'a line of text to take up some width'; done",
             Duration::from_secs(30),
         );
-        assert!(result.stdout.length > CAP_BYTES * 4, "de stream moet echt boven de cap uit komen");
+        assert!(result.stdout.length > CAP_BYTES * 4, "the stream must really exceed the cap");
         assert!(result.stdout.truncated);
-        assert!(result.stdout.text.len() < result.stdout.length, "de bewaarde tekst blijft onder wat er was");
+        assert!(result.stdout.text.len() < result.stdout.length, "the kept text stays below what there was");
         assert!(result.stdout.text.contains("[... ") && result.stdout.text.contains("bytes omitted ...]"));
-        assert_eq!(result.exit_code, Some(0), "de run liep gewoon af, ook bij knipping");
+        assert_eq!(result.exit_code, Some(0), "the run finished normally, even when cut");
     }
 
     #[test]
     fn the_kept_tail_holds_the_last_lines_because_failures_report_there() {
-        let result = sh("for i in $(seq 1 8000); do echo $i; done; echo LAATSTE-REGEL", Duration::from_secs(30));
+        let result = sh("for i in $(seq 1 8000); do echo $i; done; echo LAST-LINE", Duration::from_secs(30));
         assert!(result.stdout.truncated);
-        assert!(result.stdout.text.contains("LAATSTE-REGEL"), "zonder staart zou de faal-regel ontbreken");
+        assert!(result.stdout.text.contains("LAST-LINE"), "without the tail the failing line would be missing");
     }
 
     #[test]
     fn a_small_output_is_kept_whole_without_any_marker() {
-        let result = sh("echo klein", Duration::from_secs(10));
+        let result = sh("echo small", Duration::from_secs(10));
         assert!(!result.stdout.truncated);
         assert!(!result.stdout.text.contains("omitted"));
-        assert_eq!(result.stdout.text, "klein\n");
+        assert_eq!(result.stdout.text, "small\n");
     }
 
     #[test]
@@ -447,32 +447,32 @@ mod tests {
         let quiet = sh("true", Duration::from_secs(10));
         assert_eq!(quiet.body(), "\n(no output)");
 
-        let loud = sh("echo hallo", Duration::from_secs(10));
-        assert_eq!(loud.body(), "\n--- stdout ---\nhallo\n");
+        let loud = sh("echo hello", Duration::from_secs(10));
+        assert_eq!(loud.body(), "\n--- stdout ---\nhello\n");
     }
 
     #[test]
     fn a_truncated_stream_says_how_many_bytes_it_read() {
-        let mut captured = Captured { text: "kop".into(), truncated: true, length: 99_999 };
-        assert_eq!(captured.section("stdout"), "\n--- stdout (truncated, 99999 bytes read) ---\nkop");
+        let mut captured = Captured { text: "head".into(), truncated: true, length: 99_999 };
+        assert_eq!(captured.section("stdout"), "\n--- stdout (truncated, 99999 bytes read) ---\nhead");
         captured.truncated = false;
-        assert_eq!(captured.section("stdout"), "\n--- stdout ---\nkop");
+        assert_eq!(captured.section("stdout"), "\n--- stdout ---\nhead");
         captured.length = 0;
-        assert_eq!(captured.section("stdout"), "", "niets gevangen is geen sectie");
+        assert_eq!(captured.section("stdout"), "", "nothing captured is no section");
     }
 
     #[test]
     fn a_drain_that_outlives_the_run_does_not_outrun_the_join_cap() {
         let handle = thread::spawn(|| {
             thread::sleep(Duration::from_secs(2));
-            Captured { text: "te laat".into(), truncated: false, length: 7 }
+            Captured { text: "too late".into(), truncated: false, length: 8 }
         });
         let started = Instant::now();
         let captured = collect_drain(handle);
         let waited = started.elapsed();
-        assert_eq!(captured, Captured::default(), "wat na de cap valt, is niet meer van deze run");
-        assert!(waited >= Duration::from_millis(900), "de cap mag niet weggeslopen worden: {waited:?}");
-        assert!(waited < Duration::from_millis(1_600), "de aanroeper moet bij de cap stoppen: {waited:?}");
+        assert_eq!(captured, Captured::default(), "what arrives after the cap is no longer part of this run");
+        assert!(waited >= Duration::from_millis(900), "the cap must not be slipped past: {waited:?}");
+        assert!(waited < Duration::from_millis(1_600), "the caller must stop at the cap: {waited:?}");
     }
 
     #[test]
@@ -493,15 +493,15 @@ mod tests {
             |_| {},
             || stopped.load(Ordering::Relaxed),
         )
-        .expect("sh moet hier starten");
+        .expect("sh must start here");
         flipper.join().unwrap();
 
-        assert!(outcome.interrupted, "de gebruiker heeft het stoppend, dat moet de run zeggen");
-        assert!(!outcome.timed_out, "een stop is geen timeout, die melding zou het model bedriegen");
-        assert_eq!(outcome.exit_code, None, "een gedoofd proces heeft geen exit code");
+        assert!(outcome.interrupted, "the user stopped the run, and the run must say so");
+        assert!(!outcome.timed_out, "a stop is not a timeout, that report would deceive the model");
+        assert_eq!(outcome.exit_code, None, "a killed process has no exit code");
         assert!(
             started.elapsed() < Duration::from_secs(2),
-            "de stop moest onmiddellijk werken: {:?}",
+            "the stop had to take effect at once: {:?}",
             started.elapsed()
         );
     }
@@ -533,17 +533,17 @@ mod tests {
     fn given_a_run_that_finishes_while_nobody_stops_it_when_the_run_ends_then_nothing_is_reported_as_stopped() {
         let dir = std::env::temp_dir();
         let outcome = ProcessRunner::run_cancellable(
-            &["/bin/sh", "-c", "echo af"],
+            &["/bin/sh", "-c", "echo done"],
             &dir,
             Duration::from_secs(10),
             |_| {},
             || false,
         )
-        .expect("sh moet hier starten");
+        .expect("sh must start here");
         assert_eq!(outcome.exit_code, Some(0));
         assert!(!outcome.interrupted);
         assert!(!outcome.timed_out);
-        assert_eq!(outcome.stdout.text, "af\n");
+        assert_eq!(outcome.stdout.text, "done\n");
     }
 
     #[test]
@@ -556,8 +556,8 @@ mod tests {
     fn a_program_that_cannot_start_is_an_error_and_not_a_panic() {
         let dir = std::env::temp_dir();
         let error =
-            ProcessRunner::run(&["/bestaat/niet"], &dir, Duration::from_secs(5)).expect_err("dit kan niet starten");
-        assert!(error.to_string().contains("/bestaat/niet"), "{error}");
+            ProcessRunner::run(&["/no/such/program"], &dir, Duration::from_secs(5)).expect_err("this cannot start");
+        assert!(error.to_string().contains("/no/such/program"), "{error}");
     }
 
     #[test]

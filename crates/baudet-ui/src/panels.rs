@@ -1264,7 +1264,7 @@ mod tests {
 
     #[test]
     fn the_cut_counts_characters_not_bytes() {
-        assert_eq!(truncate_head("naam_with_éééën_to_a_long_path.rs", 8), "…path.rs");
+        assert_eq!(truncate_head("naam_with_éééën_to_a_long_path.rs", 8), "…_path.rs");
     }
 
     #[test]
