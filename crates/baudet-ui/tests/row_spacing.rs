@@ -3,11 +3,11 @@ use eframe::egui;
 
 const SCREEN: [f32; 2] = [1200.0, 1600.0];
 
-const KADER_VRIJ: f32 = ROW_GAP;
+const FRAME_CLEARANCE: f32 = ROW_GAP;
 
-const FORM_BREED: std::ops::Range<f32> = 300.0..1000.0;
+const FORM_WIDTH: std::ops::Range<f32> = 300.0..1000.0;
 
-const FORM_HOOG: f32 = 90.0;
+const FORM_TOP: f32 = 90.0;
 
 fn input() -> egui::RawInput {
     egui::RawInput {
@@ -16,12 +16,12 @@ fn input() -> egui::RawInput {
     }
 }
 
-struct Geschilderd {
-    vormen: Vec<egui::Shape>,
-    midden: std::ops::RangeInclusive<f32>,
+struct Painted {
+    shapes: Vec<egui::Shape>,
+    centre: std::ops::RangeInclusive<f32>,
 }
 
-fn settings() -> Geschilderd {
+fn settings() -> Painted {
     let ctx = egui::Context::default();
     palette::install(&ctx);
     let mut view = SettingsView::new();
@@ -34,29 +34,29 @@ fn settings() -> Geschilderd {
             settings_body(ui, &mut view, &commands);
         });
     });
-    let vormen: Vec<egui::Shape> = out.shapes.iter().map(|c| c.shape.clone()).collect();
+    let shapes: Vec<egui::Shape> = out.shapes.iter().map(|c| c.shape.clone()).collect();
     let panel = |id| {
         egui::containers::PanelState::load(&ctx, baudet_ui::panel_id(baudet_ui::root_ui_id(&ctx), &[id]))
             .unwrap()
             .outer_rect
     };
-    let midden = panel("projects").right()..=panel("filetree").left();
+    let centre = panel("projects").right()..=panel("filetree").left();
     out.drop_without_applying_deltas();
     drop(ctx);
-    Geschilderd { vormen, midden }
+    Painted { shapes, centre }
 }
 
-fn scheidingen(geschilderd: &Geschilderd) -> Vec<f32> {
-    let mut ys: Vec<f32> = geschilderd
-        .vormen
+fn separators(painted: &Painted) -> Vec<f32> {
+    let mut ys: Vec<f32> = painted
+        .shapes
         .iter()
         .filter_map(|shape| match shape {
             egui::Shape::LineSegment { points, .. } => {
                 let [p0, p1] = *points;
                 ((p0.y - p1.y).abs() < 0.5
-                    && p0.y >= FORM_HOOG
-                    && geschilderd.midden.contains(&p0.x)
-                    && geschilderd.midden.contains(&p1.x)
+                    && p0.y >= FORM_TOP
+                    && painted.centre.contains(&p0.x)
+                    && painted.centre.contains(&p1.x)
                     && (p1.x - p0.x).abs() > 180.0)
                     .then_some(p0.y)
             }
@@ -68,12 +68,12 @@ fn scheidingen(geschilderd: &Geschilderd) -> Vec<f32> {
     ys
 }
 
-fn van_de_formulierkolom(r: &egui::Rect) -> bool {
-    FORM_BREED.contains(&r.min.x) && FORM_BREED.contains(&r.max.x) && r.min.y >= FORM_HOOG
+fn in_form_column(r: &egui::Rect) -> bool {
+    FORM_WIDTH.contains(&r.min.x) && FORM_WIDTH.contains(&r.max.x) && r.min.y >= FORM_TOP
 }
 
-fn vlakken(vormen: &[egui::Shape]) -> Vec<egui::Rect> {
-    let mut recten: Vec<egui::Rect> = vormen
+fn fills(shapes: &[egui::Shape]) -> Vec<egui::Rect> {
+    let mut rects: Vec<egui::Rect> = shapes
         .iter()
         .filter_map(|shape| match shape {
             egui::Shape::Rect(r)
@@ -84,107 +84,109 @@ fn vlakken(vormen: &[egui::Shape]) -> Vec<egui::Rect> {
             _ => None,
         })
         .collect();
-    recten.sort_by(|a, b| a.min.y.partial_cmp(&b.min.y).unwrap());
-    recten
+    rects.sort_by(|a, b| a.min.y.partial_cmp(&b.min.y).unwrap());
+    rects
 }
 
 #[test]
-fn het_formulier_schildert_zijn_groepscheidingen() {
-    let geschilderd = settings();
-    let ys = scheidingen(&geschilderd);
+fn the_form_paints_its_group_separators() {
+    let painted = settings();
+    let ys = separators(&painted);
     assert!(
         ys.len() >= 6,
-        "het instellingenformulier tekent maar {aantal} groepscheidingen: de body is niet geschilderd",
-        aantal = ys.len()
+        "the settings form paints only {count} group separators: the body was not painted",
+        count = ys.len()
     );
 }
 
 #[test]
-fn twee_groepsbanden_plakken_niet_tegen_elkaar() {
-    let geschilderd = settings();
-    let ys = scheidingen(&geschilderd);
-    assert!(ys.len() >= 2, "te weinig banden om lucht tussen te meten: {ys:?}");
-    for paar in ys.windows(2) {
-        let vrij = paar[1] - paar[0];
+fn two_group_bands_do_not_touch_each_other() {
+    let painted = settings();
+    let ys = separators(&painted);
+    assert!(ys.len() >= 2, "too few bands to measure air between them: {ys:?}");
+    for pair in ys.windows(2) {
+        let gap = pair[1] - pair[0];
         assert!(
-            vrij >= GROUP_GAP,
-            "twee groepscheidingen op {y0:.0} en {y1:.0} laten maar {vrij:.1} pt: minder dan één              groepsband van {band:.0} pt, dus de groepen lezen als één blok",
-            y0 = paar[0],
-            y1 = paar[1],
+            gap >= GROUP_GAP,
+            "group separators at {y0:.0} and {y1:.0} leave only {gap:.1} pt: less than one group band of \
+             {band:.0} pt, so the groups read as one block",
+            y0 = pair[0],
+            y1 = pair[1],
             band = GROUP_GAP
         );
     }
 }
 
 #[test]
-fn geen_enkel_veld_vlakt_tegen_zijn_onderbuur() {
-    let geschilderd = settings();
-    let vlakken: Vec<egui::Rect> = vlakken(&geschilderd.vormen).into_iter().filter(van_de_formulierkolom).collect();
-    assert!(vlakken.len() >= 6, "het formulier tekent maar {aantal} veldvlakken", aantal = vlakken.len());
-    let mut buren = 0;
-    for (i, boven) in vlakken.iter().enumerate() {
-        for beneden in &vlakken[i + 1..] {
-            if beneden.max.x <= boven.max.x && boven.min.x >= beneden.min.x && beneden.max.y <= boven.max.y {
+fn no_field_flattens_against_the_one_below_it() {
+    let painted = settings();
+    let fills: Vec<egui::Rect> = fills(&painted.shapes).into_iter().filter(in_form_column).collect();
+    assert!(fills.len() >= 6, "the form paints only {count} field fills", count = fills.len());
+    let mut neighbours = 0;
+    for (i, upper) in fills.iter().enumerate() {
+        for lower in &fills[i + 1..] {
+            if lower.max.x <= upper.max.x && upper.min.x >= lower.min.x && lower.max.y <= upper.max.y {
                 continue;
             }
-            if beneden.max.x <= boven.min.x || beneden.min.x >= boven.max.x {
+            if lower.max.x <= upper.min.x || lower.min.x >= upper.max.x {
                 continue;
             }
-            if beneden.min.y < boven.max.y && boven.min.y < beneden.max.y {
-                panic!("vlakken {boven:?} en {beneden:?} overlappen elkaar in y: dat is plakken");
+            if lower.min.y < upper.max.y && upper.min.y < lower.max.y {
+                panic!("fills {upper:?} and {lower:?} overlap in y: that is sticking");
             }
-            if beneden.min.y < boven.max.y {
+            if lower.min.y < upper.max.y {
                 continue;
             }
-            let vrij = beneden.min.y - boven.max.y;
+            let gap = lower.min.y - upper.max.y;
             assert!(
-                vrij >= KADER_VRIJ,
-                "vlakken {boven:?} en {beneden:?} laten maar {vrij:.1} pt vrij: een rij met                  [`ROW_GAP`] van {rij:.0} pt houdt er {kader:.0} pt van over",
-                rij = ROW_GAP,
-                kader = KADER_VRIJ
+                gap >= FRAME_CLEARANCE,
+                "fills {upper:?} and {lower:?} leave only {gap:.1} pt: a row with [`ROW_GAP`] of {row:.0} pt \
+                 keeps {frame:.0} pt of it",
+                row = ROW_GAP,
+                frame = FRAME_CLEARANCE
             );
-            buren += 1;
+            neighbours += 1;
         }
     }
-    assert!(buren >= 6, "slechts {buren} buurenparen gecontroleerd in {vlakken:?}: de meting is te dun");
+    assert!(neighbours >= 6, "only {neighbours} neighbour pairs checked in {fills:?}: the measurement is too thin");
 }
 
 #[test]
-fn de_twee_genoemde_buren_ademen() {
-    let geschilderd = settings();
-    let vlakken = vlakken(&geschilderd.vormen);
-    let veldkolom: Vec<egui::Rect> = vlakken.iter().copied().filter(van_de_formulierkolom).collect();
-    assert!(veldkolom.len() >= 6, "te weinig velden in de kolom om de klachten te vinden: {veldkolom:?}");
-    let adres =
-        *veldkolom.iter().find(|r| r.min.y < 150.0 && r.min.x < 700.0).expect("het adres-veld van het endpoint");
-    let ernaast = veldkolom
+fn the_two_named_neighbours_breathe() {
+    let painted = settings();
+    let fills = fills(&painted.shapes);
+    let field_column: Vec<egui::Rect> = fills.iter().copied().filter(in_form_column).collect();
+    assert!(field_column.len() >= 6, "too few fields in the column to find the complaints: {field_column:?}");
+    let address =
+        *field_column.iter().find(|r| r.min.y < 150.0 && r.min.x < 700.0).expect("the endpoint address field");
+    let beside = field_column
         .iter()
-        .filter(|r| r.min.y >= adres.max.y - 40.0 && r.min.y < adres.max.y + 80.0 && **r != adres)
+        .filter(|r| r.min.y >= address.max.y - 40.0 && r.min.y < address.max.y + 80.0 && **r != address)
         .min_by(|a, b| a.min.y.total_cmp(&b.min.y))
-        .expect("geen bediening onder het adres-veld gevonden");
-    let vrij = ernaast.min.y - adres.max.y;
+        .expect("no control found below the address field");
+    let gap = beside.min.y - address.max.y;
     assert!(
-        vrij >= KADER_VRIJ,
-        "de knop onder het adres ({ernaast:?}) staat {vrij:.1} pt onder het adres zelf ({adres:?})"
+        gap >= FRAME_CLEARANCE,
+        "the button below the address ({beside:?}) stands {gap:.1} pt below the address itself ({address:?})"
     );
 
-    let kiezers: Vec<egui::Rect> =
-        veldkolom.iter().copied().filter(|r| r.min.y > adres.max.y && r.min.y < 400.0).collect();
-    assert!(kiezers.len() >= 3, "de sampling-band is te dun om de redeneer-kiezer te vinden: {kiezers:?}");
-    let onderste = kiezers.iter().max_by(|a, b| a.min.y.total_cmp(&b.min.y)).copied().unwrap();
-    let bovenbuur = kiezers
+    let pickers: Vec<egui::Rect> =
+        field_column.iter().copied().filter(|r| r.min.y > address.max.y && r.min.y < 400.0).collect();
+    assert!(pickers.len() >= 3, "the sampling band is too thin to find the reasoning picker: {pickers:?}");
+    let lowest = pickers.iter().max_by(|a, b| a.min.y.total_cmp(&b.min.y)).copied().unwrap();
+    let above = pickers
         .iter()
-        .filter(|r| r.max.y <= onderste.min.y)
+        .filter(|r| r.max.y <= lowest.min.y)
         .max_by(|a, b| a.max.y.total_cmp(&b.max.y))
         .copied()
-        .expect("geen vak boven de redeneer-kiezer");
-    let vrij = onderste.min.y - bovenbuur.max.y;
+        .expect("no box above the reasoning picker");
+    let gap = lowest.min.y - above.max.y;
     assert!(
-        vrij >= ROW_GAP,
-        "de redeneer-kiezer ({onderste:?}) plakt tegen het vak erboven ({bovenbuur:?}): {vrij:.1} pt vrij"
+        gap >= ROW_GAP,
+        "the reasoning picker ({lowest:?}) sticks to the box above it ({above:?}): {gap:.1} pt free"
     );
 }
 #[test]
-fn de_marges_zijn_de_gematen_waarden_en_geen_smaak() {
+fn the_margins_are_the_measured_values_and_not_taste() {
     const { assert!(ROW_GAP >= 8.0 && GROUP_GAP > ROW_GAP) }
 }

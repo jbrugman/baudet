@@ -34,7 +34,7 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn een_projectmap_relatief_en_de_map_zelf_is_een_punt() {
+    fn a_project_folder_is_relative_and_the_folder_itself_is_a_dot() {
         let root = Path::new("/projects/baudet");
         assert_eq!(display_path(Some(root), Some(root)), ".");
         assert_eq!(display_path(Some(root), Some(Path::new("/projects/baudet/src/main.rs"))), "src/main.rs");
@@ -42,10 +42,10 @@ mod tests {
     }
 
     #[test]
-    fn zonder_projectmap_is_het_pad_zijn_eigen_tekst() {
+    fn without_a_project_folder_the_path_is_its_own_text() {
         assert_eq!(display_path(None, Some(Path::new("/tmp/x/y.rs"))), "/tmp/x/y.rs");
         assert_eq!(display_path(None, None), "");
-        assert!(!copyable(None), "wel blanco kopiëren is wat de bron weigert");
+        assert!(!copyable(None), "copying a blank is what the source refuses");
         assert!(copyable(Some(Path::new("/tmp"))));
     }
 
@@ -74,7 +74,7 @@ mod tests {
     }
 
     #[test]
-    fn het_woord_staat_in_key_dot_kt() {
+    fn the_word_is_in_key_dot_kt() {
         assert_eq!(COPY_PATH, "Copy path");
         assert_eq!(COPY_PATH_NL, "Kopieer pad");
     }

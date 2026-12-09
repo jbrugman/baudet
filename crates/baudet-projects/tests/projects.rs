@@ -28,27 +28,27 @@ fn failed_catalogue_write_restores_the_conversation_rollout() {
 }
 
 #[test]
-fn catalogus_leeft_een_herstart_en_bewaart_projectvolgorde() {
+fn the_catalogue_survives_a_restart_and_keeps_project_order() {
     let root = TempDir::new().unwrap();
     let catalog = Catalog::open(root.path()).unwrap();
-    let active = catalog.create_project(" Actief ").unwrap();
-    let archived = catalog.create_project("Gearchiveerd").unwrap();
+    let active = catalog.create_project(" Active ").unwrap();
+    let archived = catalog.create_project("Archived").unwrap();
     catalog.set_archived(&archived.id, true).unwrap();
-    catalog.rename_project(&active.id, "Hernoemd").unwrap();
+    catalog.rename_project(&active.id, "Renamed").unwrap();
     catalog.set_folder(&active.id, Some("/tmp/project"), Permissions::encode([FolderPermission::Read])).unwrap();
     drop(catalog);
 
     let reopened = Catalog::open(root.path()).unwrap();
     let projects = reopened.list_projects();
     assert_eq!(projects.len(), 2);
-    assert_eq!(projects[0].name, "Hernoemd");
+    assert_eq!(projects[0].name, "Renamed");
     assert_eq!(projects[0].folder_path.as_deref(), Some("/tmp/project"));
     assert!(projects[0].is_granted(FolderPermission::Read));
     assert_eq!(projects[1].id, archived.id);
 }
 
 #[test]
-fn projectverwijdering_cascade_naar_de_sessieindex() {
+fn deleting_a_project_cascades_to_the_session_index() {
     let root = TempDir::new().unwrap();
     let catalog = Catalog::open(root.path()).unwrap();
     let project = catalog.create_project("Project").unwrap();
@@ -61,12 +61,12 @@ fn projectverwijdering_cascade_naar_de_sessieindex() {
 }
 
 #[test]
-fn sessieindex_houdt_een_bestaande_eigendom_en_titel_override() {
+fn the_session_index_keeps_existing_ownership_and_title_override() {
     let root = TempDir::new().unwrap();
     let catalog = Catalog::open(root.path()).unwrap();
     let project = catalog.create_project("Project").unwrap();
     catalog.upsert_session("s-chat", Some("gemma"), Some(&project.id), 0).unwrap();
-    catalog.rename_session("s-chat", "  Bespreek de diff  ").unwrap();
+    catalog.rename_session("s-chat", "  Discuss the diff  ").unwrap();
     catalog.upsert_session("s-chat", None, None, 7).unwrap();
 
     let stored = fs::read(root.path().join("projects.json")).unwrap();
@@ -76,15 +76,15 @@ fn sessieindex_houdt_een_bestaande_eigendom_en_titel_override() {
     assert_eq!(session["project_id"], project.id);
     assert_eq!(session["last_seq"], 7);
     let sessions = catalog.sessions_in(Some(&project.id));
-    assert_eq!(sessions[0].title, "Bespreek de diff");
+    assert_eq!(sessions[0].title, "Discuss the diff");
 }
 
 #[test]
-fn afgeleide_titel_neemt_eerste_gebruikersregel_en_cap_48() {
-    let short = Catalog::derived_title(Some(&Msg::user("  \n  Eerste vraag  \n tweede regel  ")), "s-x");
-    assert_eq!(short, "Eerste vraag");
+fn a_derived_title_takes_the_first_user_line_and_caps_at_48() {
+    let short = Catalog::derived_title(Some(&Msg::user("  \n  First question  \n second line  ")), "s-x");
+    assert_eq!(short, "First question");
 
-    let first = Msg::assistant("verkeerde rol");
+    let first = Msg::assistant("the wrong role");
     assert_eq!(Catalog::derived_title(Some(&first), "s-x"), "s-x");
 
     let long = Msg::user("a".repeat(60));
@@ -95,14 +95,14 @@ fn afgeleide_titel_neemt_eerste_gebruikersregel_en_cap_48() {
 }
 
 #[test]
-fn een_fout_laat_het_vorige_complete_bestand_heel() {
+fn a_failed_write_leaves_the_previous_complete_file_intact() {
     let root = TempDir::new().unwrap();
     let catalog = Catalog::open(root.path()).unwrap();
-    let project = catalog.create_project("Blijft staan").unwrap();
+    let project = catalog.create_project("Stays put").unwrap();
     let before = fs::read(root.path().join("projects.json")).unwrap();
 
     let independent = Catalog::open(root.path()).unwrap();
-    assert!(independent.rename_project("onbekend", "Mag niet").is_err());
+    assert!(independent.rename_project("unknown", "Must not work").is_err());
     assert_eq!(fs::read(root.path().join("projects.json")).unwrap(), before);
     let _ = project;
 }
@@ -115,8 +115,8 @@ fn execute_only() -> i32 {
 fn given_a_catalogue_project_when_trust_is_toggled_then_it_survives_a_restart_and_stays_per_project() {
     let root = TempDir::new().unwrap();
     let catalog = Catalog::open(root.path()).unwrap();
-    let trusted = catalog.create_project("Vertrouwd").unwrap();
-    let plain = catalog.create_project("Gewoon").unwrap();
+    let trusted = catalog.create_project("Trusted").unwrap();
+    let plain = catalog.create_project("Plain").unwrap();
     catalog.set_folder(&trusted.id, Some("/tmp/trusted"), execute_only()).unwrap();
     catalog.set_folder(&plain.id, Some("/tmp/plain"), execute_only()).unwrap();
     catalog.set_codex_mode(&trusted.id, true).unwrap();
@@ -136,7 +136,7 @@ fn given_a_catalogue_project_when_trust_is_toggled_then_it_survives_a_restart_an
 fn given_a_project_without_codex_mode_when_trust_is_requested_then_it_stays_off() {
     let root = TempDir::new().unwrap();
     let catalog = Catalog::open(root.path()).unwrap();
-    let project = catalog.create_project("Zonder Codex").unwrap();
+    let project = catalog.create_project("Without Codex").unwrap();
     catalog.set_folder(&project.id, Some("/tmp/no-codex"), execute_only()).unwrap();
 
     catalog.set_trust_elevated(&project.id, true).unwrap();

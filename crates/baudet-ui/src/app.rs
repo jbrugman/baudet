@@ -113,7 +113,7 @@ pub struct TranscriptApp {
     diff_view: Option<DiffView>,
     active_tab: Option<Tab>,
     fell_back: Option<String>,
-    server_beurt: bool,
+    server_turn: bool,
     settings: SettingsView,
     settings_tx: std::sync::mpsc::Sender<SettingsCommand>,
     settings_events: std::sync::mpsc::Receiver<SettingsEvent>,
@@ -209,7 +209,7 @@ impl TranscriptApp {
             diff_view: None,
             active_tab: None,
             fell_back: None,
-            server_beurt: false,
+            server_turn: false,
             settings,
             settings_tx,
             settings_events,
@@ -249,21 +249,21 @@ impl TranscriptApp {
     fn with_status(mut self, reason: String) -> TranscriptApp {
         self.status = reason.clone();
         self.fell_back = Some(reason);
-        self.server_beurt = false;
+        self.server_turn = false;
         self
     }
 
     fn with_server(mut self, notice: String) -> TranscriptApp {
         self.status = notice;
         self.fell_back = None;
-        self.server_beurt = true;
+        self.server_turn = true;
         self
     }
 
     fn with_demo(mut self, notice: String) -> TranscriptApp {
         self.status = notice.clone();
         self.fell_back = Some(notice);
-        self.server_beurt = false;
+        self.server_turn = false;
         self
     }
 
@@ -497,7 +497,7 @@ impl TranscriptApp {
 
         while let Ok(event) = self.settings_events.try_recv() {
             if let SettingsEvent::ConnectionChanged(problem) = &event {
-                self.server_beurt = problem.is_none();
+                self.server_turn = problem.is_none();
                 self.fell_back.clone_from(problem);
             }
             self.settings.apply_event(event);
@@ -1050,15 +1050,15 @@ impl TranscriptApp {
     }
 
     pub fn composer_enabled(&self) -> bool {
-        self.server_beurt
+        self.server_turn
     }
 
     pub fn header_status(&self) -> &str {
         &self.status
     }
 
-    pub fn with_status_balk(mut self, balk: String) -> TranscriptApp {
-        self.status = balk;
+    pub fn with_startup_status(mut self, line: String) -> TranscriptApp {
+        self.status = line;
         self
     }
 
@@ -1137,7 +1137,7 @@ impl TranscriptApp {
             }
         }
         let stopping = self.busy && self.status == Texts::get(Key::Stopping);
-        let can_submit = self.server_beurt && !self.loading && !self.compacting && self.deletion.is_none();
+        let can_submit = self.server_turn && !self.loading && !self.compacting && self.deletion.is_none();
         let can_start = can_submit && !self.busy;
         let can_steer = can_submit && self.busy && !stopping && !self.input.trim().is_empty();
         let send_label = if self.busy { Key::SteerButton } else { Key::SendButton };
@@ -1207,7 +1207,7 @@ impl TranscriptApp {
                     .inner_margin(egui::Margin::symmetric(0, inset))
                     .show(ui, |ui| {
                         ui.add_enabled(
-                            self.server_beurt,
+                            self.server_turn,
                             egui::TextEdit::multiline(&mut self.input)
                                 .id(composer_id)
                                 .hint_text(Texts::get(Key::ComposerPlaceholder))
@@ -1221,7 +1221,7 @@ impl TranscriptApp {
                     .inner
             })
             .inner;
-        if self.server_beurt
+        if self.server_turn
             && response.has_focus()
             && ui.input(|input| crate::clipboard::image_paste_requested(&input.events))
         {
@@ -1904,7 +1904,7 @@ mod geometry_tests {
     #[test]
     fn given_a_running_turn_when_ctrl_enter_is_pressed_then_the_composer_sends_a_steer() {
         let (_root, mut app) = isolated_app();
-        app.server_beurt = true;
+        app.server_turn = true;
         app.busy = true;
         app.current_session = Some("active-session".into());
         app.input = "Gebruik alleen de eerste bron.".into();
@@ -1941,7 +1941,7 @@ mod geometry_tests {
         let (_root, mut app) = isolated_app();
         let (tx, intents) = mpsc::channel();
         app.intents = tx;
-        app.server_beurt = true;
+        app.server_turn = true;
         let ctx = egui::Context::default();
         let url = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XU1sAAAAASUVORK5CYII=";
         app.attachment = Some(crate::clipboard::Attachment::new(&ctx, url.to_owned()));
@@ -2523,7 +2523,7 @@ mod geometry_tests {
     }
 
     #[test]
-    fn opgeslagen_breedtes_openen_op_dezelfde_maat_in_een_ander_venster() {
+    fn saved_widths_open_at_the_same_size_in_another_window() {
         let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
         let dir = tempfile::tempdir().unwrap();
         let file = baudet_settings::SettingsFile::at(dir.path().join("settings.json"));
@@ -2533,7 +2533,7 @@ mod geometry_tests {
         app.settings_tx = tx;
         app.save_geometry(&egui::Context::default());
         let SettingsCommand::Save(settings) = rx.try_recv().unwrap() else {
-            panic!("sluiten moet de paneelbreedtes opslaan");
+            panic!("closing must save the panel widths");
         };
         file.write(&settings).unwrap();
 
@@ -3762,15 +3762,15 @@ pub fn run_from(startup: Startup) -> eframe::Result {
             }
             cc.egui_ctx.set_theme(theme_preference(app.settings.appearance()));
             cc.egui_ctx.set_zoom_factor(app.settings.zoom_factor());
-            let balk = status_balk(
+            let line = startup_status(
                 startup.demo,
                 fell_back.as_deref(),
                 endpoint.as_deref().map(|address| address.to_string_lossy().into_owned()),
             );
             if screenshot.is_none() {
-                eprintln!("baudet: {balk}");
+                eprintln!("baudet: {line}");
             }
-            app = app.with_status_balk(balk.clone());
+            app = app.with_startup_status(line.clone());
             app = with_chosen_backend(app, startup.demo, fell_back);
             if let Some(path) = &workspace {
                 app = app.with_workspace(path);
@@ -3801,7 +3801,7 @@ pub fn run_from(startup: Startup) -> eframe::Result {
     )
 }
 
-pub fn status_balk(demo: bool, fell_back: Option<&str>, endpoint: Option<String>) -> String {
+pub fn startup_status(demo: bool, fell_back: Option<&str>, endpoint: Option<String>) -> String {
     if demo {
         return "scripted player: asked for with --demo".to_string();
     }

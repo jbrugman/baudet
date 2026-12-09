@@ -546,11 +546,11 @@ const LABEL_COLUMN: f32 = 168.0;
 
 pub const ROW_GAP: f32 = 8.0;
 
-fn lucht_voor_kader(g: f32) -> f32 {
-    if g <= 0.0 {
+fn clearance_for_frame(gap: f32) -> f32 {
+    if gap <= 0.0 {
         0.0
     } else {
-        g + 5.0
+        gap + 5.0
     }
 }
 
@@ -560,9 +560,9 @@ fn form_row(ui: &mut Ui, label: impl Into<String>, build: impl FnOnce(&mut Ui)) 
     form_row_with_gap(ui, ROW_GAP, label, build);
 }
 
-fn form_row_with_gap(ui: &mut Ui, boven: f32, label: impl Into<String>, build: impl FnOnce(&mut Ui)) {
-    if boven > 0.0 {
-        ui.add_space(lucht_voor_kader(boven));
+fn form_row_with_gap(ui: &mut Ui, above: f32, label: impl Into<String>, build: impl FnOnce(&mut Ui)) {
+    if above > 0.0 {
+        ui.add_space(clearance_for_frame(above));
     }
     let text = dim(label);
     if ui.available_width() < LABEL_COLUMN + ROW_GAP + 180.0 {
@@ -681,8 +681,8 @@ fn mcp_rows(ui: &mut Ui, view: &mut SettingsView, commands: &mut Vec<SettingsCom
     });
 }
 
-fn language_row(ui: &mut Ui, view: &mut SettingsView, boven: f32) {
-    form_row_with_gap(ui, boven, Texts::get(Key::LanguageLabel), |ui| {
+fn language_row(ui: &mut Ui, view: &mut SettingsView, above: f32) {
+    form_row_with_gap(ui, above, Texts::get(Key::LanguageLabel), |ui| {
         let mut current = view.language;
         let picker = egui::ComboBox::from_id_salt("settings-language")
             .width(ui.available_width())
@@ -767,18 +767,18 @@ fn endpoint_actions(ui: &mut Ui, view: &mut SettingsView, commands: &mut Vec<Set
     });
 }
 
-fn model_row(ui: &mut Ui, view: &mut SettingsView, boven: f32) {
+fn model_row(ui: &mut Ui, view: &mut SettingsView, above: f32) {
     let saved = view.model.clone().filter(|saved| !saved.trim().is_empty());
     if view.models.is_empty() {
         if let Some(saved) = saved {
             let listed = view.fetched_for.is_some();
-            form_row_with_gap(ui, boven, Texts::get(Key::ModelLabel), |ui| {
+            form_row_with_gap(ui, above, Texts::get(Key::ModelLabel), |ui| {
                 let label = saved_model_label(&saved, view.model_window, listed);
                 ui.add(egui::Label::new(egui::RichText::new(&label).monospace()).truncate()).on_hover_text(label);
             });
             return;
         }
-        form_row_with_gap(ui, boven, Texts::get(Key::ModelLabel), |ui| {
+        form_row_with_gap(ui, above, Texts::get(Key::ModelLabel), |ui| {
             let note = if view.fetched_for.is_some() {
                 Texts::get(Key::EndpointListsNoModels)
             } else {
@@ -855,8 +855,8 @@ pub(crate) fn row_for(model: &Model) -> String {
     }
 }
 
-fn reasoning_row(ui: &mut Ui, view: &mut SettingsView, boven: f32) {
-    form_row_with_gap(ui, boven, Texts::get(Key::ReasoningEffortLabel), |ui| {
+fn reasoning_row(ui: &mut Ui, view: &mut SettingsView, above: f32) {
+    form_row_with_gap(ui, above, Texts::get(Key::ReasoningEffortLabel), |ui| {
         let mut current = view.reasoning;
         let reasoning = egui::ComboBox::from_id_salt("settings-reasoning")
             .width(ui.available_width())
@@ -940,7 +940,7 @@ fn command_rows(ui: &mut Ui, view: &mut SettingsView, commands: &mut Vec<Setting
         )
         .on_hover_text(Texts::get(Key::AlwaysAllowHint));
     });
-    ui.add_space(lucht_voor_kader(ROW_GAP));
+    ui.add_space(clearance_for_frame(ROW_GAP));
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = palette::ACTION_SPACING;
         let apply =
@@ -1147,8 +1147,8 @@ fn parse_parallel_turns(text: &str) -> Result<u32, String> {
     }
 }
 
-fn key_row(ui: &mut Ui, view: &mut SettingsView, boven: f32) {
-    form_row_with_gap(ui, boven, Texts::get(Key::ApiKeyLabel), |ui| {
+fn key_row(ui: &mut Ui, view: &mut SettingsView, above: f32) {
+    form_row_with_gap(ui, above, Texts::get(Key::ApiKeyLabel), |ui| {
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), 20.0),
             egui::Layout::right_to_left(egui::Align::Center),
@@ -1460,28 +1460,28 @@ mod tests {
     }
 
     #[test]
-    fn bewaard_model_staat_er_zonder_listing() {
+    fn a_saved_model_stands_without_a_listing() {
         use baudet_settings::Settings;
-        let bestand = Settings {
+        let stored = Settings {
             base_url: "http://127.0.0.1:1234/v1".to_string(),
             model: Some("google/gemma-4-26b-a4b-qat".to_string()),
             ..Default::default()
         };
-        let mut paneel = SettingsView::new();
-        paneel.adopt(&bestand);
-        assert!(paneel.models.is_empty(), "dit scenario is zónder listing");
-        assert_eq!(paneel.fetched_for, None, "er is nooit iets gevraagd");
-        assert_eq!(paneel.chosen_model(), Some("google/gemma-4-26b-a4b-qat"));
+        let mut panel = SettingsView::new();
+        panel.adopt(&stored);
+        assert!(panel.models.is_empty(), "this scenario is without a listing");
+        assert_eq!(panel.fetched_for, None, "nothing was ever asked");
+        assert_eq!(panel.chosen_model(), Some("google/gemma-4-26b-a4b-qat"));
 
-        let drafted = paneel.draft().expect("een bewaard model mag niet geweigerd worden");
+        let drafted = panel.draft().expect("a saved model must not be refused");
         assert_eq!(drafted.model.as_deref(), Some("google/gemma-4-26b-a4b-qat"));
-        let mut terug = SettingsView::new();
-        terug.adopt(&drafted);
-        assert_eq!(terug.model.as_deref(), Some("google/gemma-4-26b-a4b-qat"));
+        let mut back = SettingsView::new();
+        back.adopt(&drafted);
+        assert_eq!(back.model.as_deref(), Some("google/gemma-4-26b-a4b-qat"));
     }
 
     #[test]
-    fn bewaard_model_woord_leeft_eerlijk() {
+    fn the_saved_model_word_tells_the_truth() {
         use super::saved_model_label;
         assert_eq!(saved_model_label("gemma-4", None, false), "gemma-4  (not fetched yet)");
         assert_eq!(saved_model_label("gemma-4", None, true), "gemma-4  (not listed)");
@@ -1493,7 +1493,7 @@ mod tests {
     }
 
     #[test]
-    fn geleerd_venster_mag_alleen_bij_dezelfde_combinatie() {
+    fn a_learned_window_only_counts_for_the_same_combination() {
         use baudet_settings::Settings;
 
         let mut settings = Settings::default();
@@ -1501,74 +1501,74 @@ mod tests {
         settings.model = Some("gemma-4".to_string());
         settings.learned_context_window = 131072;
         settings.learned_context_key = baudet_store::window_key(&settings.base_url, "gemma-4");
-        let mut eigen = SettingsView::new();
-        eigen.adopt(&settings);
-        assert_eq!(eigen.model_window, Some(131072), "het venster van deze combinatie blijft staan");
+        let mut own = SettingsView::new();
+        own.adopt(&settings);
+        assert_eq!(own.model_window, Some(131072), "the window of this combination stays");
 
-        let mut elders = settings.clone();
-        elders.learned_context_key = baudet_store::window_key("http://elders:8000/v1", "gemma-4");
-        let mut vreemd = SettingsView::new();
-        vreemd.adopt(&elders);
-        assert_eq!(vreemd.model_window, None, "een venster voor een ander adres is geen bewijs");
+        let mut elsewhere = settings.clone();
+        elsewhere.learned_context_key = baudet_store::window_key("http://elsewhere:8000/v1", "gemma-4");
+        let mut foreign = SettingsView::new();
+        foreign.adopt(&elsewhere);
+        assert_eq!(foreign.model_window, None, "a window for another address is no proof");
 
-        let kaal = Settings { model: Some("gemma-4".to_string()), ..Default::default() };
-        let mut blanco = SettingsView::new();
-        blanco.adopt(&kaal);
-        assert_eq!(blanco.model_window, None);
+        let bare = Settings { model: Some("gemma-4".to_string()), ..Default::default() };
+        let mut blank = SettingsView::new();
+        blank.adopt(&bare);
+        assert_eq!(blank.model_window, None);
     }
 
     #[test]
-    fn contextbeleid_rondje_en_vloeren() {
+    fn the_context_policy_rounds_trip_and_hits_the_floors() {
         use baudet_settings::config::ContextStrategy;
         let mut view = view();
         view.context_strategy = ContextStrategy::RollingWindow;
         view.context_budget = "48000".to_string();
         view.context_keep_recent = String::new();
-        let drafted = view.draft().expect("een geldig contextbeleid mag niet worden geweigerd");
+        let drafted = view.draft().expect("a valid context policy must not be refused");
         assert_eq!(drafted.context_strategy, ContextStrategy::RollingWindow);
         assert_eq!(drafted.context_budget_tokens, 48000);
-        assert_eq!(drafted.context_keep_recent_messages, 1, "blanco valt op de vloer van 1");
+        assert_eq!(drafted.context_keep_recent_messages, 1, "blank falls to the floor of 1");
 
         view.context_budget = "0".to_string();
         view.context_keep_recent = "0".to_string();
-        let drafted = view.draft().expect("nul mag geen fout zijn");
+        let drafted = view.draft().expect("zero must not be an error");
         assert_eq!(drafted.context_budget_tokens, 0);
         assert_eq!(drafted.context_keep_recent_messages, 1);
 
-        view.context_budget = "veel".to_string();
-        assert!(view.draft().is_err(), "een woord als budget moet geweigerd worden");
+        view.context_budget = "many".to_string();
+        assert!(view.draft().is_err(), "a word as a budget must be refused");
     }
 
     #[test]
-    fn sampling_en_parallel_rondje_en_vloeren() {
+    fn sampling_and_parallel_round_trip_and_hit_the_floors() {
         let mut view = view();
         view.temperature = "0.3".to_string();
         view.top_p = "0.9".to_string();
         view.max_parallel_turns = "3".to_string();
-        let drafted = view.draft().expect("een geldige sampling mag niet worden geweigerd");
+        let drafted = view.draft().expect("valid sampling must not be refused");
         assert_eq!(drafted.temperature, 0.3);
         assert_eq!(drafted.top_p, Some(0.9));
         assert_eq!(drafted.max_parallel_turns, 3);
 
         view.top_p = String::new();
-        let drafted = view.draft().expect("blanco top_p is een keuze en geen fout");
-        assert_eq!(drafted.top_p, None, "blanco betekent niet sturen");
+        let drafted = view.draft().expect("a blank top_p is a choice and not an error");
+        assert_eq!(drafted.top_p, None, "blank means do not steer");
 
         view.temperature = String::new();
-        assert!(view.draft().is_err(), "blanco temperatuur mag niet stilletjes op 0,7 terugvallen");
+        assert!(view.draft().is_err(), "a blank temperature must not quietly fall back to 0.7");
         view.temperature = "0.7".to_string();
         view.max_parallel_turns = String::new();
-        assert!(view.draft().is_err(), "blanco parallelstand mag niet stilletjes op 1 terugvallen");
+        assert!(view.draft().is_err(), "a blank parallel setting must not quietly fall back to 1");
         view.max_parallel_turns = "1".to_string();
 
         view.temperature = "3".to_string();
-        assert!(view.draft().is_err(), "temperatuur boven 2 is geen smakelijkheid maar een typefout");
+        assert!(view.draft().is_err(), "a temperature above 2 is not taste but a typo");
         view.temperature = "0.7".to_string();
         view.top_p = "1.5".to_string();
-        assert!(view.draft().is_err(), "top_p boven 1 moet geweigerd worden");
+        assert!(view.draft().is_err(), "a top_p above 1 must be refused");
         view.top_p = String::new();
         view.max_parallel_turns = "0".to_string();
-        assert!(view.draft().is_err(), "nul beurten tegelijk is geen 'serieel' maar 'niets'");
+        assert!(view.draft().is_err(), "zero turns at once is not 'serial' but 'nothing'");
     }
 
     #[test]
@@ -1576,35 +1576,35 @@ mod tests {
         let mut view = view();
         view.use_responses_api = false;
         view.use_server_session = false;
-        let drafted = view.draft().expect("vinkjes veranderen mogen `draft` niet breken");
+        let drafted = view.draft().expect("changing the boxes must not break `draft`");
         assert!(!drafted.use_responses_api);
-        assert!(!drafted.use_server_session, "de checkbox wint van de oude voorraad");
+        assert!(!drafted.use_server_session, "the checkbox wins over the old stock");
         assert!(drafted.auto_approve_safe_commands);
         assert!(drafted.transcript_wrap);
         assert!(drafted.honesty_footer);
     }
 
     #[test]
-    fn een_lijst_knop_neemt_het_besluit_en_nooit_de_halve_tekst() {
+    fn a_list_button_takes_the_decision_and_never_the_half_text() {
         let mut view = view();
         view.trusted_text = "mvn
 git com"
             .into();
-        let drafted = view.draft().expect("een half getypt gezin mag het formulier niet breken");
-        assert_eq!(drafted.trusted_commands, view.stored_context.trusted_commands, "opslaan vertrouwt niets nieuw");
+        let drafted = view.draft().expect("a half typed family must not break the form");
+        assert_eq!(drafted.trusted_commands, view.stored_context.trusted_commands, "saving trusts nothing new");
 
         let lines = split_trusted_lines("mvn\n\n  git commit  \n");
-        assert_eq!(lines, vec!["mvn".to_string(), "git commit".to_string()], "elke regel getrimd");
+        assert_eq!(lines, vec!["mvn".to_string(), "git commit".to_string()], "every line trimmed");
     }
 
     #[test]
-    fn een_ledige_systeemprompt_blijft_ledig_wat_de_ingebouwde_prompt_ook_wil() {
+    fn an_empty_system_prompt_stays_empty_whatever_the_built_in_prompt_wants() {
         let mut view = view();
-        assert!(view.system_prompt.trim().is_empty(), "de fixture start zonder eigen prompt");
-        assert!(view.draft().expect("blanco mag geen fout zijn").system_prompt.is_empty());
+        assert!(view.system_prompt.trim().is_empty(), "the fixture starts without its own prompt");
+        assert!(view.draft().expect("blank must not be an error").system_prompt.is_empty());
 
-        view.system_prompt = "Focus on Swift.\nTweede regel.".into();
-        assert_eq!(view.draft().unwrap().system_prompt, "Focus on Swift.\nTweede regel.");
+        view.system_prompt = "Focus on Swift.\nSecond line.".into();
+        assert_eq!(view.draft().unwrap().system_prompt, "Focus on Swift.\nSecond line.");
     }
 
     fn view() -> SettingsView {
@@ -1627,9 +1627,9 @@ git com"
     }
 
     #[test]
-    fn de_gekozen_taal_reist_mee_naar_het_bestand() {
+    fn the_chosen_language_travels_along_to_the_file() {
         let mut panel = view();
-        assert_eq!(panel.language, Language::En, "een paneel zonder bestand begins bij Engels");
+        assert_eq!(panel.language, Language::En, "a panel without a file begins at English");
         panel.language = Language::Nl;
         assert_eq!(panel.draft().unwrap().language, Language::Nl);
         panel.adopt(&panel.draft().unwrap());
@@ -1719,13 +1719,13 @@ git com"
 
     #[test]
     fn a_blank_or_nonsense_cap_is_refused_rather_than_repaired() {
-        for tekst in ["", "   ", "lots", "0", "-1", "2.5"] {
+        for text in ["", "   ", "lots", "0", "-1", "2.5"] {
             let mut panel = view();
-            panel.max_tool_iterations = tekst.into();
+            panel.max_tool_iterations = text.into();
             let problem = panel.draft().unwrap_err();
             assert!(
                 problem.contains("not a positive number"),
-                "witruimte en onzin moeten benoemd worden, niet gerepareerd: {problem}"
+                "whitespace and nonsense must be named, not repaired: {problem}"
             );
         }
     }
@@ -1737,10 +1737,10 @@ git com"
         panel.stored_max_tool_iterations = 3;
         panel.max_tool_iterations.clear();
         panel.tool_mode = ToolMode::Off;
-        assert_eq!(panel.draft().unwrap().max_tool_iterations, 3, "lus uit mag een limiet niet wissen");
+        assert_eq!(panel.draft().unwrap().max_tool_iterations, 3, "the loop off must not erase a limit");
 
         panel.tool_mode = ToolMode::Ask;
-        assert!(panel.draft().is_err(), "terug aan hoort het blanco vakje te horen");
+        assert!(panel.draft().is_err(), "back on must hear the blank field");
     }
 
     #[test]

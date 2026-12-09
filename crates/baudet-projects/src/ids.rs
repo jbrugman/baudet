@@ -24,7 +24,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn een_id_heeft_de_vertrouwde_voork_en_acht_tekens() {
+    fn an_id_has_the_trusted_prefix_and_eight_characters() {
         let project = new_project_id();
         let session = new_session_id();
         assert!(project.starts_with("p-"));
@@ -34,7 +34,7 @@ mod tests {
     }
 
     #[test]
-    fn snelle_opeenvolging_geeft_twee_id() {
+    fn rapid_succession_gives_two_ids() {
         assert_ne!(new_session_id(), new_session_id());
     }
 }

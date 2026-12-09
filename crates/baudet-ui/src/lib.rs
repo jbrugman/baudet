@@ -16,7 +16,7 @@ mod settings;
 pub mod sidebar;
 mod svg_preview;
 
-pub use app::{chosen_backend, run, run_from, status_balk, with_chosen_backend, Startup, TranscriptApp};
+pub use app::{chosen_backend, run, run_from, startup_status, with_chosen_backend, Startup, TranscriptApp};
 
 pub use app::{root_ui_id, tab_size, Tab, TABSTRIP, TAB_GAP};
 pub use layout::{resolve_divider, worth_remembering, Dividers};

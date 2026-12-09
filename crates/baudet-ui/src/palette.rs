@@ -241,27 +241,27 @@ mod tests {
     }
 
     #[test]
-    fn een_knop_is_zichtbaar_op_het_paneel() {
-        for (naam, kleur) in [
-            ("knopvlak", BUTTON),
-            ("knoprand", BUTTON_BORDER),
+    fn a_button_is_visible_on_the_panel() {
+        for (name, colour) in [
+            ("button face", BUTTON),
+            ("button border", BUTTON_BORDER),
             ("hover", BUTTON_HOVER),
-            ("ingedrukt", BUTTON_PRESSED),
-            ("aan", BUTTON_SELECTED),
-            ("vinkje", CHECK),
-            ("vinkjesrand", CHECK_BORDER),
+            ("pressed", BUTTON_PRESSED),
+            ("selected", BUTTON_SELECTED),
+            ("checkbox", CHECK),
+            ("checkbox border", CHECK_BORDER),
         ] {
-            let ratio = contrast(kleur, PANEL);
-            assert!(ratio >= 1.5, "{naam} {kleur:?} haalt maar {ratio:.2}:1 op de paneelkleur");
+            let ratio = contrast(colour, PANEL);
+            assert!(ratio >= 1.5, "{name} {colour:?} only reaches {ratio:.2}:1 on the panel colour");
         }
         assert!(luma(BUTTON) < luma(BUTTON_HOVER));
         assert!(luma(BUTTON_HOVER) < luma(BUTTON_PRESSED));
         assert!(luma(BUTTON_PRESSED) < luma(BUTTON_SELECTED));
-        assert!(contrast(TEXT, BUTTON) >= 4.5, "knoptekst is onleesbaar");
+        assert!(contrast(TEXT, BUTTON) >= 4.5, "button text is unreadable");
     }
 
     #[test]
-    fn de_geinstalleerde_knopstatussen_zijn_de_gemeten() {
+    fn the_installed_button_states_are_the_measured_ones() {
         let ctx = egui::Context::default();
         install(&ctx);
         let visuals = &ctx.global_style().visuals;
@@ -276,7 +276,7 @@ mod tests {
     }
 
     #[test]
-    fn een_systeemfont_gaat_achter_de_keten_en_nooit_dubbel() {
+    fn a_system_font_goes_behind_the_chain_and_never_twice() {
         let mut chain = vec!["Ubuntu-Light".to_owned()];
         push_system("system:HiraginoSansGB", &mut chain);
         push_system("system:HiraginoSansGB", &mut chain);
@@ -284,7 +284,7 @@ mod tests {
     }
 
     #[test]
-    fn elke_ketenverwijzing_vindt_zijn_fontdata() {
+    fn every_chain_entry_finds_its_font_data() {
         let ctx = Context::default();
         install(&ctx);
         // Fonts are applied at the start of a frame, so ask after one.
@@ -305,7 +305,7 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn de_gevonden_kandidaten_staan_in_de_lijst() {
+    fn the_found_candidates_are_in_the_list() {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
         let found = |wanted: &str| {

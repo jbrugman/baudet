@@ -547,11 +547,11 @@ pub fn ask_dialog(ui: &mut Ui, model: &mut SidebarModel) -> Vec<SidebarIntent> {
     if model.ask_name.is_none() && model.confirm.is_none() {
         return intents;
     }
-    let (hoek, afmeting) = vraag_vensterhoek(ui.ctx());
+    let (origin, size) = ask_dialog_geometry(ui.ctx());
     egui::Window::new(Texts::get(ask_title(model)))
         .id(egui::Id::unique("ask-dialog"))
-        .current_pos(hoek)
-        .default_size(afmeting)
+        .current_pos(origin)
+        .default_size(size)
         .movable(false)
         .resizable(false)
         .collapsible(false)
@@ -575,16 +575,16 @@ fn ask_title(model: &SidebarModel) -> Key {
     }
 }
 
-pub fn vraag_vensterhoek(ctx: &egui::Context) -> (egui::Pos2, egui::Vec2) {
-    let afmeting = egui::vec2(280.0, 76.0);
-    let vlak = ctx.viewport_rect();
-    let links = vlak.min.x;
-    let rechts = (vlak.max.x - afmeting.x).max(links);
-    let x = (links + (rechts - links) / 2.0 - afmeting.x / 2.0).clamp(links, rechts);
-    (egui::pos2(x, vlak.center().y - afmeting.y / 2.0), afmeting)
+pub fn ask_dialog_geometry(ctx: &egui::Context) -> (egui::Pos2, egui::Vec2) {
+    let size = egui::vec2(280.0, 76.0);
+    let viewport = ctx.viewport_rect();
+    let left = viewport.min.x;
+    let right = (viewport.max.x - size.x).max(left);
+    let x = (left + (right - left) / 2.0 - size.x / 2.0).clamp(left, right);
+    (egui::pos2(x, viewport.center().y - size.y / 2.0), size)
 }
 
-const VRAAG_VELD_BREEDTE: f32 = 90.0;
+const ASK_FIELD_WIDTH: f32 = 90.0;
 
 fn ask_and_confirm(ui: &mut Ui, model: &mut SidebarModel, intents: &mut Vec<SidebarIntent>) {
     if let Some(ask) = model.ask_name.clone() {
@@ -594,7 +594,7 @@ fn ask_and_confirm(ui: &mut Ui, model: &mut SidebarModel, intents: &mut Vec<Side
             let field = ui.add(
                 egui::TextEdit::singleline(&mut model.name_entry)
                     .hint_text(Texts::get(Key::NamePlaceholder))
-                    .desired_width(VRAAG_VELD_BREEDTE),
+                    .desired_width(ASK_FIELD_WIDTH),
             );
             field.request_focus();
             let submitted = field.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -1210,14 +1210,14 @@ mod tests {
     }
 
     #[test]
-    fn git_kleuren_zijn_de_waarden_van_de_origineler() {
+    fn the_git_colours_are_the_values_of_the_originator() {
         assert_eq!(palette::GIT_ADDED, Color32::from_rgb(46, 160, 67));
         assert_eq!(palette::GIT_DELETED, Color32::from_rgb(210, 70, 70));
         assert_eq!(palette::GIT_UNTRACKED, Color32::from_rgb(130, 170, 220));
     }
 
     #[test]
-    fn git_staten_lezen_als_de_kleurentabel() {
+    fn git_states_read_as_the_colour_table() {
         assert_eq!(ink_for(ChangeKind::Added), palette::GIT_ADDED);
         assert_eq!(ink_for(ChangeKind::Modified), palette::GIT_ADDED);
         assert_eq!(ink_for(ChangeKind::Renamed), palette::GIT_ADDED);
@@ -1230,14 +1230,14 @@ mod tests {
     }
 
     #[test]
-    fn een_pad_krijgt_zijn_relatieve_naam_of_geen() {
+    fn a_path_gets_its_relative_name_or_none() {
         assert_eq!(relative_to("/repo", Path::new("/repo/src/app.rs")).as_deref(), Some("src/app.rs"));
         assert_eq!(relative_to("/repo", Path::new("/repo")).as_deref(), Some(""));
         assert_eq!(relative_to("/repo", Path::new("/other/src/app.rs")), None);
     }
 
     #[test]
-    fn de_status_index_zoekt_op_git_naam() {
+    fn the_status_index_looks_up_by_git_name() {
         let files = vec![ChangedFile {
             path: "src/app.rs".to_string(),
             additions: None,
@@ -1264,7 +1264,7 @@ mod tests {
 
     #[test]
     fn the_cut_counts_characters_not_bytes() {
-        assert_eq!(truncate_head("naam_met_éééën_tot_lang_pad.rs", 8), "…g_pad.rs");
+        assert_eq!(truncate_head("naam_with_éééën_to_a_long_path.rs", 8), "…path.rs");
     }
 
     #[test]
@@ -1283,13 +1283,13 @@ mod tests {
     fn moving_to_an_absent_folder_leaves_no_stale_listing() {
         let mut workspace = Workspace::default();
         let dir = tempfile::TempDir::new().unwrap();
-        std::fs::write(dir.path().join("bron.rs"), "x\n").unwrap();
+        std::fs::write(dir.path().join("source.rs"), "x\n").unwrap();
         workspace.open(&dir.path().to_string_lossy());
         let here = workspace.tree_at(dir.path());
         assert_eq!(here.files.len(), 1, "the real folder lists the file written into it");
         assert_eq!(here.dirs.len(), 0);
 
-        let gone = dir.path().join("verwijderd");
+        let gone = dir.path().join("removed");
         workspace.open(&gone.to_string_lossy());
         assert_eq!(workspace.cwd(), Some(gone.to_string_lossy().as_ref()));
         let there = workspace.tree_at(gone.as_path());
@@ -1314,47 +1314,47 @@ mod tests {
     }
 
     #[test]
-    fn een_selectie_zonder_map_verduistert_de_boom_met_zijn_reden() {
+    fn a_selection_without_a_folder_darkens_the_tree_with_its_reason() {
         let mut workspace = Workspace::default();
         workspace.show_message(NO_FOLDER);
-        assert_eq!(workspace.cwd(), None, "een melding laat de map van een eerder project staan");
-        assert_eq!(workspace.message(), Some(NO_FOLDER), "de boom zegt dat er geen map is");
+        assert_eq!(workspace.cwd(), None, "a notice leaves the folder of an earlier project standing");
+        assert_eq!(workspace.message(), Some(NO_FOLDER), "the tree says there is no folder");
     }
 
     #[test]
-    fn een_selectie_vervangt_de_handmatig_gekozen_map() {
+    fn a_selection_replaces_the_manually_chosen_folder() {
         let dir = tempfile::TempDir::new().unwrap();
         let mut workspace = Workspace::default();
         workspace.open(&dir.path().to_string_lossy());
         workspace.show_message(NO_FOLDER);
-        assert_eq!(workspace.cwd(), None, "het project zonder map vervangt de gebladerde map");
+        assert_eq!(workspace.cwd(), None, "the project without a folder replaces the browsed folder");
         assert_eq!(workspace.message(), Some(NO_FOLDER));
         workspace.open(&dir.path().to_string_lossy());
-        assert_eq!(workspace.cwd(), Some(dir.path().to_string_lossy().as_ref()), "de nieuwe koppeling toont");
-        assert_eq!(workspace.message(), None, "met een map is er niets meer te zeggen");
+        assert_eq!(workspace.cwd(), Some(dir.path().to_string_lossy().as_ref()), "the new link shows");
+        assert_eq!(workspace.message(), None, "with a folder there is nothing left to say");
     }
 
     #[test]
-    fn de_laatste_selectie_bepaalt_de_reden() {
+    fn the_last_selection_decides_the_reason() {
         let mut workspace = Workspace::default();
         workspace.show_message(NO_READ);
-        assert_eq!(workspace.message(), Some(NO_READ), "geen leestoegang is een eigen reden");
+        assert_eq!(workspace.message(), Some(NO_READ), "no read access is a reason of its own");
         workspace.show_message(NO_FOLDER);
-        assert_eq!(workspace.message(), Some(NO_FOLDER), "de jongste selectie is wat er staat");
+        assert_eq!(workspace.message(), Some(NO_FOLDER), "the youngest selection is what stands");
     }
 
     #[test]
-    fn een_geopende_map_houdt_geen_reden_meer_over() {
+    fn an_opened_folder_keeps_no_reason_left() {
         let dir = tempfile::TempDir::new().unwrap();
         let mut workspace = Workspace::default();
         workspace.show_message(NO_FOLDER);
         workspace.open(&dir.path().to_string_lossy());
-        assert_eq!(workspace.message(), None, "wie zelf een map kiest, hoeft geen uitleg meer");
+        assert_eq!(workspace.message(), None, "whoever chooses a folder needs no explanation");
         assert_eq!(workspace.cwd(), Some(dir.path().to_string_lossy().as_ref()));
     }
 
     #[test]
-    fn de_brief_onder_de_boom_gebruikt_de_woorden_uit_key_kt() {
+    fn the_letter_under_the_tree_uses_the_words_from_key_kt() {
         assert_eq!(PERMISSIONS_TITLE, "Folder permissions");
         assert_eq!(FOLDER_LABEL, "folder:");
         assert_eq!(FOLDER_NONE, "no folder linked");
@@ -1366,45 +1366,45 @@ mod tests {
 
     fn private_data_home() -> (std::sync::MutexGuard<'static, ()>, tempfile::TempDir) {
         let guard = HOME_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let dir = tempfile::TempDir::new().expect("werpmap voor BAUDET_HOME");
+        let dir = tempfile::TempDir::new().expect("scratch dir for BAUDET_HOME");
         std::env::set_var("BAUDET_HOME", dir.path());
         (guard, dir)
     }
 
     #[test]
-    fn zonder_selectie_is_er_geen_map_en_zijn_de_vinkjes_uit() {
+    fn without_a_selection_there_is_no_folder_and_the_boxes_are_off() {
         let (_guard, _home) = private_data_home();
         let model = SidebarModel::open_default();
-        assert!(model.selected_project().is_none(), "een vers model claimt een selectie");
-        assert!(model.permission_state().is_none(), "zonder selectie tekent de bron geen rechten-vak");
+        assert!(model.selected_project().is_none(), "a fresh model claims a selection");
+        assert!(model.permission_state().is_none(), "without a selection the source draws no rights box");
     }
 
     #[test]
-    fn een_map_geeft_de_vinkjes_en_zijn_schijf_regel() {
+    fn a_folder_gives_the_boxes_and_their_disk_line() {
         let (_guard, _home) = private_data_home();
         let dir = std::env::temp_dir();
-        let path = dir.to_str().expect("temp-dir is geldig UTF-8");
+        let path = dir.to_str().expect("temp dir is valid UTF-8");
         let mut model = SidebarModel::open_default();
-        let project = model.add_project("woorden").expect("project aangemaakt");
+        let project = model.add_project("words").expect("project created");
         model.select_project(Some(&project.id));
-        model.link_folder(&project.id, Some(path)).expect("map gekoppeld");
-        let state = model.permission_state().expect("met selectie tekent de bron het vak");
+        model.link_folder(&project.id, Some(path)).expect("folder linked");
+        let state = model.permission_state().expect("with a selection the source draws the box");
         assert_eq!(state.folder.as_deref(), Some(path));
-        assert!(state.checkbox_enabled, "met een map staan de vinkjes niet uit");
-        assert!(state.disk_capability.is_some(), "met een map hoort de schijf-regel er te staan");
+        assert!(state.checkbox_enabled, "with a folder the boxes are not off");
+        assert!(state.disk_capability.is_some(), "with a folder the disk line belongs there");
     }
 
     #[test]
-    fn verborgen_stukken_mogen_mee_na_het_vinkje() {
+    fn hidden_pieces_may_come_along_to_the_checkbox() {
         let dir = tempfile::TempDir::new().unwrap();
         std::fs::create_dir_all(dir.path().join(".github")).unwrap();
         std::fs::create_dir_all(dir.path().join("target")).unwrap();
         std::fs::write(dir.path().join(".env"), "x").unwrap();
         std::fs::write(dir.path().join("main.rs"), "x\n").unwrap();
         let mut workspace = Workspace::default();
-        assert!(!workspace.show_hidden(), "de origineler start zonder vinkje (`JCheckBox` aan)");
-        let stil = workspace.tree_at(dir.path());
-        assert_eq!(stil.files.iter().map(|p| name_of(p)).collect::<Vec<_>>(), vec!["main.rs".to_string()]);
+        assert!(!workspace.show_hidden(), "the originator starts without a tick (`JCheckBox` on)");
+        let closed = workspace.tree_at(dir.path());
+        assert_eq!(closed.files.iter().map(|p| name_of(p)).collect::<Vec<_>>(), vec!["main.rs".to_string()]);
         workspace.set_show_hidden(true);
         let open = workspace.tree_at(dir.path());
         assert_eq!(
@@ -1414,7 +1414,7 @@ mod tests {
         assert_eq!(
             open.dirs.iter().map(|p| name_of(p)).collect::<Vec<_>>(),
             vec![".github".to_string()],
-            "`target` is geen verborgen naam, maar bouw-uitgang"
+            "`target` is not a hidden name but build output"
         );
     }
     #[test]
