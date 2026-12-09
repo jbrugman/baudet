@@ -18,7 +18,9 @@ serde_json = { workspace = true }
 tokio = { workspace = true }
 egui = { workspace = true }
 egui_extras = { workspace = true }
-eframe = { workspace = true, features = ["default_fonts", "system_fonts"] }
+# eframe 0.38 moved the OS clipboard behind its own feature, so the workspace's
+# default-features = false leaves only egui's in-app clipboard without this.
+eframe = { workspace = true, features = ["default_fonts", "system_fonts", "clipboard"] }
 
 pulldown-cmark = { version = "0.13", default-features = false }
 quick-xml = "0.41"
