@@ -89,7 +89,7 @@ fn the_palette_gives_buttons_the_field_the_painter_reads() {
 }
 
 #[test]
-fn the_chat_buttons_stand_in_order_above_the_input_field() {
+fn given_a_narrow_composer_when_chat_actions_are_drawn_then_the_buttons_and_placeholder_are_fully_visible() {
     let ctx = egui::Context::default();
     baudet_ui::palette::install(&ctx);
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
@@ -106,7 +106,7 @@ fn the_chat_buttons_stand_in_order_above_the_input_field() {
             .iter()
             .find_map(|shape| {
                 let egui::Shape::Text(text) = &shape.shape else { return None };
-                let rect = egui::Rect::from_min_size(text.pos, text.galley.size());
+                let rect = text.visual_bounding_rect();
                 (text.galley.text() == label && composer.contains_rect(rect) && shape.clip_rect.contains_rect(rect))
                     .then_some(rect)
             })
