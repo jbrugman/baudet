@@ -103,6 +103,8 @@ pub struct TranscriptApp {
     shot: Option<std::path::PathBuf>,
     frames: u32,
     shot_done: bool,
+    shot_requested: bool,
+    shot_pixels: Arc<std::sync::Mutex<Option<Arc<ColorImage>>>>,
     fetch_models_on_start: bool,
     shot_send: Option<String>,
     workspace: Workspace,
@@ -111,7 +113,7 @@ pub struct TranscriptApp {
     diff_view: Option<DiffView>,
     active_tab: Option<Tab>,
     fell_back: Option<String>,
-    server_beurt: bool,
+    server_turn: bool,
     settings: SettingsView,
     settings_tx: std::sync::mpsc::Sender<SettingsCommand>,
     settings_events: std::sync::mpsc::Receiver<SettingsEvent>,
@@ -197,6 +199,8 @@ impl TranscriptApp {
             shot: None,
             frames: 0,
             shot_done: false,
+            shot_requested: false,
+            shot_pixels: Arc::default(),
             fetch_models_on_start: false,
             shot_send: None,
             workspace: Workspace::default(),
@@ -205,7 +209,7 @@ impl TranscriptApp {
             diff_view: None,
             active_tab: None,
             fell_back: None,
-            server_beurt: false,
+            server_turn: false,
             settings,
             settings_tx,
             settings_events,
@@ -245,21 +249,21 @@ impl TranscriptApp {
     fn with_status(mut self, reason: String) -> TranscriptApp {
         self.status = reason.clone();
         self.fell_back = Some(reason);
-        self.server_beurt = false;
+        self.server_turn = false;
         self
     }
 
     fn with_server(mut self, notice: String) -> TranscriptApp {
         self.status = notice;
         self.fell_back = None;
-        self.server_beurt = true;
+        self.server_turn = true;
         self
     }
 
     fn with_demo(mut self, notice: String) -> TranscriptApp {
         self.status = notice.clone();
         self.fell_back = Some(notice);
-        self.server_beurt = false;
+        self.server_turn = false;
         self
     }
 
@@ -493,7 +497,7 @@ impl TranscriptApp {
 
         while let Ok(event) = self.settings_events.try_recv() {
             if let SettingsEvent::ConnectionChanged(problem) = &event {
-                self.server_beurt = problem.is_none();
+                self.server_turn = problem.is_none();
                 self.fell_back.clone_from(problem);
             }
             self.settings.apply_event(event);
@@ -606,7 +610,7 @@ impl TranscriptApp {
                             let clicked = ui
                                 .scope_builder(
                                     UiBuilder::new()
-                                        .id(root.with((TABSTRIP, candidate.label())))
+                                        .scope_id(root.with((TABSTRIP, candidate.label())))
                                         .max_rect(slot)
                                         .layout(egui::Layout::top_down(egui::Align::Center)),
                                     |ui| {
@@ -892,7 +896,7 @@ pub const COMPOSER_FIELD: &str = "composer-field";
 
 // Use the root address for toolbar controls and tests.
 pub fn root_ui_id(ctx: &egui::Context) -> Id {
-    Id::new((ctx.viewport_id(), "__top_ui"))
+    ctx.viewport_id().root_ui_id()
 }
 
 impl TranscriptApp {
@@ -928,7 +932,7 @@ impl TranscriptApp {
         } else {
             (Key::HelpGuide, Key::HelpBodyChat)
         };
-        let modal = egui::Modal::new(Id::new("baudet-help")).show(ctx, |ui| {
+        let modal = egui::Modal::new(Id::unique("baudet-help")).show(ctx, |ui| {
             ui.set_width(620.0_f32.min((ctx.content_rect().width() - 32.0).max(1.0)));
             ui.heading(Texts::get(title));
             if about {
@@ -1046,15 +1050,15 @@ impl TranscriptApp {
     }
 
     pub fn composer_enabled(&self) -> bool {
-        self.server_beurt
+        self.server_turn
     }
 
     pub fn header_status(&self) -> &str {
         &self.status
     }
 
-    pub fn with_status_balk(mut self, balk: String) -> TranscriptApp {
-        self.status = balk;
+    pub fn with_startup_status(mut self, line: String) -> TranscriptApp {
+        self.status = line;
         self
     }
 
@@ -1133,7 +1137,7 @@ impl TranscriptApp {
             }
         }
         let stopping = self.busy && self.status == Texts::get(Key::Stopping);
-        let can_submit = self.server_beurt && !self.loading && !self.compacting && self.deletion.is_none();
+        let can_submit = self.server_turn && !self.loading && !self.compacting && self.deletion.is_none();
         let can_start = can_submit && !self.busy;
         let can_steer = can_submit && self.busy && !stopping && !self.input.trim().is_empty();
         let send_label = if self.busy { Key::SteerButton } else { Key::SendButton };
@@ -1152,6 +1156,7 @@ impl TranscriptApp {
                         |ui| {
                             ui.set_width(left_width);
                             ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.y = 4.0;
                                 let send = ui
                                     .add_enabled(can_start || can_steer, egui::Button::new(Texts::get(send_label)))
                                     .clicked();
@@ -1182,12 +1187,11 @@ impl TranscriptApp {
         }
 
         self.thinking_dock(ui);
-        let input_height = ui.available_height().max(1.0);
-        // The shortcut hint can wrap in a narrow composer. Give its rows
-        // priority over the frame and text field padding.
-        let hint_height = 2.0 * ui.text_style_height(&egui::TextStyle::Body);
+        let hint_height = 2.0 * ui.text_style_height(&egui::TextStyle::Body) + 2.0 * ui.spacing().item_spacing.y;
+        let input_height = ui.available_height().max(hint_height);
         let vertical_padding = ((input_height - hint_height) * 0.5).clamp(0.0, 7.0) as i8;
         let editor_margin = vertical_padding.min(2);
+        let text_margin = editor_margin.max(2);
         let inset = vertical_padding - editor_margin;
         let composer_id = ui.make_persistent_id(COMPOSER_FIELD);
         let send_requested = (can_start || can_steer)
@@ -1203,11 +1207,11 @@ impl TranscriptApp {
                     .inner_margin(egui::Margin::symmetric(0, inset))
                     .show(ui, |ui| {
                         ui.add_enabled(
-                            self.server_beurt,
+                            self.server_turn,
                             egui::TextEdit::multiline(&mut self.input)
                                 .id(composer_id)
                                 .hint_text(Texts::get(Key::ComposerPlaceholder))
-                                .margin(egui::Margin::symmetric(4, editor_margin))
+                                .margin(egui::Margin::symmetric(4, text_margin))
                                 .desired_rows(1)
                                 .min_size(egui::vec2(0.0, (input_height - 2.0 * f32::from(inset)).max(0.0)))
                                 .lock_focus(false)
@@ -1217,7 +1221,7 @@ impl TranscriptApp {
                     .inner
             })
             .inner;
-        if self.server_beurt
+        if self.server_turn
             && response.has_focus()
             && ui.input(|input| crate::clipboard::image_paste_requested(&input.events))
         {
@@ -1266,22 +1270,22 @@ impl TranscriptApp {
         }
         let listing_settled = !self.fetch_models_on_start || self.settings.listing_answered();
         let settled = !self.busy && !self.rows.is_empty() && listing_settled;
-        if settled || self.frames >= Self::SHOT_FRAMES {
+        if !self.shot_requested && (settled || self.frames >= Self::SHOT_FRAMES) {
             if !settled {
                 eprintln!(
                     "screenshot: the turn had not settled after {} frames; writing the window as-is",
                     self.frames
                 );
             }
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+            self.shot_requested = true;
+            let arrived = Arc::clone(&self.shot_pixels);
+            ctx.request_screenshot(move |image| {
+                *arrived.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(image);
+            });
         }
-        let picture = ctx.input(|i| {
-            i.events.iter().find_map(|event| match event {
-                egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                _ => None,
-            })
-        });
-        let Some(picture) = picture else { return };
+        let Some(picture) = self.shot_pixels.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take() else {
+            return;
+        };
         if let Err(error) = write_png(&path, &picture) {
             eprintln!("could not write the picture to {}: {error}", path.display());
             std::process::exit(1);
@@ -1349,6 +1353,11 @@ impl Drop for TranscriptApp {
 #[cfg(test)]
 mod geometry_tests {
     use super::*;
+
+    // A panel stores its state under a child id of the ui it is shown in, which is the root ui here.
+    fn panel_state(ctx: &egui::Context, salt: &str) -> egui::containers::PanelState {
+        egui::containers::PanelState::load(ctx, root_ui_id(ctx).with_salt(egui::IdSalt::new(salt))).unwrap()
+    }
 
     fn isolated_app() -> (tempfile::TempDir, TranscriptApp) {
         let root = tempfile::tempdir().unwrap();
@@ -1476,6 +1485,7 @@ mod geometry_tests {
                     egui::Event::MouseWheel {
                         unit: egui::MouseWheelUnit::Point,
                         phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
                         delta: egui::vec2(0.0, wheel),
                         modifiers: egui::Modifiers::NONE,
                     },
@@ -1894,7 +1904,7 @@ mod geometry_tests {
     #[test]
     fn given_a_running_turn_when_ctrl_enter_is_pressed_then_the_composer_sends_a_steer() {
         let (_root, mut app) = isolated_app();
-        app.server_beurt = true;
+        app.server_turn = true;
         app.busy = true;
         app.current_session = Some("active-session".into());
         app.input = "Gebruik alleen de eerste bron.".into();
@@ -1931,7 +1941,7 @@ mod geometry_tests {
         let (_root, mut app) = isolated_app();
         let (tx, intents) = mpsc::channel();
         app.intents = tx;
-        app.server_beurt = true;
+        app.server_turn = true;
         let ctx = egui::Context::default();
         let url = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XU1sAAAAASUVORK5CYII=";
         app.attachment = Some(crate::clipboard::Attachment::new(&ctx, url.to_owned()));
@@ -2131,7 +2141,7 @@ mod geometry_tests {
             out.textures_delta.clear();
             out
         };
-        let panel = |id| egui::containers::PanelState::load(&ctx, egui::Id::new(id)).unwrap().outer_rect;
+        let panel = |id| panel_state(&ctx, id).outer_rect;
         let text = |out: &egui::FullOutput, label: &str| {
             out.shapes
                 .iter()
@@ -2246,7 +2256,12 @@ mod geometry_tests {
         };
         paint(Vec::new());
         let out = paint(Vec::new());
-        let card = egui::containers::PanelState::load(&ctx, egui::Id::new("tool-approval")).unwrap().outer_rect;
+        let card = egui::containers::PanelState::load(
+            &ctx,
+            crate::panels::central_panel_id(root_ui_id(&ctx), "tool-approval"),
+        )
+        .unwrap()
+        .outer_rect;
         let locate_button = |key| {
             out.shapes.iter().find_map(|shape| match &shape.shape {
                 egui::Shape::Text(text) if text.galley.text() == Texts::get(key) => {
@@ -2427,7 +2442,7 @@ mod geometry_tests {
             assert!(stop.left() > reasoning.right());
         };
         let grips = |out: &egui::FullOutput| {
-            let panel = egui::containers::PanelState::load(&ctx, egui::Id::new("composer")).unwrap().outer_rect;
+            let panel = panel_state(&ctx, "composer").outer_rect;
             let mut grips: Vec<_> = out
                 .shapes
                 .iter()
@@ -2496,8 +2511,7 @@ mod geometry_tests {
                 ..Default::default()
             };
             let output = ctx.run_ui(input, |ui| app.paint(ui));
-            let widths = ["projects", "filetree"]
-                .map(|id| egui::containers::PanelState::load(&ctx, egui::Id::new(id)).unwrap().size().x);
+            let widths = ["projects", "filetree"].map(|id| panel_state(&ctx, id).size().x);
             assert_eq!(widths, expected);
             assert_eq!(app.side_widths, Some([93.0, 107.0]));
             assert!(!output.viewport_output.values().flat_map(|viewport| &viewport.commands).any(|command| matches!(
@@ -2509,7 +2523,7 @@ mod geometry_tests {
     }
 
     #[test]
-    fn opgeslagen_breedtes_openen_op_dezelfde_maat_in_een_ander_venster() {
+    fn saved_widths_open_at_the_same_size_in_another_window() {
         let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
         let dir = tempfile::tempdir().unwrap();
         let file = baudet_settings::SettingsFile::at(dir.path().join("settings.json"));
@@ -2519,7 +2533,7 @@ mod geometry_tests {
         app.settings_tx = tx;
         app.save_geometry(&egui::Context::default());
         let SettingsCommand::Save(settings) = rx.try_recv().unwrap() else {
-            panic!("sluiten moet de paneelbreedtes opslaan");
+            panic!("closing must save the panel widths");
         };
         file.write(&settings).unwrap();
 
@@ -2533,7 +2547,7 @@ mod geometry_tests {
         };
         ctx.run_ui(input, |ui| reopened.paint(ui)).drop_without_applying_deltas();
         for (id, width) in [("projects", 245.0), ("filetree", 365.0)] {
-            let panel = egui::containers::PanelState::load(&ctx, egui::Id::new(id)).unwrap();
+            let panel = panel_state(&ctx, id);
             assert_eq!(panel.size().x, width);
         }
     }
@@ -3748,15 +3762,15 @@ pub fn run_from(startup: Startup) -> eframe::Result {
             }
             cc.egui_ctx.set_theme(theme_preference(app.settings.appearance()));
             cc.egui_ctx.set_zoom_factor(app.settings.zoom_factor());
-            let balk = status_balk(
+            let line = startup_status(
                 startup.demo,
                 fell_back.as_deref(),
                 endpoint.as_deref().map(|address| address.to_string_lossy().into_owned()),
             );
             if screenshot.is_none() {
-                eprintln!("baudet: {balk}");
+                eprintln!("baudet: {line}");
             }
-            app = app.with_status_balk(balk.clone());
+            app = app.with_startup_status(line.clone());
             app = with_chosen_backend(app, startup.demo, fell_back);
             if let Some(path) = &workspace {
                 app = app.with_workspace(path);
@@ -3787,7 +3801,7 @@ pub fn run_from(startup: Startup) -> eframe::Result {
     )
 }
 
-pub fn status_balk(demo: bool, fell_back: Option<&str>, endpoint: Option<String>) -> String {
+pub fn startup_status(demo: bool, fell_back: Option<&str>, endpoint: Option<String>) -> String {
     if demo {
         return "scripted player: asked for with --demo".to_string();
     }
@@ -3857,11 +3871,11 @@ fn live_backend(
 }
 
 fn write_png(path: &std::path::Path, picture: &ColorImage) -> Result<(), String> {
-    let [width, height] = picture.size;
+    let [width, height] = picture.resolution();
     if width == 0 || height == 0 {
         return Err("the window drew nothing".to_string());
     }
-    let bytes: Vec<u8> = picture.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
+    let bytes: Vec<u8> = picture.pixels().iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
     }

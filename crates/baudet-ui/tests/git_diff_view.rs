@@ -99,11 +99,11 @@ fn a_double_click_in_either_list_opens_its_own_colored_patch() {
     sidebar.set_permissions(true, false, false).unwrap();
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend()).with_sidebar_model(sidebar);
     let mut time = 0.0;
-    wait_for_row(&ctx, &mut app, &mut time, egui::Id::new(("change-row", "second.txt")));
+    wait_for_row(&ctx, &mut app, &mut time, egui::Id::unique(("change-row", "second.txt")));
     for (id, expected) in [
-        (egui::Id::new(("file-row", project.join("first.txt").as_path())), "+from the tree"),
-        (egui::Id::new(("change-row", "second.txt")), "+from the changes list"),
-        (egui::Id::new(("change-row", "new.txt")), "+from an untracked file"),
+        (egui::Id::unique(("file-row", project.join("first.txt").as_path())), "+from the tree"),
+        (egui::Id::unique(("change-row", "second.txt")), "+from the changes list"),
+        (egui::Id::unique(("change-row", "new.txt")), "+from an untracked file"),
     ] {
         for _ in 0..5 {
             time += 0.2;
@@ -169,7 +169,7 @@ fn external_edits_refresh_both_lists_and_keep_directories_above_files() {
     sidebar.set_permissions(true, false, false).unwrap();
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend()).with_sidebar_model(sidebar);
     let mut time = 0.0;
-    wait_for_row(&ctx, &mut app, &mut time, egui::Id::new(("change-row", "aaa.txt")));
+    wait_for_row(&ctx, &mut app, &mut time, egui::Id::unique(("change-row", "aaa.txt")));
 
     time += 0.02;
     let out = paint(&ctx, &mut app, time, Vec::new());
@@ -189,12 +189,12 @@ fn external_edits_refresh_both_lists_and_keep_directories_above_files() {
 
     let new_file = subfolder.join("external.txt");
     std::fs::write(&new_file, "created outside Baudet\n").unwrap();
-    wait_for_row(&ctx, &mut app, &mut time, egui::Id::new(("change-row", "zzz-folder/external.txt")));
-    assert!(ctx.read_response(egui::Id::new(("file-row", new_file.as_path()))).is_some());
+    wait_for_row(&ctx, &mut app, &mut time, egui::Id::unique(("change-row", "zzz-folder/external.txt")));
+    assert!(ctx.read_response(egui::Id::unique(("file-row", new_file.as_path()))).is_some());
 
     let output = paint(&ctx, &mut app, time + 0.02, Vec::new());
     let status = |path, glyph| {
-        let row = ctx.read_response(egui::Id::new(("change-row", path))).unwrap().rect;
+        let row = ctx.read_response(egui::Id::unique(("change-row", path))).unwrap().rect;
         output
             .shapes
             .iter()

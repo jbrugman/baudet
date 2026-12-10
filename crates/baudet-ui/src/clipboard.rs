@@ -34,7 +34,7 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn een_projectmap_relatief_en_de_map_zelf_is_een_punt() {
+    fn a_project_folder_is_relative_and_the_folder_itself_is_a_dot() {
         let root = Path::new("/projects/baudet");
         assert_eq!(display_path(Some(root), Some(root)), ".");
         assert_eq!(display_path(Some(root), Some(Path::new("/projects/baudet/src/main.rs"))), "src/main.rs");
@@ -42,10 +42,10 @@ mod tests {
     }
 
     #[test]
-    fn zonder_projectmap_is_het_pad_zijn_eigen_tekst() {
+    fn without_a_project_folder_the_path_is_its_own_text() {
         assert_eq!(display_path(None, Some(Path::new("/tmp/x/y.rs"))), "/tmp/x/y.rs");
         assert_eq!(display_path(None, None), "");
-        assert!(!copyable(None), "wel blanco kopiëren is wat de bron weigert");
+        assert!(!copyable(None), "copying a blank is what the source refuses");
         assert!(copyable(Some(Path::new("/tmp"))));
     }
 
@@ -74,7 +74,7 @@ mod tests {
     }
 
     #[test]
-    fn het_woord_staat_in_key_dot_kt() {
+    fn the_word_is_in_key_dot_kt() {
         assert_eq!(COPY_PATH, "Copy path");
         assert_eq!(COPY_PATH_NL, "Kopieer pad");
     }
@@ -129,7 +129,7 @@ impl Attachment {
 }
 
 pub(crate) fn show_sent_thumbnail(ui: &mut egui::Ui, url: &str) {
-    let key = egui::Id::new(("sent-thumbnail", url));
+    let key = egui::Id::unique(("sent-thumbnail", url));
     let cached = ui.ctx().data_mut(|data| data.get_temp::<Option<egui::TextureHandle>>(key));
     let thumbnail = cached.unwrap_or_else(|| {
         let thumbnail = decode_png_url(url, 96).map(|rgba| thumbnail_texture(ui.ctx(), &rgba.into_rgba8()));
@@ -163,7 +163,7 @@ fn thumbnail_texture(ctx: &egui::Context, rgba: &image::RgbaImage) -> egui::Text
 }
 
 fn paint_thumbnail(ui: &mut egui::Ui, thumbnail: &egui::TextureHandle) {
-    let size = thumbnail.size_vec2();
+    let size = thumbnail.resolution_vec2();
     let scale = (ui.available_width().max(1.0) / size.x).min(1.0);
     ui.image((thumbnail.id(), size * scale));
 }
@@ -211,7 +211,7 @@ pub(crate) fn show_image(ui: &mut eframe::egui::Ui, image_id: eframe::egui::Id, 
     use std::sync::Arc;
 
     type Loaded = Option<(egui::TextureHandle, Arc<Vec<u8>>, &'static str)>;
-    let key = ui.id().with(("tool-image", image_id));
+    let key = ui.scope_id().with(("tool-image", image_id));
     let cached: Option<Loaded> = ui.ctx().data_mut(|data| data.get_temp(key));
     let decoded = cached.unwrap_or_else(|| {
         let loaded = (|| {
@@ -244,7 +244,7 @@ pub(crate) fn show_image(ui: &mut eframe::egui::Ui, image_id: eframe::egui::Id, 
         return;
     };
     let width = ui.available_width().max(1.0);
-    let size = image.size_vec2();
+    let size = image.resolution_vec2();
     let scale = (width / size.x).min(360.0 / size.y).min(1.0);
     ui.add(egui::Image::new((image.id(), size * scale)));
     let status = key.with("save-status");

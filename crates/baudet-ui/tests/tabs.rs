@@ -19,7 +19,7 @@ fn tab_rect(ctx: &egui::Context, app: &mut TranscriptApp, tab: Tab) -> egui::Rec
     let id = root_ui_id(ctx).with((TABSTRIP, tab.label()));
     ctx.read_response(id)
         .map(|response| response.rect)
-        .unwrap_or_else(|| panic!("tabknop {} tekent geen response", tab.label()))
+        .unwrap_or_else(|| panic!("tab button {} draws no response", tab.label()))
 }
 
 fn click_tab(ctx: &egui::Context, app: &mut TranscriptApp, center: egui::Pos2) {
@@ -51,7 +51,7 @@ fn addressable_context() -> egui::Context {
 }
 
 #[test]
-fn een_venster_begint_op_chat() {
+fn a_window_starts_on_chat() {
     let ctx = addressable_context();
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
     paint_once(&ctx, &mut app);
@@ -59,34 +59,34 @@ fn een_venster_begint_op_chat() {
 }
 
 #[test]
-fn elke_tabknop_staat_op_een_vindbaar_adres() {
+fn every_tab_button_sits_at_a_findable_address() {
     let ctx = addressable_context();
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
     paint_once(&ctx, &mut app);
     for tab in Tab::ALL {
         let id = root_ui_id(&ctx).with((TABSTRIP, tab.label()));
-        assert!(ctx.read_response(id).is_some(), "tabknop {} laat geen response na", tab.label());
+        assert!(ctx.read_response(id).is_some(), "tab button {} leaves no response", tab.label());
     }
 }
 
 #[test]
-fn een_klik_op_een_tabknop_wisselt_het_tabblad() {
+fn clicking_a_tab_button_switches_the_tab() {
     let ctx = addressable_context();
     for target in Tab::ALL {
         let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
         let center = tab_rect(&ctx, &mut app, target).center();
         click_tab(&ctx, &mut app, center);
-        assert_eq!(app.tab(), target, "klik op {} zette niet dat tabblad", target.label());
+        assert_eq!(app.tab(), target, "clicking {} did not set that tab", target.label());
     }
 }
 
 #[test]
-fn de_chat_body_raakt_niet_over_andere_tabbladen() {
+fn the_chat_body_does_not_leak_into_the_other_tabs() {
     let ctx = addressable_context();
     for target in Tab::ALL {
         let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
         let center = tab_rect(&ctx, &mut app, target).center();
         click_tab(&ctx, &mut app, center);
-        assert_eq!(app.tab(), target, "tabblad {} kwam niet aan", target.label());
+        assert_eq!(app.tab(), target, "tab {} did not arrive", target.label());
     }
 }

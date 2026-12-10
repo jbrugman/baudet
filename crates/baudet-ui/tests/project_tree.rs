@@ -53,7 +53,7 @@ fn label_at(ctx: &egui::Context, app: &mut TranscriptApp, label: &str) -> egui::
 
 fn private_data_home() -> (MutexGuard<'static, ()>, TempDir) {
     let guard = HOME_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let dir = TempDir::new().expect("werpmap voor BAUDET_HOME");
+    let dir = TempDir::new().expect("scratch folder for BAUDET_HOME");
     std::env::set_var("BAUDET_HOME", dir.path());
     (guard, dir)
 }
@@ -70,68 +70,68 @@ fn stored(model: &SidebarModel, project_id: &str) -> baudet_projects::Project {
         .list_projects()
         .into_iter()
         .find(|row| row.id == project_id)
-        .expect("het project staat in de catalogus")
+        .expect("the project is in the catalogue")
 }
 
 #[test]
-fn de_add_knop_staat_op_een_vindbaar_adres() {
+fn the_add_button_sits_at_a_findable_address() {
     let (_guard, _home) = private_data_home();
     let ctx = addressable_context();
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
     paint_once(&ctx, &mut app);
     let id = root_ui_id(&ctx).with((SIDEBAR_ADD, "add"));
-    assert!(ctx.read_response(id).is_some(), "de add-projectknop laat geen response na");
+    assert!(ctx.read_response(id).is_some(), "the add-project button leaves no response");
 }
 
 #[test]
-fn een_klik_op_add_vraagt_om_een_projectnaam() {
+fn clicking_add_asks_for_a_project_name() {
     let (_guard, _home) = private_data_home();
     let ctx = addressable_context();
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
     paint_once(&ctx, &mut app);
     let center =
-        ctx.read_response(root_ui_id(&ctx).with((SIDEBAR_ADD, "add"))).expect("de add-knop tekent").rect.center();
+        ctx.read_response(root_ui_id(&ctx).with((SIDEBAR_ADD, "add"))).expect("the add button paints").rect.center();
     click_at(&ctx, &mut app, center, egui::PointerButton::Primary);
     paint_once(&ctx, &mut app);
-    assert_eq!(app.sidebar().ask_name.as_ref(), Some(&NameAsk::NewProject), "de klik zette geen naamvraag");
+    assert_eq!(app.sidebar().ask_name.as_ref(), Some(&NameAsk::NewProject), "the click set no name question");
 }
 
 #[test]
-fn alleen_een_linkerklik_vraagt_om_een_projectnaam() {
+fn only_a_left_click_asks_for_a_project_name() {
     let (_guard, _home) = private_data_home();
     let ctx = addressable_context();
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
     paint_once(&ctx, &mut app);
     let center =
-        ctx.read_response(root_ui_id(&ctx).with((SIDEBAR_ADD, "add"))).expect("de add-knop tekent").rect.center();
+        ctx.read_response(root_ui_id(&ctx).with((SIDEBAR_ADD, "add"))).expect("the add button paints").rect.center();
 
     click_at(&ctx, &mut app, center, egui::PointerButton::Secondary);
     paint_once(&ctx, &mut app);
-    assert!(app.sidebar().ask_name.is_none(), "een secundaire klik zette de vraag neer");
-    assert!(app.sidebar().confirm.is_none(), "een secundaire klik zette een bevestiging neer");
+    assert!(app.sidebar().ask_name.is_none(), "a secondary click raised the question");
+    assert!(app.sidebar().confirm.is_none(), "a secondary click raised a confirmation");
 
     click_at(&ctx, &mut app, center, egui::PointerButton::Primary);
     paint_once(&ctx, &mut app);
-    assert_eq!(app.sidebar().ask_name.as_ref(), Some(&NameAsk::NewProject), "de linkerklik daarna zette de vraag niet");
+    assert_eq!(app.sidebar().ask_name.as_ref(), Some(&NameAsk::NewProject), "the left click after it did not");
 }
 
 #[test]
-fn de_hele_add_project_stroom_eindigt_op_een_project() {
+fn the_whole_add_project_flow_ends_on_a_project() {
     let (_guard, _home) = private_data_home();
     let ctx = addressable_context();
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
     paint_once(&ctx, &mut app);
     let center =
-        ctx.read_response(root_ui_id(&ctx).with((SIDEBAR_ADD, "add"))).expect("de add-knop tekent").rect.center();
+        ctx.read_response(root_ui_id(&ctx).with((SIDEBAR_ADD, "add"))).expect("the add button paints").rect.center();
     click_at(&ctx, &mut app, center, egui::PointerButton::Primary);
     paint_once(&ctx, &mut app);
     let ok_center = ctx
         .read_response(root_ui_id(&ctx).with((ASK_OK, "ok")))
-        .expect("de OK van de naamvraag tekent geen response")
+        .expect("the OK of the name question draws no response")
         .rect
         .center();
 
-    for letter in "Werp".chars() {
+    for letter in "Scratch".chars() {
         let mut frame = input();
         frame.events.push(egui::Event::Text(letter.to_string()));
         ctx.run_ui(frame, |ui| app.paint(ui)).drop_without_applying_deltas();
@@ -140,8 +140,8 @@ fn de_hele_add_project_stroom_eindigt_op_een_project() {
     paint_once(&ctx, &mut app);
 
     let names: Vec<String> = app.sidebar().catalog().list_projects().into_iter().map(|p| p.name).collect();
-    assert_eq!(names, vec!["Werp".to_string()], "de stroom eindigde niet op het project");
-    assert!(app.sidebar().ask_name.is_none(), "de vraag bleef na OK staan");
+    assert_eq!(names, vec!["Scratch".to_string()], "the flow did not end on the project");
+    assert!(app.sidebar().ask_name.is_none(), "the question stayed up after OK");
     let catalog = app.sidebar().catalog();
     assert!(catalog.sessions_in(None).is_empty());
     assert!(catalog.sessions_in(Some(&catalog.list_projects()[0].id)).is_empty());
@@ -192,44 +192,44 @@ fn project_rename_preserves_the_conversation_created_by_the_new_session_menu() {
 }
 
 #[test]
-fn een_lege_invoer_maakt_geen_project() {
+fn an_empty_entry_creates_no_project() {
     let (_guard, _home, mut model) = model_in_tempdir();
     model.start_name(NameAsk::NewProject, None);
     model.name_entry.clear();
-    assert!(model.answer_name().is_none(), "een lege naam mag geen project opleveren");
-    assert!(model.catalog().list_projects().is_empty(), "er stond ineens wél een project in de catalogus");
-    assert!(model.ask_name.is_none(), "de vraag hoort na een poging gesloten te zijn");
+    assert!(model.answer_name().is_none(), "an empty name must not yield a project");
+    assert!(model.catalog().list_projects().is_empty(), "there was suddenly a project in the catalogue");
+    assert!(model.ask_name.is_none(), "the question should be closed after an attempt");
 }
 
 #[test]
-fn een_hernoeming_met_lege_invoer_haalt_de_titeloverschrijving_weg() {
+fn a_rename_with_an_empty_entry_clears_the_title_override() {
     let (_guard, _home, mut model) = model_in_tempdir();
     let session = model.add_session(None).unwrap();
-    model.rename_session(&session.id, "De overschrijving").unwrap();
-    assert_eq!(model.session_title(&session.id), "De overschrijving");
-    model.start_name(NameAsk::RenameSession("De overschrijving".to_string()), Some(session.id.clone()));
+    model.rename_session(&session.id, "The override").unwrap();
+    assert_eq!(model.session_title(&session.id), "The override");
+    model.start_name(NameAsk::RenameSession("The override".to_string()), Some(session.id.clone()));
     model.name_entry.clear();
     model.answer_name();
-    assert_ne!(model.session_title(&session.id), "De overschrijving", "de overschrijving stond na een blanco nog");
+    assert_ne!(model.session_title(&session.id), "The override", "the override survived a blank entry");
 }
 
 #[test]
-fn een_hernoemd_project_houdt_zijn_map_en_rechten() {
+fn a_renamed_project_keeps_its_folder_and_permissions() {
     let (_guard, _home, mut model) = model_in_tempdir();
-    let project = model.add_project("Oude naam").unwrap();
+    let project = model.add_project("Old name").unwrap();
     model.link_folder(&project.id, Some("/tmp/baudet-sidebar-test")).unwrap();
-    model.rename_project(&project.id, "Nieuwe naam").unwrap();
+    model.rename_project(&project.id, "New name").unwrap();
 
     let stored = stored(&model, &project.id);
-    assert_eq!(stored.name, "Nieuwe naam");
+    assert_eq!(stored.name, "New name");
     assert_eq!(stored.folder_path.as_deref(), Some("/tmp/baudet-sidebar-test"));
-    assert!(stored.is_granted(FolderPermission::Read), "de hernoeming verloor het leesrecht");
+    assert!(stored.is_granted(FolderPermission::Read), "the rename lost the read right");
 }
 
 #[test]
-fn een_project_verdwijnt_met_zijn_sessies_en_de_inbox_blijft() {
+fn a_project_disappears_with_its_sessions_and_the_inbox_remains() {
     let (_guard, _home, mut model) = model_in_tempdir();
-    let project = model.add_project("Te verwijderen").unwrap();
+    let project = model.add_project("To delete").unwrap();
     model.add_session(Some(&project.id)).unwrap();
     model.add_session(None).unwrap();
 
@@ -238,35 +238,35 @@ fn een_project_verdwijnt_met_zijn_sessies_en_de_inbox_blijft() {
     assert_eq!(
         model.confirm.as_ref().map(|confirm| confirm.prompt(&model)),
         Some(
-            "Project \"Te verwijderen\" en al zijn 1 gesprek(len) verwijderen? Elk bericht wordt definitief verwijderd. Bestanden in de gekoppelde map blijven ongemoeid. Dit kan niet ongedaan worden gemaakt."
+            "Project \"To delete\" en al zijn 1 gesprek(len) verwijderen? Elk bericht wordt definitief verwijderd. Bestanden in de gekoppelde map blijven ongemoeid. Dit kan niet ongedaan worden gemaakt."
                 .to_string()
         )
     );
     assert_eq!(model.answer_confirm(true), Some(SidebarOutcome::DeletedProject));
     assert!(model.catalog().list_projects().is_empty());
-    assert_eq!(model.catalog().sessions_in(None).len(), 1, "de inbox mocht niet meeverwijderd worden");
+    assert_eq!(model.catalog().sessions_in(None).len(), 1, "the inbox must not be deleted along with it");
     assert_eq!(model.catalog().sessions_in(Some(&project.id)).len(), 0);
     Texts::set_language(Language::En);
-    assert_eq!(model.selected_project(), None, "de selectie hangt aan een weg project");
+    assert_eq!(model.selected_project(), None, "the selection clings to a gone project");
 }
 
 #[test]
-fn de_rechtenvakjes_volgen_de_bits_van_de_catalogus() {
+fn the_permission_boxes_follow_the_catalogue_bits() {
     let (_guard, _home, mut model) = model_in_tempdir();
-    let project = model.add_project("Rechten").unwrap();
+    let project = model.add_project("Permissions").unwrap();
     model.select_project(Some(&project.id));
 
-    let before = model.permission_state().expect("een geselecteerd project heeft een rechtenrij");
-    assert!(!before.checkbox_enabled, "zonder map mogen de vakjes niet aanraakbaar zijn");
-    assert!(before.disk_capability.is_none(), "zonder map is er geen schijf-rij");
+    let before = model.permission_state().expect("a selected project has a permission row");
+    assert!(!before.checkbox_enabled, "without a folder the boxes must not be touchable");
+    assert!(before.disk_capability.is_none(), "without a folder there is no disk row");
     model.set_permissions(true, true, true).unwrap();
-    assert_eq!(stored(&model, &project.id).permissions, 0, "zonder map schreef de catalogus rechten bij");
+    assert_eq!(stored(&model, &project.id).permissions, 0, "without a folder the catalogue wrote permissions");
 
     model.link_folder(&project.id, Some("/tmp")).unwrap();
-    let after = model.permission_state().expect("met een map is er een rechtenrij");
+    let after = model.permission_state().expect("with a folder there is a permission row");
     assert!(after.checkbox_enabled);
-    assert!(after.read, "een eerste koppeling geeft Lezen");
-    assert!(!after.write && !after.execute, "een eerste koppeling geeft méér dan Lezen");
+    assert!(after.read, "a first link grants Read");
+    assert!(!after.write && !after.execute, "a first link grants more than Read");
     assert!(
         after.disk_capability.is_some_and(|capability| {
             use baudet_i18n::Key;
@@ -278,7 +278,7 @@ fn de_rechtenvakjes_volgen_de_bits_van_de_catalogus() {
                     .any(|execute| capability == Texts::fmt(Key::FolderDiskCapability, &[&yes, &write, &execute]))
             })
         }),
-        "de schijf-rij gaat niet met de leesbaarheid in op woord"
+        "the disk row does not fold into readability by word"
     );
 
     model.set_permissions(true, true, false).unwrap();
@@ -291,7 +291,7 @@ fn de_rechtenvakjes_volgen_de_bits_van_de_catalogus() {
 #[test]
 fn given_execute_access_when_switching_folders_then_only_read_is_granted() {
     let (_guard, _home, mut model) = model_in_tempdir();
-    let project = model.add_project("Wissel").unwrap();
+    let project = model.add_project("Switch").unwrap();
     model.link_folder(&project.id, Some("/tmp")).unwrap();
     model.set_permissions(true, true, true).unwrap();
     model.link_folder(&project.id, Some("/var/tmp")).unwrap();
@@ -299,9 +299,9 @@ fn given_execute_access_when_switching_folders_then_only_read_is_granted() {
     assert_eq!(
         stored.permissions,
         Permissions::encode([FolderPermission::Read]),
-        "de nieuwe map mag alleen leesrechten krijgen"
+        "the new folder may only receive read rights"
     );
-    assert_eq!(stored.folder_path.as_deref(), Some("/var/tmp"), "de wissel zette het pad niet");
+    assert_eq!(stored.folder_path.as_deref(), Some("/var/tmp"), "the switch did not set the path");
 }
 
 #[test]
@@ -345,7 +345,7 @@ fn deleting_a_conversation_removes_its_files_and_keeps_the_project() {
     let linked = TempDir::new().unwrap();
     let source = linked.path().join("keep.txt");
     std::fs::write(&source, "project content").unwrap();
-    let project = model.add_project("Blijft").unwrap();
+    let project = model.add_project("Stays").unwrap();
     model.link_folder(&project.id, linked.path().to_str()).unwrap();
     let session = model.add_session(Some(&project.id)).unwrap();
     model.rename_session(&session.id, "Delete me").unwrap();
@@ -385,22 +385,22 @@ fn deleting_a_conversation_removes_its_files_and_keeps_the_project() {
 }
 
 #[test]
-fn de_inbox_is_een_keus_en_geen_restprobleem() {
+fn the_inbox_is_a_choice_and_not_a_leftover() {
     let (_guard, _home, mut model) = model_in_tempdir();
     model.select_project(None);
     assert_eq!(model.selection(), Some(&Selection::Unassigned));
-    assert!(model.selected_project().is_none(), "de inbox is geen project");
+    assert!(model.selected_project().is_none(), "the inbox is not a project");
     let inbox = model.add_session(None).unwrap();
     assert_eq!(model.catalog().project_of_session(&inbox.id), None);
 }
 
 #[test]
-fn een_venster_opent_zijn_sidebar_op_de_data_map() {
+fn a_window_opens_its_sidebar_on_the_data_folder() {
     let (_guard, _home) = private_data_home();
     let ctx = addressable_context();
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
     paint_once(&ctx, &mut app);
-    assert!(app.sidebar().catalog_is_durable(), "de sidebar denkt dat hij niet duurzaam kan schrijven");
+    assert!(app.sidebar().catalog_is_durable(), "the sidebar thinks it cannot write durably");
     assert!(app.selected_project().is_none());
     assert!(app.selected_session().is_none());
 }

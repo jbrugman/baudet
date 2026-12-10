@@ -329,7 +329,7 @@ mod tests {
         assert_eq!(ToolMode::default(), ToolMode::Ask);
 
         let json = serde_json::to_string(&Settings::default()).unwrap();
-        assert!(json.contains("\"tool_mode\":\"ask\""), "het bestand noemt het veld zoals het heet: {json}");
+        assert!(json.contains("\"tool_mode\":\"ask\""), "the file names the field as it is called: {json}");
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back, Settings::default());
     }
@@ -342,10 +342,10 @@ mod tests {
     }
 
     #[test]
-    fn de_taal_is_engels_en_overleeft_het_bestand() {
+    fn the_language_is_english_and_survives_the_file() {
         assert_eq!(Settings::default().language, Language::En);
         let json = serde_json::to_string(&Settings::default()).unwrap();
-        assert!(json.contains("\"language\":\"en\""), "het bestand noemt het veld zoals het heet: {json}");
+        assert!(json.contains("\"language\":\"en\""), "the file names the field as it is called: {json}");
 
         let settings = Settings { language: Language::Nl, ..Default::default() };
         let json = serde_json::to_string(&settings).unwrap();
@@ -356,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn een_older_bestand_zonder_taal_leest_als_engels() {
+    fn an_older_file_without_a_language_reads_as_english() {
         let json = r#"{"base_url":"http://studio:8000/v1","model":"gemma","tool_mode":"ask"}"#;
         let read: Settings = serde_json::from_str(json).unwrap();
         assert_eq!(read.language, Language::En);
@@ -364,16 +364,16 @@ mod tests {
     }
 
     #[test]
-    fn een_onbekende_taal_in_het_bestand_valt_terug_naar_engels() {
+    fn an_unknown_language_in_the_file_falls_back_to_english() {
         let json = r#"{"base_url":"http://studio:8000/v1","model":"gemma","language":"pools"}"#;
-        let read: Settings = serde_json::from_str(json).expect("een onbekend taalwoord mag geen kapot bestand maken");
+        let read: Settings = serde_json::from_str(json).expect("an unknown language word must not break the file");
         assert_eq!(read.language, Language::En);
-        assert_eq!(read.model.as_deref(), Some("gemma"), "de rest van het profiel blijft staan");
+        assert_eq!(read.model.as_deref(), Some("gemma"), "the rest of the profile stays put");
         let spaced: Settings =
-            serde_json::from_str(r#"{"language":" NL "}"#).expect("hetzelfde woord met randen is hetzelfde woord");
+            serde_json::from_str(r#"{"language":" NL "}"#).expect("the same word with edges is the same word");
         assert_eq!(spaced.language, Language::Nl);
         let wrong_kind: Result<Settings, _> = serde_json::from_str(r#"{"language":7}"#);
-        assert!(wrong_kind.is_err(), "een getal is geen taal");
+        assert!(wrong_kind.is_err(), "a number is not a language");
     }
 
     #[test]
@@ -384,17 +384,17 @@ mod tests {
             assert_eq!(ToolMode::from_word(mode.word()), Some(mode));
         }
         assert_eq!(ToolMode::from_word("ToolsOn"), None);
-        assert_eq!(ToolMode::from_word(" ASK "), Some(ToolMode::Ask), "spaties en kas zijn geen betekenis");
+        assert_eq!(ToolMode::from_word(" ASK "), Some(ToolMode::Ask), "spaces and case carry no meaning");
     }
 
     #[test]
     fn the_iteration_cap_defaults_to_eight_and_survives_the_file() {
         assert_eq!(Settings::default().max_tool_iterations, DEFAULT_MAX_TOOL_ITERATIONS);
-        assert_eq!(DEFAULT_MAX_TOOL_ITERATIONS, 8, "de origineler begint op 8");
+        assert_eq!(DEFAULT_MAX_TOOL_ITERATIONS, 8, "the originator starts at 8");
 
         let settings = Settings { max_tool_iterations: 3, ..Default::default() };
         let json = serde_json::to_string(&settings).unwrap();
-        assert!(json.contains("\"max_tool_iterations\":3"), "het bestand noemt het veld zoals het heet: {json}");
+        assert!(json.contains("\"max_tool_iterations\":3"), "the file names the field as it is called: {json}");
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back.max_tool_iterations, 3);
     }
@@ -411,7 +411,7 @@ mod tests {
         let settings = Settings { max_tool_iterations: 0, ..Default::default() };
         let json = serde_json::to_string(&settings).unwrap();
         let back: Settings = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.max_tool_iterations, 0, "een 0 uit de hand blijft een 0, tot bij de lus");
+        assert_eq!(back.max_tool_iterations, 0, "a 0 from the hand stays a 0, until the loop");
     }
 
     #[test]
@@ -446,9 +446,9 @@ mod tests {
         let settings = Settings::default();
         assert_eq!(settings.context_strategy, ContextStrategy::RecentMessages);
         assert_eq!(settings.context_keep_recent_messages, DEFAULT_KEEP_RECENT_MESSAGES);
-        assert_eq!(settings.context_budget_tokens, 0, "0 betekent: de app leidt het af");
+        assert_eq!(settings.context_budget_tokens, 0, "0 means: the app derives it");
         assert!(settings.use_server_session);
-        assert_eq!(settings.learned_context_window, 0, "een venster wordt geleerd, niet ingetypt");
+        assert_eq!(settings.learned_context_window, 0, "a window is learned, not typed");
         assert!(settings.learned_context_key.is_empty());
 
         let written = Settings {
@@ -461,36 +461,36 @@ mod tests {
             ..Default::default()
         };
         let json = serde_json::to_string(&written).unwrap();
-        assert!(json.contains("\"context_strategy\":\"stopatlimit\""), "het bestand noemt het veld: {json}");
+        assert!(json.contains("\"context_strategy\":\"stopatlimit\""), "the file names the field: {json}");
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back, written);
     }
 
     #[test]
-    fn de_generatie_parameters_zijn_de_default_en_overleven_het_bestand() {
+    fn the_generation_parameters_are_the_default_and_survive_the_file() {
         let settings = Settings::default();
         assert_eq!(settings.temperature, DEFAULT_TEMPERATURE);
-        assert_eq!(DEFAULT_TEMPERATURE, 0.7, "de origineler begint op 0,7");
-        assert_eq!(settings.top_p, None, "geen top_p ingetypt is geen 1,0 maar 'stuur hem niet'");
+        assert_eq!(DEFAULT_TEMPERATURE, 0.7, "the originator starts at 0.7");
+        assert_eq!(settings.top_p, None, "no top_p typed is not 1.0 but 'do not steer it'");
         assert_eq!(settings.max_parallel_turns, DEFAULT_MAX_PARALLEL_TURNS);
-        assert_eq!(DEFAULT_MAX_PARALLEL_TURNS, 1, "de origineler draait één beurt tegelijk");
+        assert_eq!(DEFAULT_MAX_PARALLEL_TURNS, 1, "the originator runs one turn at a time");
 
         let filled = Settings { temperature: 0.2, top_p: Some(0.9), max_parallel_turns: 4, ..Default::default() };
         let json = serde_json::to_string(&filled).unwrap();
-        assert!(json.contains("\"temperature\":0.2"), "het bestand noemt de temperatuur: {json}");
-        assert!(json.contains("\"top_p\":0.9"), "het bestand noemt de marge: {json}");
-        assert!(json.contains("\"max_parallel_turns\":4"), "het bestand noemt de parallelstand: {json}");
+        assert!(json.contains("\"temperature\":0.2"), "the file names the temperature: {json}");
+        assert!(json.contains("\"top_p\":0.9"), "the file names the margin: {json}");
+        assert!(json.contains("\"max_parallel_turns\":4"), "the file names the parallel setting: {json}");
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back, filled);
 
         let no_top = Settings { temperature: 1.0, ..Default::default() };
         let json = serde_json::to_string(&no_top).unwrap();
-        assert!(json.contains("\"top_p\":null"), "afwezig blijft afwezig in het bestand: {json}");
+        assert!(json.contains("\"top_p\":null"), "absent stays absent in the file: {json}");
         assert_eq!(serde_json::from_str::<Settings>(&json).unwrap().top_p, None);
     }
 
     #[test]
-    fn een_oud_bestand_zonder_de_generatie_velden_opent_met_de_default() {
+    fn an_old_file_without_the_generation_fields_opens_with_the_default() {
         let json = r#"{"base_url":"http://studio:8000/v1","model":"gemma-3-4b-it"}"#;
         let read: Settings = serde_json::from_str(json).unwrap();
         assert_eq!(read.temperature, DEFAULT_TEMPERATURE);
@@ -501,9 +501,9 @@ mod tests {
     #[test]
     fn settings_flags_round_trip_and_ignore_the_old_git_switch() {
         let settings = Settings::default();
-        assert!(settings.use_responses_api, "de origineler spreekt Responses");
+        assert!(settings.use_responses_api, "the originator speaks Responses");
         assert!(settings.store_responses);
-        assert!(settings.auto_approve_safe_commands, "veilige alleen-lezen commando's gaan er automatisch door");
+        assert!(settings.auto_approve_safe_commands, "safe read-only commands go through automatically");
         assert!(!settings.show_reasoning);
         assert!(settings.transcript_wrap);
         assert!(settings.honesty_footer);
@@ -535,21 +535,21 @@ mod tests {
     }
 
     #[test]
-    fn een_ledige_systeemprompt_is_afwezigheid_en_geen_vergeten_tekst() {
+    fn an_empty_system_prompt_is_absence_not_forgotten_text() {
         let default = Settings::default();
-        assert!(default.system_prompt.is_empty(), "de default wijst niet af");
+        assert!(default.system_prompt.is_empty(), "the default does not opt out");
         assert_eq!(default.resolved_system_prompt(), DEFAULT_SYSTEM_PROMPT);
 
         let only_blanks = Settings { system_prompt: "   \n  ".into(), ..Default::default() };
-        assert_eq!(only_blanks.resolved_system_prompt(), DEFAULT_SYSTEM_PROMPT, "spaties zijn geen prompt");
+        assert_eq!(only_blanks.resolved_system_prompt(), DEFAULT_SYSTEM_PROMPT, "spaces are not a prompt");
 
         let own = "Focus on Swift, ignore the tests.";
         let typed = Settings { system_prompt: own.into(), ..Default::default() };
-        assert_eq!(typed.resolved_system_prompt(), own, "wat iemand schreef, wint");
+        assert_eq!(typed.resolved_system_prompt(), own, "what someone wrote wins");
     }
 
     #[test]
-    fn de_ingebouwde_prompt_is_de_prompt_van_de_origineler() {
+    fn the_built_in_prompt_is_the_prompt_of_the_originator() {
         assert_eq!(
             DEFAULT_SYSTEM_PROMPT,
             "You are Baudet, an accurate, critical coding assistant. Tests protect intended behavior. Change tests only when requirements changed or the test is objectively incorrect. Answer briefly and factually."
@@ -557,22 +557,22 @@ mod tests {
     }
 
     #[test]
-    fn de_eigen_systeemprompt_reist_door_het_bestand() {
+    fn the_own_system_prompt_travels_through_the_file() {
         let dir = tempfile::tempdir().unwrap();
         use crate::store::SettingsFile;
         let store = SettingsFile::at(dir.path().join("settings.json"));
-        let own = "Regel een.\nRegel twee met  spaties.\n\nEn een ledige erna.";
+        let own = "Line one.\nLine two with  spaces.\n\nAnd a blank one after.";
         store.write(&Settings { system_prompt: own.into(), ..Default::default() }).unwrap();
         let outcome = store.read();
         let read = outcome.settings();
-        assert_eq!(read.system_prompt, own, "regeleinden reizen mee");
+        assert_eq!(read.system_prompt, own, "line endings travel along");
         assert_eq!(read.resolved_system_prompt(), own);
     }
 
     #[test]
-    fn beide_vertrouwenslijsten_starten_ledig_en_reizen_als_lijst() {
+    fn both_trust_lists_start_empty_and_travel_as_a_list() {
         let default = Settings::default();
-        assert!(default.trusted_commands.is_empty(), "ledig betekent uit");
+        assert!(default.trusted_commands.is_empty(), "empty means off");
         assert!(default.auto_allow_commands.is_empty());
 
         use crate::store::SettingsFile;
@@ -590,13 +590,13 @@ mod tests {
     }
 
     #[test]
-    fn de_verdeelstanden_zijn_eerst_niets_en_daarna_hun_getal() {
+    fn the_divider_settings_are_nothing_first_and_then_their_number() {
         let fresh = Settings::default();
         assert_eq!((fresh.left_divider, fresh.right_divider, fresh.files_divider), (0, 0, 0));
         assert_eq!(
             baudet_ui_divider_is_not_invented(fresh.left_divider, 280.0),
             280.0,
-            "een null in het bestand is geen breedte"
+            "a null in the file is not a width"
         );
 
         let measured = Settings {
@@ -607,7 +607,7 @@ mod tests {
             ..Default::default()
         };
         let json = serde_json::to_string(&measured).unwrap();
-        assert!(json.contains("\"left_divider\":311"), "het bestand noemt de stands: {json}");
+        assert!(json.contains("\"left_divider\":311"), "the file names the settings: {json}");
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back, measured);
         let legacy: Settings = serde_json::from_str(r#"{"right_divider":940}"#).unwrap();
@@ -687,9 +687,9 @@ mod tests {
                 - u64::from(baudet_store::INPUT_OVERHEAD_TOKENS)
         );
 
-        let blind = Settings { model: Some("helemaal-niets-bekends".into()), ..Default::default() };
+        let blind = Settings { model: Some("nothing-known-at-all".into()), ..Default::default() };
         assert_eq!(blind.context_limits().hard_ceiling(), 0);
-        assert_eq!(blind.context_limits().context_ceiling(), 0, "geen venster en geen budget, dus uit");
+        assert_eq!(blind.context_limits().context_ceiling(), 0, "no window and no budget, so off");
     }
 
     #[test]

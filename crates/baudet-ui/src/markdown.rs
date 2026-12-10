@@ -4,7 +4,7 @@ use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 pub fn show(ui: &mut Ui, text: &str, wrap: bool) {
     let (body, mono) = (TextStyle::Body.resolve(ui.style()), TextStyle::Monospace.resolve(ui.style()));
     let format = TextFormat { font_id: body, color: ui.visuals().text_color(), ..Default::default() };
-    let code = TextFormat { font_id: mono, background: ui.visuals().code_bg_color, ..format.clone() };
+    let code = TextFormat { font_id: mono, background: ui.visuals().code.bg_color, ..format.clone() };
     let strong = ui.visuals().strong_text_color();
     let mut remaining = 0;
     if text.contains('|') || text.contains("<svg") {

@@ -71,7 +71,7 @@ fn sent_transcript(backend: &ScriptedBackend) -> Vec<Msg> {
 }
 
 #[test]
-fn een_eerste_beurt_neemt_niets_mee() {
+fn a_first_turn_carries_no_transcript() {
     let backend = Arc::new(ScriptedBackend::new(vec![Script::default()]));
     let state = Arc::new(AppState::new(backend.clone(), "systeem"));
     run_turn(&state, "halve wereld");
@@ -79,7 +79,7 @@ fn een_eerste_beurt_neemt_niets_mee() {
 }
 
 #[test]
-fn de_vraag_van_nu_staat_niet_in_de_transcript() {
+fn the_current_question_travels_as_user_text_not_as_transcript() {
     let backend = Arc::new(ScriptedBackend::new(vec![Script::default()]));
     let state = Arc::new(AppState::new(backend.clone(), "systeem"));
     run_turn(&state, "halve wereld");
@@ -89,7 +89,7 @@ fn de_vraag_van_nu_staat_niet_in_de_transcript() {
 }
 
 #[test]
-fn een_beurt_ertoe_doet_het_gesprek_erbij() {
+fn a_finished_turn_adds_the_oldest_first_exchange() {
     let backend =
         Arc::new(ScriptedBackend::new(vec![script(answer("th_1", "tu_1", "het eerste antwoord")), Script::default()]));
     let state = Arc::new(AppState::new(backend.clone(), "systeem"));
@@ -105,7 +105,7 @@ fn een_beurt_ertoe_doet_het_gesprek_erbij() {
 }
 
 #[test]
-fn een_half_antwoord_blijft_erbuiten() {
+fn an_unfinished_answer_is_not_yet_a_fact() {
     let half = vec![
         ThreadEvent::ItemStarted {
             thread_id: "th_1".into(),
@@ -133,7 +133,7 @@ fn een_half_antwoord_blijft_erbuiten() {
 }
 
 #[test]
-fn redenering_en_foutrijen_reizen_niet_mee() {
+fn reasoning_and_error_rows_do_not_travel() {
     let mut events = answer("th_1", "tu_1", "antwoord");
     events.push(ThreadEvent::ItemStarted {
         thread_id: "th_1".into(),
@@ -172,7 +172,7 @@ fn redenering_en_foutrijen_reizen_niet_mee() {
 }
 
 #[test]
-fn de_draad_zet_systeem_transcript_vraag_in_die_volgorde() {
+fn the_thread_orders_system_transcript_then_question() {
     let backend =
         Arc::new(ScriptedBackend::new(vec![script(answer("th_1", "tu_1", "antwoord een")), Script::default()]));
     let state = Arc::new(AppState::new(backend.clone(), "systeem van hier"));

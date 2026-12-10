@@ -21,28 +21,28 @@ fn paint(ctx: &egui::Context, app: &mut TranscriptApp) -> Vec<egui::Shape> {
     paint_with(ctx, app, input())
 }
 
-fn tab_maten(ctx: &egui::Context, bak: &mut Option<egui::Vec2>) -> Vec<egui::Rect> {
-    let mut recten = Vec::new();
+fn tab_rects(ctx: &egui::Context, slot: &mut Option<egui::Vec2>) -> Vec<egui::Rect> {
+    let mut rects = Vec::new();
     let output = ctx.run_ui(input(), |ui| {
-        *bak = Some(tab_size(ui));
-        recten = Tab::ALL
+        *slot = Some(tab_size(ui));
+        rects = Tab::ALL
             .iter()
             .map(|tab| {
                 ctx.read_response(root_ui_id(ctx).with((TABSTRIP, tab.label())))
-                    .unwrap_or_else(|| panic!("tabknop {} tekent geen response", tab.label()))
+                    .unwrap_or_else(|| panic!("tab button {} draws no response", tab.label()))
                     .rect
             })
             .collect();
     });
     output.drop_without_applying_deltas();
-    recten
+    rects
 }
 
 fn click(ctx: &egui::Context, app: &mut TranscriptApp, target: Tab) {
     let center = {
         paint(ctx, app);
         ctx.read_response(root_ui_id(ctx).with((TABSTRIP, target.label())))
-            .unwrap_or_else(|| panic!("tabknop {} tekent geen response", target.label()))
+            .unwrap_or_else(|| panic!("tab button {} draws no response", target.label()))
             .rect
             .center()
     };
@@ -59,7 +59,7 @@ fn click(ctx: &egui::Context, app: &mut TranscriptApp, target: Tab) {
     }
 }
 
-fn tab_vlak(shapes: &[egui::Shape], rect: egui::Rect) -> Option<(egui::Rect, egui::Color32)> {
+fn tab_fill(shapes: &[egui::Shape], rect: egui::Rect) -> Option<(egui::Rect, egui::Color32)> {
     shapes
         .iter()
         .filter_map(|s| match s {
@@ -73,7 +73,7 @@ fn tab_vlak(shapes: &[egui::Shape], rect: egui::Rect) -> Option<(egui::Rect, egu
 }
 
 #[test]
-fn beide_tabknoppen_schilderen_een_vlak_voordat_er_geklikt_is() {
+fn both_tab_buttons_paint_a_fill_before_anything_is_clicked() {
     let ctx = egui::Context::default();
     baudet_ui::palette::install(&ctx);
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
@@ -81,93 +81,87 @@ fn beide_tabknoppen_schilderen_een_vlak_voordat_er_geklikt_is() {
     for tab in Tab::ALL {
         let rect = ctx
             .read_response(root_ui_id(&ctx).with((TABSTRIP, tab.label())))
-            .unwrap_or_else(|| panic!("tabknop {} tekent geen response", tab.label()))
+            .unwrap_or_else(|| panic!("tab button {} draws no response", tab.label()))
             .rect;
         assert!(
-            tab_vlak(&shapes, rect).is_some(),
-            "tabknop {naam} op {rect:?} tekent geen vlak: de strip oogt als losse tekst",
-            naam = tab.label()
+            tab_fill(&shapes, rect).is_some(),
+            "tab button {name} on {rect:?} paints no fill: the strip looks like loose text",
+            name = tab.label()
         );
     }
 }
 
 #[test]
-fn na_een_klik_blijven_alle_tabknoppen_een_vlak_schilderen() {
+fn after_a_click_all_tab_buttons_keep_painting_a_fill() {
     let ctx = egui::Context::default();
     baudet_ui::palette::install(&ctx);
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
     let target = Tab::Settings;
     click(&ctx, &mut app, target);
-    assert_eq!(app.tab(), target, "de klik haalde het tabblad niet — dan bewijst dit niets");
+    assert_eq!(app.tab(), target, "the click did not reach the tab -- then this proves nothing");
     let shapes = paint(&ctx, &mut app);
     for tab in Tab::ALL {
         let rect = ctx
             .read_response(root_ui_id(&ctx).with((TABSTRIP, tab.label())))
-            .expect("tabknop laat geen response na")
+            .expect("tab button leaves no response")
             .rect;
         assert!(
-            tab_vlak(&shapes, rect).is_some(),
-            "na een klik op {doel:?} tekent {naam} geen vlak meer: de strip valt terug op platte tekst",
-            doel = target,
-            naam = tab.label()
+            tab_fill(&shapes, rect).is_some(),
+            "after a click on {target:?} {name} paints no fill any more: the strip falls back to flat text",
+            name = tab.label()
         );
     }
 }
 
 #[test]
-fn het_actieve_tabblad_is_te_onderscheiden_van_de_andere() {
+fn the_active_tab_is_told_apart_from_the_others() {
     let ctx = egui::Context::default();
     baudet_ui::palette::install(&ctx);
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
     let shapes = paint(&ctx, &mut app);
-    let vullingen: Vec<egui::Color32> = Tab::ALL
+    let fills: Vec<egui::Color32> = Tab::ALL
         .iter()
         .map(|tab| {
             let rect = ctx
                 .read_response(root_ui_id(&ctx).with((TABSTRIP, tab.label())))
-                .expect("tabknop laat geen response na")
+                .expect("tab button leaves no response")
                 .rect;
-            tab_vlak(&shapes, rect).unwrap_or_else(|| panic!("tabknop {} tekent geen vlak", tab.label())).1
+            tab_fill(&shapes, rect).unwrap_or_else(|| panic!("tab button {} paints no fill", tab.label())).1
         })
         .collect();
-    assert_ne!(
-        vullingen[0],
-        vullingen[1],
-        "beide tabbladen vullen {vullingen0:?}: geen verschil te zien",
-        vullingen0 = vullingen[0]
-    );
+    assert_ne!(fills[0], fills[1], "both tabs fill {first:?}: no difference to see", first = fills[0]);
 }
 
 #[test]
-fn de_tabknoppen_plakken_niet_tegen_elkaar() {
+fn the_tab_buttons_do_not_stick_to_each_other() {
     let ctx = egui::Context::default();
     baudet_ui::palette::install(&ctx);
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
-    let vormen = paint(&ctx, &mut app);
-    let mut bak = None;
-    let recten = tab_maten(&ctx, &mut bak);
-    let bak = bak.expect("de strip meet geen tab-maat");
-    for rect in &recten {
+    let shapes = paint(&ctx, &mut app);
+    let mut slot = None;
+    let rects = tab_rects(&ctx, &mut slot);
+    let slot = slot.expect("the strip measures no tab size");
+    for rect in &rects {
         assert!(
-            (rect.width() - bak.x).abs() < 0.5 && (rect.height() - bak.y).abs() < 0.5,
-            "tabknop {rect:?} vult zijn bak van {bak:?} niet: de strip deelt bredere sloten uit dan hij tekent",
+            (rect.width() - slot.x).abs() < 0.5 && (rect.height() - slot.y).abs() < 0.5,
+            "tab button {rect:?} does not fill its slot of {slot:?}: the strip hands out wider cells than it paints",
         );
     }
-    for paar in recten.windows(2) {
-        let (vorige, volgende) = (paar[0], paar[1]);
+    for pair in rects.windows(2) {
+        let (previous, next) = (pair[0], pair[1]);
         assert!(
-            volgende.min.x - vorige.max.x >= TAB_GAP - 0.5,
-            "tabknoppen {vorige:?} en {volgende:?} laten {vrij:.1} pt lucht, minder dan de {luchtmaat:.0} pt van TAB_GAP",
-            vrij = volgende.min.x - vorige.max.x,
-            luchtmaat = TAB_GAP
+            next.min.x - previous.max.x >= TAB_GAP - 0.5,
+            "tab buttons {previous:?} and {next:?} leave {gap:.1} pt of air, less than the {gap_size:.0} pt of TAB_GAP",
+            gap = next.min.x - previous.max.x,
+            gap_size = TAB_GAP
         );
         assert!(
-            (volgende.min.y - vorige.min.y).abs() < 0.5 && (volgende.max.y - vorige.max.y).abs() < 0.5,
-            "de knoppen {vorige:?} en {volgende:?} hangen niet op één lijn: de strip breekt",
+            (next.min.y - previous.min.y).abs() < 0.5 && (next.max.y - previous.max.y).abs() < 0.5,
+            "the buttons {previous:?} and {next:?} do not hang on one line: the strip breaks",
         );
         assert!(
-            tab_vlak(&vormen, vorige).is_some(),
-            "tabknop op {vorige:?} bevat geen gevuld vlak: de strip oogt als losse tekst",
+            tab_fill(&shapes, previous).is_some(),
+            "the tab button on {previous:?} holds no filled shape: the strip looks like loose text",
         );
     }
 }

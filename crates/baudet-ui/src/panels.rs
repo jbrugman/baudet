@@ -141,7 +141,7 @@ fn file_tree_controls(
             .horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = palette::ACTION_SPACING;
                 let refresh = ui
-                    .scope_builder(egui::UiBuilder::new().id(root.with((TREE_REFRESH, "refresh"))), |ui| {
+                    .scope_builder(egui::UiBuilder::new().scope_id(root.with((TREE_REFRESH, "refresh"))), |ui| {
                         ui.button(Texts::get(Key::FileTreeRefreshButton))
                             .on_hover_text(Texts::get(Key::TipFileTreeRefresh))
                             .clicked()
@@ -193,6 +193,25 @@ fn file_tree_controls(
 }
 
 pub const SIDEBAR_ADD: &str = "sidebar-add-project";
+
+pub(crate) const CONTENT_SCOPE: &str = "content";
+
+/// The [`egui::Id`] a panel is stored under: a panel salts the scope of the ui it is shown in.
+pub fn panel_id(root: egui::Id, salts: &[&str]) -> egui::Id {
+    salts.iter().fold(root, |id, salt| id.with_salt(egui::IdSalt::new(salt)))
+}
+
+/// The [`egui::Id`] of a panel shown inside the content of the side panel called `panel`.
+pub fn side_panel_id(root: egui::Id, panel: &str, salt: &str) -> egui::Id {
+    panel_id(root, &[panel, CONTENT_SCOPE, salt])
+}
+
+/// The [`egui::Id`] of a panel shown inside the central column, which egui nests in two unnamed child ui's.
+pub fn central_panel_id(root: egui::Id, salt: &str) -> egui::Id {
+    // A child ui salts its parent with `Id::with`, which re-hashes the salt, unlike a panel.
+    let child = |id: egui::Id| id.with(egui::IdSalt::new("child"));
+    child(child(root)).with_salt(egui::IdSalt::new(salt))
+}
 
 pub const ASK_OK: &str = "sidebar-ask-ok";
 pub const CONFIRM_YES: &str = "sidebar-confirm-yes";
@@ -273,6 +292,7 @@ fn side_panel(
     let max = max.min(ui.available_width()).floor().max(0.0);
     let visible = visible.min(max);
     let left = id == "projects";
+    let content_id = panel_id(root_ui_id(ui.ctx()), &[id, CONTENT_SCOPE]);
     let response = panel
         .resizable(false)
         .show_separator_line(false)
@@ -280,7 +300,7 @@ fn side_panel(
         .frame(egui::Frame::side_top_panel(ui.style()))
         .show(ui, |ui| {
             if visible > 0.0 {
-                let mut content = ui.new_child(egui::UiBuilder::new().id_salt("content"));
+                let mut content = ui.new_child(egui::UiBuilder::new().scope_id(content_id));
                 content.set_clip_rect(ui.clip_rect().intersect(content.max_rect()));
                 body(&mut content);
             }
@@ -313,7 +333,7 @@ pub fn project_sidebar(
         let root = crate::app::root_ui_id(ui.ctx());
         if ui
             .scope_builder(
-                egui::UiBuilder::new().id(root.with((SIDEBAR_ADD, "add"))).sense(egui::Sense::click()),
+                egui::UiBuilder::new().scope_id(root.with((SIDEBAR_ADD, "add"))).sense(egui::Sense::click()),
                 |ui| {
                     ui.add(egui::Button::new(Texts::get(Key::AddProjectButton)).sense(egui::Sense::hover()))
                         .on_hover_text(Texts::get(Key::TipAdd));
@@ -327,86 +347,89 @@ pub fn project_sidebar(
         }
 
         // Reserve space for project permissions before allocating the scrolling tree.
-        let footer_id = egui::Id::new("project-details");
+        let footer_salt = "project-details";
+        let footer_id = side_panel_id(root_ui_id(ui.ctx()), "projects", footer_salt);
         let previous = egui::containers::PanelState::load(ui.ctx(), footer_id);
-        let footer = Panel::bottom(footer_id).frame(egui::Frame::NONE).show(ui, |ui| match model.permission_state() {
-            None => {
-                ui.horizontal(|ui| {
-                    ui.label(Texts::get(Key::LinkedFolderLabel));
-                    ui.label(dim(Texts::get(Key::NoLinkedFolder)));
-                });
-            }
-            Some(state) => {
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.strong(Texts::get(Key::FolderPermissionsTitle));
-                    ScrollArea::horizontal().id_salt("project-folder").show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(Texts::get(Key::LinkedFolderLabel));
-                            ui.add(
-                                egui::Label::new(
-                                    state.folder.as_deref().unwrap_or_else(|| Texts::get(Key::NoLinkedFolder)),
-                                )
-                                .extend(),
-                            );
-                        });
+        let footer =
+            Panel::bottom(footer_salt).frame(egui::Frame::NONE).show(ui, |ui| match model.permission_state() {
+                None => {
+                    ui.horizontal(|ui| {
+                        ui.label(Texts::get(Key::LinkedFolderLabel));
+                        ui.label(dim(Texts::get(Key::NoLinkedFolder)));
                     });
-                    if let Some(capability) = &state.disk_capability {
-                        ui.label(dim(capability.clone()));
-                    }
-                    permission_boxes(ui, &state, model);
-                    if let Some(project) = model.selected_project() {
-                        let mut codex_mode = project.codex_mode_enabled();
-                        let hint = if !baudet_projects::Project::supports_codex_mode() {
-                            Key::CodexModeUnsupported
-                        } else if !project.can_enable_codex_mode() {
-                            Key::CodexModeNeedsExecute
-                        } else {
-                            Key::TipCodexMode
-                        };
-                        let toggle = ui
-                            .add_enabled(
-                                project.can_enable_codex_mode(),
-                                egui::Checkbox::new(&mut codex_mode, Texts::get(Key::CodexMode)),
-                            )
-                            .on_disabled_hover_text(Texts::get(hint))
-                            .on_hover_text(Texts::get(hint));
-                        if toggle.changed() {
-                            if let Err(error) = model.catalog().set_codex_mode(&project.id, codex_mode) {
-                                intents.push(SidebarIntent::ProjectSettingsError(error.to_string()));
-                            }
+                }
+                Some(state) => {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.strong(Texts::get(Key::FolderPermissionsTitle));
+                        ScrollArea::horizontal().id_salt("project-folder").show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(Texts::get(Key::LinkedFolderLabel));
+                                ui.add(
+                                    egui::Label::new(
+                                        state.folder.as_deref().unwrap_or_else(|| Texts::get(Key::NoLinkedFolder)),
+                                    )
+                                    .extend(),
+                                );
+                            });
+                        });
+                        if let Some(capability) = &state.disk_capability {
+                            ui.label(dim(capability.clone()));
                         }
-                        if hint == Key::CodexModeUnsupported {
-                            ui.label(dim(Texts::get(hint)));
-                        }
-                        if codex_mode {
-                            ui.colored_label(crate::palette::DIFF_REMOVED, Texts::get(Key::WarningCodexMode));
-                            let mut trust_elevated = project.trust_elevated_enabled();
-                            let trust_toggle = ui
+                        permission_boxes(ui, &state, model);
+                        if let Some(project) = model.selected_project() {
+                            let mut codex_mode = project.codex_mode_enabled();
+                            let hint = if !baudet_projects::Project::supports_codex_mode() {
+                                Key::CodexModeUnsupported
+                            } else if !project.can_enable_codex_mode() {
+                                Key::CodexModeNeedsExecute
+                            } else {
+                                Key::TipCodexMode
+                            };
+                            let toggle = ui
                                 .add_enabled(
-                                    codex_mode,
-                                    egui::Checkbox::new(&mut trust_elevated, Texts::get(Key::TrustElevated)),
+                                    project.can_enable_codex_mode(),
+                                    egui::Checkbox::new(&mut codex_mode, Texts::get(Key::CodexMode)),
                                 )
-                                .on_hover_text(Texts::get(Key::TipTrustElevated));
-                            if trust_toggle.changed() {
-                                if let Err(error) = model.catalog().set_trust_elevated(&project.id, trust_elevated) {
+                                .on_disabled_hover_text(Texts::get(hint))
+                                .on_hover_text(Texts::get(hint));
+                            if toggle.changed() {
+                                if let Err(error) = model.catalog().set_codex_mode(&project.id, codex_mode) {
                                     intents.push(SidebarIntent::ProjectSettingsError(error.to_string()));
                                 }
                             }
+                            if hint == Key::CodexModeUnsupported {
+                                ui.label(dim(Texts::get(hint)));
+                            }
+                            if codex_mode {
+                                ui.colored_label(crate::palette::DIFF_REMOVED, Texts::get(Key::WarningCodexMode));
+                                let mut trust_elevated = project.trust_elevated_enabled();
+                                let trust_toggle = ui
+                                    .add_enabled(
+                                        codex_mode,
+                                        egui::Checkbox::new(&mut trust_elevated, Texts::get(Key::TrustElevated)),
+                                    )
+                                    .on_hover_text(Texts::get(Key::TipTrustElevated));
+                                if trust_toggle.changed() {
+                                    if let Err(error) = model.catalog().set_trust_elevated(&project.id, trust_elevated)
+                                    {
+                                        intents.push(SidebarIntent::ProjectSettingsError(error.to_string()));
+                                    }
+                                }
+                            }
+                            let mut enabled = project.agent_instructions;
+                            let toggle = ui
+                                .add_enabled(
+                                    project.can_load_agent_instructions(),
+                                    egui::Checkbox::new(&mut enabled, Texts::get(Key::ProjectInstructionsSkills)),
+                                )
+                                .on_hover_text(Texts::get(Key::TipProjectInstructionsSkills));
+                            if toggle.changed() {
+                                let _ = model.catalog().set_agent_instructions(&project.id, enabled);
+                            }
                         }
-                        let mut enabled = project.agent_instructions;
-                        let toggle = ui
-                            .add_enabled(
-                                project.can_load_agent_instructions(),
-                                egui::Checkbox::new(&mut enabled, Texts::get(Key::ProjectInstructionsSkills)),
-                            )
-                            .on_hover_text(Texts::get(Key::TipProjectInstructionsSkills));
-                        if toggle.changed() {
-                            let _ = model.catalog().set_agent_instructions(&project.id, enabled);
-                        }
-                    }
-                });
-            }
-        });
+                    });
+                }
+            });
         if previous.map(|state| state.size().y) != Some(footer.response.rect.height()) {
             ui.ctx().request_repaint();
         }
@@ -524,11 +547,11 @@ pub fn ask_dialog(ui: &mut Ui, model: &mut SidebarModel) -> Vec<SidebarIntent> {
     if model.ask_name.is_none() && model.confirm.is_none() {
         return intents;
     }
-    let (hoek, afmeting) = vraag_vensterhoek(ui.ctx());
+    let (origin, size) = ask_dialog_geometry(ui.ctx());
     egui::Window::new(Texts::get(ask_title(model)))
-        .id(egui::Id::new("ask-dialog"))
-        .current_pos(hoek)
-        .default_size(afmeting)
+        .id(egui::Id::unique("ask-dialog"))
+        .current_pos(origin)
+        .default_size(size)
         .movable(false)
         .resizable(false)
         .collapsible(false)
@@ -552,16 +575,16 @@ fn ask_title(model: &SidebarModel) -> Key {
     }
 }
 
-pub fn vraag_vensterhoek(ctx: &egui::Context) -> (egui::Pos2, egui::Vec2) {
-    let afmeting = egui::vec2(280.0, 76.0);
-    let vlak = ctx.viewport_rect();
-    let links = vlak.min.x;
-    let rechts = (vlak.max.x - afmeting.x).max(links);
-    let x = (links + (rechts - links) / 2.0 - afmeting.x / 2.0).clamp(links, rechts);
-    (egui::pos2(x, vlak.center().y - afmeting.y / 2.0), afmeting)
+pub fn ask_dialog_geometry(ctx: &egui::Context) -> (egui::Pos2, egui::Vec2) {
+    let size = egui::vec2(280.0, 76.0);
+    let viewport = ctx.viewport_rect();
+    let left = viewport.min.x;
+    let right = (viewport.max.x - size.x).max(left);
+    let x = (left + (right - left) / 2.0 - size.x / 2.0).clamp(left, right);
+    (egui::pos2(x, viewport.center().y - size.y / 2.0), size)
 }
 
-const VRAAG_VELD_BREEDTE: f32 = 90.0;
+const ASK_FIELD_WIDTH: f32 = 90.0;
 
 fn ask_and_confirm(ui: &mut Ui, model: &mut SidebarModel, intents: &mut Vec<SidebarIntent>) {
     if let Some(ask) = model.ask_name.clone() {
@@ -571,13 +594,15 @@ fn ask_and_confirm(ui: &mut Ui, model: &mut SidebarModel, intents: &mut Vec<Side
             let field = ui.add(
                 egui::TextEdit::singleline(&mut model.name_entry)
                     .hint_text(Texts::get(Key::NamePlaceholder))
-                    .desired_width(VRAAG_VELD_BREEDTE),
+                    .desired_width(ASK_FIELD_WIDTH),
             );
             field.request_focus();
             let submitted = field.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let ok = ui
                 .scope_builder(
-                    egui::UiBuilder::new().id(root_ui_id(ui.ctx()).with((ASK_OK, "ok"))).sense(egui::Sense::click()),
+                    egui::UiBuilder::new()
+                        .scope_id(root_ui_id(ui.ctx()).with((ASK_OK, "ok")))
+                        .sense(egui::Sense::click()),
                     |ui| {
                         ui.add(egui::Button::new(Texts::get(Key::Yes)).sense(egui::Sense::hover()));
                     },
@@ -600,7 +625,7 @@ fn ask_and_confirm(ui: &mut Ui, model: &mut SidebarModel, intents: &mut Vec<Side
             let yes = ui
                 .scope_builder(
                     egui::UiBuilder::new()
-                        .id(root_ui_id(ui.ctx()).with((CONFIRM_YES, "yes")))
+                        .scope_id(root_ui_id(ui.ctx()).with((CONFIRM_YES, "yes")))
                         .sense(egui::Sense::click()),
                     |ui| {
                         ui.add(egui::Button::new(Texts::get(Key::DeleteButton)).sense(egui::Sense::hover()));
@@ -642,7 +667,7 @@ fn row_menu(
 ) {
     let picked = egui::Popup::context_menu(row)
         .show(|ui: &mut Ui| {
-            ui.scope_builder(egui::UiBuilder::new().id(crate::app::root_ui_id(ui.ctx()).with(ROW_MENU)), |ui| {
+            ui.scope_builder(egui::UiBuilder::new().scope_id(crate::app::root_ui_id(ui.ctx()).with(ROW_MENU)), |ui| {
                 menu_item(ui, model, project.as_deref(), session.as_deref())
             })
             .inner
@@ -872,7 +897,7 @@ fn file_row(ui: &mut Ui, path: &Path, change: Option<ChangeKind>, root: &Path, a
             )
             .on_hover_text(path.display().to_string());
         });
-        actions.interact(ui, egui::Id::new(("file-row", path)), root, path);
+        actions.interact(ui, egui::Id::unique(("file-row", path)), root, path);
     });
 }
 
@@ -998,7 +1023,7 @@ fn change_row(ui: &mut Ui, file: &ChangedFile, root: &Path, actions: &mut FileRo
                 });
             }
         });
-        actions.interact(ui, egui::Id::new(("change-row", &file.path)), root, &root.join(&file.path));
+        actions.interact(ui, egui::Id::unique(("change-row", &file.path)), root, &root.join(&file.path));
     });
 }
 
@@ -1097,7 +1122,7 @@ impl egui::Widget for Toggle {
     fn ui(self, ui: &mut Ui) -> egui::Response {
         let right_side = self.right_side;
         let response = ui
-            .scope_builder(egui::UiBuilder::new().id(self.id).sense(egui::Sense::click()), |ui| {
+            .scope_builder(egui::UiBuilder::new().scope_id(self.id).sense(egui::Sense::click()), |ui| {
                 ui.add(
                     egui::Button::new("").min_size(egui::vec2(TOGGLE_WIDTH, TOGGLE_SIZE)).sense(egui::Sense::hover()),
                 );
@@ -1185,14 +1210,14 @@ mod tests {
     }
 
     #[test]
-    fn git_kleuren_zijn_de_waarden_van_de_origineler() {
+    fn the_git_colours_are_the_values_of_the_originator() {
         assert_eq!(palette::GIT_ADDED, Color32::from_rgb(46, 160, 67));
         assert_eq!(palette::GIT_DELETED, Color32::from_rgb(210, 70, 70));
         assert_eq!(palette::GIT_UNTRACKED, Color32::from_rgb(130, 170, 220));
     }
 
     #[test]
-    fn git_staten_lezen_als_de_kleurentabel() {
+    fn git_states_read_as_the_colour_table() {
         assert_eq!(ink_for(ChangeKind::Added), palette::GIT_ADDED);
         assert_eq!(ink_for(ChangeKind::Modified), palette::GIT_ADDED);
         assert_eq!(ink_for(ChangeKind::Renamed), palette::GIT_ADDED);
@@ -1205,14 +1230,14 @@ mod tests {
     }
 
     #[test]
-    fn een_pad_krijgt_zijn_relatieve_naam_of_geen() {
+    fn a_path_gets_its_relative_name_or_none() {
         assert_eq!(relative_to("/repo", Path::new("/repo/src/app.rs")).as_deref(), Some("src/app.rs"));
         assert_eq!(relative_to("/repo", Path::new("/repo")).as_deref(), Some(""));
         assert_eq!(relative_to("/repo", Path::new("/other/src/app.rs")), None);
     }
 
     #[test]
-    fn de_status_index_zoekt_op_git_naam() {
+    fn the_status_index_looks_up_by_git_name() {
         let files = vec![ChangedFile {
             path: "src/app.rs".to_string(),
             additions: None,
@@ -1239,7 +1264,7 @@ mod tests {
 
     #[test]
     fn the_cut_counts_characters_not_bytes() {
-        assert_eq!(truncate_head("naam_met_éééën_tot_lang_pad.rs", 8), "…g_pad.rs");
+        assert_eq!(truncate_head("naam_with_éééën_to_a_long_path.rs", 8), "…_path.rs");
     }
 
     #[test]
@@ -1258,13 +1283,13 @@ mod tests {
     fn moving_to_an_absent_folder_leaves_no_stale_listing() {
         let mut workspace = Workspace::default();
         let dir = tempfile::TempDir::new().unwrap();
-        std::fs::write(dir.path().join("bron.rs"), "x\n").unwrap();
+        std::fs::write(dir.path().join("source.rs"), "x\n").unwrap();
         workspace.open(&dir.path().to_string_lossy());
         let here = workspace.tree_at(dir.path());
         assert_eq!(here.files.len(), 1, "the real folder lists the file written into it");
         assert_eq!(here.dirs.len(), 0);
 
-        let gone = dir.path().join("verwijderd");
+        let gone = dir.path().join("removed");
         workspace.open(&gone.to_string_lossy());
         assert_eq!(workspace.cwd(), Some(gone.to_string_lossy().as_ref()));
         let there = workspace.tree_at(gone.as_path());
@@ -1289,47 +1314,47 @@ mod tests {
     }
 
     #[test]
-    fn een_selectie_zonder_map_verduistert_de_boom_met_zijn_reden() {
+    fn a_selection_without_a_folder_darkens_the_tree_with_its_reason() {
         let mut workspace = Workspace::default();
         workspace.show_message(NO_FOLDER);
-        assert_eq!(workspace.cwd(), None, "een melding laat de map van een eerder project staan");
-        assert_eq!(workspace.message(), Some(NO_FOLDER), "de boom zegt dat er geen map is");
+        assert_eq!(workspace.cwd(), None, "a notice leaves the folder of an earlier project standing");
+        assert_eq!(workspace.message(), Some(NO_FOLDER), "the tree says there is no folder");
     }
 
     #[test]
-    fn een_selectie_vervangt_de_handmatig_gekozen_map() {
+    fn a_selection_replaces_the_manually_chosen_folder() {
         let dir = tempfile::TempDir::new().unwrap();
         let mut workspace = Workspace::default();
         workspace.open(&dir.path().to_string_lossy());
         workspace.show_message(NO_FOLDER);
-        assert_eq!(workspace.cwd(), None, "het project zonder map vervangt de gebladerde map");
+        assert_eq!(workspace.cwd(), None, "the project without a folder replaces the browsed folder");
         assert_eq!(workspace.message(), Some(NO_FOLDER));
         workspace.open(&dir.path().to_string_lossy());
-        assert_eq!(workspace.cwd(), Some(dir.path().to_string_lossy().as_ref()), "de nieuwe koppeling toont");
-        assert_eq!(workspace.message(), None, "met een map is er niets meer te zeggen");
+        assert_eq!(workspace.cwd(), Some(dir.path().to_string_lossy().as_ref()), "the new link shows");
+        assert_eq!(workspace.message(), None, "with a folder there is nothing left to say");
     }
 
     #[test]
-    fn de_laatste_selectie_bepaalt_de_reden() {
+    fn the_last_selection_decides_the_reason() {
         let mut workspace = Workspace::default();
         workspace.show_message(NO_READ);
-        assert_eq!(workspace.message(), Some(NO_READ), "geen leestoegang is een eigen reden");
+        assert_eq!(workspace.message(), Some(NO_READ), "no read access is a reason of its own");
         workspace.show_message(NO_FOLDER);
-        assert_eq!(workspace.message(), Some(NO_FOLDER), "de jongste selectie is wat er staat");
+        assert_eq!(workspace.message(), Some(NO_FOLDER), "the youngest selection is what stands");
     }
 
     #[test]
-    fn een_geopende_map_houdt_geen_reden_meer_over() {
+    fn an_opened_folder_keeps_no_reason_left() {
         let dir = tempfile::TempDir::new().unwrap();
         let mut workspace = Workspace::default();
         workspace.show_message(NO_FOLDER);
         workspace.open(&dir.path().to_string_lossy());
-        assert_eq!(workspace.message(), None, "wie zelf een map kiest, hoeft geen uitleg meer");
+        assert_eq!(workspace.message(), None, "whoever chooses a folder needs no explanation");
         assert_eq!(workspace.cwd(), Some(dir.path().to_string_lossy().as_ref()));
     }
 
     #[test]
-    fn de_brief_onder_de_boom_gebruikt_de_woorden_uit_key_kt() {
+    fn the_letter_under_the_tree_uses_the_words_from_key_kt() {
         assert_eq!(PERMISSIONS_TITLE, "Folder permissions");
         assert_eq!(FOLDER_LABEL, "folder:");
         assert_eq!(FOLDER_NONE, "no folder linked");
@@ -1341,45 +1366,45 @@ mod tests {
 
     fn private_data_home() -> (std::sync::MutexGuard<'static, ()>, tempfile::TempDir) {
         let guard = HOME_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let dir = tempfile::TempDir::new().expect("werpmap voor BAUDET_HOME");
+        let dir = tempfile::TempDir::new().expect("scratch dir for BAUDET_HOME");
         std::env::set_var("BAUDET_HOME", dir.path());
         (guard, dir)
     }
 
     #[test]
-    fn zonder_selectie_is_er_geen_map_en_zijn_de_vinkjes_uit() {
+    fn without_a_selection_there_is_no_folder_and_the_boxes_are_off() {
         let (_guard, _home) = private_data_home();
         let model = SidebarModel::open_default();
-        assert!(model.selected_project().is_none(), "een vers model claimt een selectie");
-        assert!(model.permission_state().is_none(), "zonder selectie tekent de bron geen rechten-vak");
+        assert!(model.selected_project().is_none(), "a fresh model claims a selection");
+        assert!(model.permission_state().is_none(), "without a selection the source draws no rights box");
     }
 
     #[test]
-    fn een_map_geeft_de_vinkjes_en_zijn_schijf_regel() {
+    fn a_folder_gives_the_boxes_and_their_disk_line() {
         let (_guard, _home) = private_data_home();
         let dir = std::env::temp_dir();
-        let path = dir.to_str().expect("temp-dir is geldig UTF-8");
+        let path = dir.to_str().expect("temp dir is valid UTF-8");
         let mut model = SidebarModel::open_default();
-        let project = model.add_project("woorden").expect("project aangemaakt");
+        let project = model.add_project("words").expect("project created");
         model.select_project(Some(&project.id));
-        model.link_folder(&project.id, Some(path)).expect("map gekoppeld");
-        let state = model.permission_state().expect("met selectie tekent de bron het vak");
+        model.link_folder(&project.id, Some(path)).expect("folder linked");
+        let state = model.permission_state().expect("with a selection the source draws the box");
         assert_eq!(state.folder.as_deref(), Some(path));
-        assert!(state.checkbox_enabled, "met een map staan de vinkjes niet uit");
-        assert!(state.disk_capability.is_some(), "met een map hoort de schijf-regel er te staan");
+        assert!(state.checkbox_enabled, "with a folder the boxes are not off");
+        assert!(state.disk_capability.is_some(), "with a folder the disk line belongs there");
     }
 
     #[test]
-    fn verborgen_stukken_mogen_mee_na_het_vinkje() {
+    fn hidden_pieces_may_come_along_to_the_checkbox() {
         let dir = tempfile::TempDir::new().unwrap();
         std::fs::create_dir_all(dir.path().join(".github")).unwrap();
         std::fs::create_dir_all(dir.path().join("target")).unwrap();
         std::fs::write(dir.path().join(".env"), "x").unwrap();
         std::fs::write(dir.path().join("main.rs"), "x\n").unwrap();
         let mut workspace = Workspace::default();
-        assert!(!workspace.show_hidden(), "de origineler start zonder vinkje (`JCheckBox` aan)");
-        let stil = workspace.tree_at(dir.path());
-        assert_eq!(stil.files.iter().map(|p| name_of(p)).collect::<Vec<_>>(), vec!["main.rs".to_string()]);
+        assert!(!workspace.show_hidden(), "the originator starts without a tick (`JCheckBox` on)");
+        let closed = workspace.tree_at(dir.path());
+        assert_eq!(closed.files.iter().map(|p| name_of(p)).collect::<Vec<_>>(), vec!["main.rs".to_string()]);
         workspace.set_show_hidden(true);
         let open = workspace.tree_at(dir.path());
         assert_eq!(
@@ -1389,7 +1414,7 @@ mod tests {
         assert_eq!(
             open.dirs.iter().map(|p| name_of(p)).collect::<Vec<_>>(),
             vec![".github".to_string()],
-            "`target` is geen verborgen naam, maar bouw-uitgang"
+            "`target` is not a hidden name but build output"
         );
     }
     #[test]
