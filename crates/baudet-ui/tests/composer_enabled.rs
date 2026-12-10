@@ -1,44 +1,44 @@
-use baudet_ui::{chosen_backend, status_balk, with_chosen_backend, Startup, TranscriptApp};
+use baudet_ui::{chosen_backend, startup_status, with_chosen_backend, Startup, TranscriptApp};
 use std::sync::Mutex;
 use tempfile::TempDir;
 
-const SCRIPTWOORD: &str = "scripted player";
+const SCRIPT_WORD: &str = "scripted player";
 
 static HOME_LOCK: Mutex<()> = Mutex::new(());
 
 #[test]
-fn de_backend_keuze_zet_composer_en_kop_op_elkaar() {
+fn the_backend_choice_sets_composer_and_header_together() {
     let _slot = HOME_LOCK.lock().unwrap();
-    let thuis = TempDir::new().expect("een werpmap om de instellingen in te lezen");
-    std::env::set_var("BAUDET_HOME", thuis.path());
+    let home = TempDir::new().expect("a scratch folder to read settings from");
+    std::env::set_var("BAUDET_HOME", home.path());
 
-    let (backend, melding) = chosen_backend(&Startup::default());
-    let terugval = with_chosen_backend(TranscriptApp::new(backend), false, melding);
-    assert!(!terugval.composer_enabled(), "zonder server is er niets om naar te sturen");
+    let (backend, notice) = chosen_backend(&Startup::default());
+    let fallback = with_chosen_backend(TranscriptApp::new(backend), false, notice);
+    assert!(!fallback.composer_enabled(), "without a server there is nothing to send to");
     assert!(
-        terugval.header_status().contains(SCRIPTWOORD),
-        "en de kop moet zeggen wat er wel draait: {}",
-        terugval.header_status()
+        fallback.header_status().contains(SCRIPT_WORD),
+        "and the header must say what does run: {}",
+        fallback.header_status()
     );
 
-    let (backend, melding) = chosen_backend(&Startup { demo: true, ..Startup::default() });
-    assert!(melding.is_none(), "--demo is geen terugval en draagt dus niets uit `chosen_backend`");
-    let demo = with_chosen_backend(TranscriptApp::new(backend), true, melding);
-    assert!(!demo.composer_enabled(), "--demo heeft geen model om naar te sturen");
-    assert!(demo.header_status().contains(SCRIPTWOORD), "en de kop noemt het script: {:?}", demo.header_status());
+    let (backend, notice) = chosen_backend(&Startup { demo: true, ..Startup::default() });
+    assert!(notice.is_none(), "--demo is not a fallback and contributes nothing from `chosen_backend`");
+    let demo = with_chosen_backend(TranscriptApp::new(backend), true, notice);
+    assert!(!demo.composer_enabled(), "--demo has no model to send to");
+    assert!(demo.header_status().contains(SCRIPT_WORD), "and the header names the script: {:?}", demo.header_status());
 
-    let kaal = TranscriptApp::new(TranscriptApp::demo_backend());
-    assert!(!kaal.composer_enabled(), "zonder gekozen backend kan er niets verstuurd worden");
+    let bare = TranscriptApp::new(TranscriptApp::demo_backend());
+    assert!(!bare.composer_enabled(), "without a chosen backend nothing can be sent");
 }
 
 #[test]
-fn de_statusregel_is_in_elk_geval_een_woord_dat_iets_betekent() {
-    let script = status_balk(true, None, None);
-    assert!(script.contains(SCRIPTWOORD), "--demo noemt het script: {script:?}");
-    let terugval = status_balk(false, Some("scripted player: geen protocol"), None);
-    assert!(terugval.contains(SCRIPTWOORD), "een terugval herhaalt zijn reden: {terugval:?}");
-    let server = status_balk(false, None, Some("http://127.0.0.1:1234/v1".to_string()));
-    assert!(server.contains("127.0.0.1:1234"), "een server noemt zijn endpoint: {server:?}");
-    assert!(!status_balk(false, Some(""), Some("http://x/v1".to_string())).contains(SCRIPTWOORD));
-    assert!(!status_balk(false, None, None).is_empty(), "ook een blinde server krijgt een regel");
+fn the_status_line_is_in_every_case_a_word_that_means_something() {
+    let script = startup_status(true, None, None);
+    assert!(script.contains(SCRIPT_WORD), "--demo names the script: {script:?}");
+    let fallback = startup_status(false, Some("scripted player: no protocol"), None);
+    assert!(fallback.contains(SCRIPT_WORD), "a fallback repeats its reason: {fallback:?}");
+    let server = startup_status(false, None, Some("http://127.0.0.1:1234/v1".to_string()));
+    assert!(server.contains("127.0.0.1:1234"), "a server names its endpoint: {server:?}");
+    assert!(!startup_status(false, Some(""), Some("http://x/v1".to_string())).contains(SCRIPT_WORD));
+    assert!(!startup_status(false, None, None).is_empty(), "even a blind server gets a line");
 }

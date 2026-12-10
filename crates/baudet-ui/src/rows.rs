@@ -111,7 +111,7 @@ impl Row {
                 trust_elevated: false,
                 thumbnail: None,
                 // Item IDs are local to a conversation. Include image content in the texture key.
-                image: Some((eframe::egui::Id::new((&i.item_id, &i.mime_type, &i.base64)), i.clone())),
+                image: Some((eframe::egui::Id::unique((&i.item_id, &i.mime_type, &i.base64)), i.clone())),
             },
             Item::Plan(i) => Row {
                 item_id,

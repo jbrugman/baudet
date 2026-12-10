@@ -17,16 +17,16 @@ fn addressable_context() -> egui::Context {
 }
 
 #[test]
-fn een_bestaande_map_verzet_de_workspace() {
+fn an_existing_folder_moves_the_workspace() {
     let dir = std::env::temp_dir();
     let mut workspace = panels::Workspace::default();
-    assert_eq!(workspace.cwd(), None, "verse workspace claimt al een map");
-    workspace.open(dir.to_str().expect("temp-dir is geldig UTF-8"));
-    assert_eq!(workspace.cwd(), Some(dir.to_str().unwrap()), "open zette de cwd niet");
+    assert_eq!(workspace.cwd(), None, "a fresh workspace already claims a folder");
+    workspace.open(dir.to_str().expect("temp dir is valid UTF-8"));
+    assert_eq!(workspace.cwd(), Some(dir.to_str().unwrap()), "open did not set the cwd");
 }
 
 #[test]
-fn de_kop_van_de_boom_heeft_zijn_refresh_en_verborgen_vinkje() {
+fn the_tree_header_has_its_refresh_and_hidden_checkbox() {
     let ctx = addressable_context();
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
     let id = root_ui_id(&ctx).with((TREE_REFRESH, "refresh"));
@@ -44,5 +44,5 @@ fn de_kop_van_de_boom_heeft_zijn_refresh_en_verborgen_vinkje() {
             && refresh.y_range().contains(text.visual_bounding_rect().center().y)
     )));
     output.drop_without_applying_deltas();
-    assert!(!app.show_hidden_tree(), "het vinkje start uit, als bij `FileTreePanel`");
+    assert!(!app.show_hidden_tree(), "the checkbox starts off, as in `FileTreePanel`");
 }

@@ -1,7 +1,6 @@
-use baudet_ui::{root_ui_id, TranscriptApp, PANEL_TOGGLES};
+use baudet_ui::{panel_id, root_ui_id, side_panel_id, TranscriptApp, PANEL_TOGGLES};
 use eframe::egui;
 use egui::containers::PanelState;
-use egui::Id;
 
 const SCREEN: [f32; 2] = [1200.0, 800.0];
 
@@ -25,7 +24,7 @@ fn addressable_context() -> egui::Context {
 fn toggle_rect(ctx: &egui::Context, app: &mut TranscriptApp, salt: &str) -> egui::Rect {
     paint_once(ctx, app);
     let id = root_ui_id(ctx).with((PANEL_TOGGLES, salt));
-    ctx.read_response(id).map(|response| response.rect).unwrap_or_else(|| panic!("toggle {salt} tekent geen response"))
+    ctx.read_response(id).map(|response| response.rect).unwrap_or_else(|| panic!("toggle {salt} draws no response"))
 }
 
 fn click(ctx: &egui::Context, app: &mut TranscriptApp, center: egui::Pos2) {
@@ -51,86 +50,87 @@ fn click(ctx: &egui::Context, app: &mut TranscriptApp, center: egui::Pos2) {
 }
 
 fn remembered_width(ctx: &egui::Context, panel: &str) -> Option<f32> {
-    ctx.data_mut(|d| d.get_persisted::<PanelState>(Id::new(panel))).map(|state| state.outer_rect.width())
+    let id = panel_id(root_ui_id(ctx), &[panel]);
+    ctx.data_mut(|d| d.get_persisted::<PanelState>(id)).map(|state| state.outer_rect.width())
 }
 
 #[test]
-fn een_venster_begint_met_alle_vensters() {
+fn a_window_starts_with_every_panel() {
     let ctx = addressable_context();
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
     paint_once(&ctx, &mut app);
-    assert!(app.sidebar_visible() && app.filetree_visible(), "start moet beide flanken tonen");
+    assert!(app.sidebar_visible() && app.filetree_visible(), "the start must show both flanks");
 }
 
 #[test]
-fn beide_toggles_staan_op_een_vindbaar_adres() {
+fn both_toggles_stand_at_a_findable_address() {
     let ctx = addressable_context();
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
     paint_once(&ctx, &mut app);
     for salt in ["sidebar", "filetree"] {
         let id = root_ui_id(&ctx).with((PANEL_TOGGLES, salt));
-        assert!(ctx.read_response(id).is_some(), "toggle {salt} laat geen response na");
+        assert!(ctx.read_response(id).is_some(), "toggle {salt} leaves no response");
     }
 }
 
 #[test]
-fn de_west_toggle_verbergt_de_sidebar_en_houdt_zijn_breedte() {
+fn the_west_toggle_hides_the_sidebar_and_keeps_its_width() {
     let ctx = addressable_context();
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
     paint_once(&ctx, &mut app);
-    let before = remembered_width(&ctx, "projects").expect("projects moet een breedte onthouden hebben");
+    let before = remembered_width(&ctx, "projects").expect("projects must have remembered a width");
 
     let center = toggle_rect(&ctx, &mut app, "sidebar").center();
     click(&ctx, &mut app, center);
-    assert!(!app.sidebar_visible(), "west-toggle zette de sidebar niet uit");
+    assert!(!app.sidebar_visible(), "the west toggle did not switch the sidebar off");
     paint_once(&ctx, &mut app);
 
     let center = toggle_rect(&ctx, &mut app, "sidebar").center();
     click(&ctx, &mut app, center);
-    assert!(app.sidebar_visible(), "west-toggle haalde de sidebar niet terug");
+    assert!(app.sidebar_visible(), "the west toggle did not bring the sidebar back");
     paint_once(&ctx, &mut app);
-    let after = remembered_width(&ctx, "projects").expect("projects moet na terugkeer nog Meetbaar zijn");
-    assert_eq!(before, after, "de breedte van de sidebar ging over een verbergen verloren");
+    let after = remembered_width(&ctx, "projects").expect("projects must still be measurable after its return");
+    assert_eq!(before, after, "the sidebar lost its width across a hide");
 }
 
 #[test]
-fn de_oost_toggle_verbergt_de_bestandboom_en_houdt_zijn_breedte() {
+fn the_east_toggle_hides_the_file_tree_and_keeps_its_width() {
     let ctx = addressable_context();
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
     paint_once(&ctx, &mut app);
-    let before = remembered_width(&ctx, "filetree").expect("filetree moet een breedte onthouden hebben");
+    let before = remembered_width(&ctx, "filetree").expect("filetree must have remembered a width");
 
     let center = toggle_rect(&ctx, &mut app, "filetree").center();
     click(&ctx, &mut app, center);
-    assert!(!app.filetree_visible(), "oost-toggle zette de bestandboom niet uit");
+    assert!(!app.filetree_visible(), "the east toggle did not switch the file tree off");
     paint_once(&ctx, &mut app);
 
     let center = toggle_rect(&ctx, &mut app, "filetree").center();
     click(&ctx, &mut app, center);
-    assert!(app.filetree_visible(), "oost-toggle haalde de bestandboom niet terug");
+    assert!(app.filetree_visible(), "the east toggle did not bring the file tree back");
     paint_once(&ctx, &mut app);
-    let after = remembered_width(&ctx, "filetree").expect("filetree moet na terugkeer nog Meetbaar zijn");
-    assert_eq!(before, after, "de breedte van de bestandboom ging over een verbergen verloren");
+    let after = remembered_width(&ctx, "filetree").expect("filetree must still be measurable after its return");
+    assert_eq!(before, after, "the file tree lost its width across a hide");
 }
 
 #[test]
-fn gesleepte_breedtes_blijven_staan_bij_andere_inhoud_en_venstermaat() {
+fn dragged_widths_survive_other_content_and_window_size() {
     let ctx = addressable_context();
     let folder = tempfile::tempdir().unwrap();
     let mut sidebar = baudet_ui::SidebarModel::new(baudet_projects::Catalog::open(folder.path()).unwrap());
-    let project = sidebar.add_project(&"Breed project ".repeat(40)).unwrap();
+    let project = sidebar.add_project(&"Wide project ".repeat(40)).unwrap();
     sidebar.select_project(Some(&project.id));
     sidebar.link_folder(&project.id, folder.path().to_str()).unwrap();
     for number in 0..40 {
         let session = sidebar.add_session(Some(&project.id)).unwrap();
-        sidebar.rename_session(&session.id, &format!("{number} {}", "brede sessienaam ".repeat(8))).unwrap();
-        std::fs::write(folder.path().join(format!("{number}-{}.txt", "lang".repeat(32))), "").unwrap();
+        sidebar.rename_session(&session.id, &format!("{number} {}", "wide session name ".repeat(8))).unwrap();
+        std::fs::write(folder.path().join(format!("{number}-{}.txt", "long".repeat(32))), "").unwrap();
     }
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
     paint_once(&ctx, &mut app);
 
     for (id, right, delta) in [("projects", false, -65.0), ("filetree", true, 105.0)] {
-        let panel = PanelState::load(&ctx, Id::new(id)).unwrap().outer_rect;
+        let panel = PanelState::load(&ctx, panel_id(root_ui_id(&ctx), &[id])).unwrap().outer_rect;
         let start = egui::pos2(if right { panel.left() } else { panel.right() }, panel.center().y);
         let end = start + egui::vec2(delta, 0.0);
         for (pos, button) in [(start, None), (start, Some(true)), (end, None), (end, Some(false))] {
@@ -159,10 +159,11 @@ fn gesleepte_breedtes_blijven_staan_bij_andere_inhoud_en_venstermaat() {
         }
         let out = ctx.run_ui(frame, |ui| app.paint(ui));
         assert_eq!(["projects", "filetree"].map(|id| remembered_width(&ctx, id)), chosen);
-        let changes = PanelState::load(&ctx, Id::new("filetree-changes")).unwrap().outer_rect;
-        let tree = PanelState::load(&ctx, Id::new("filetree")).unwrap().outer_rect;
+        let root = root_ui_id(&ctx);
+        let changes = PanelState::load(&ctx, side_panel_id(root, "filetree", "filetree-changes")).unwrap().outer_rect;
+        let tree = PanelState::load(&ctx, panel_id(root, &["filetree"])).unwrap().outer_rect;
         assert!(changes.height() >= 96.0 && tree.contains_rect(changes));
-        let footer = PanelState::load(&ctx, Id::new("project-details")).unwrap().outer_rect;
+        let footer = PanelState::load(&ctx, side_panel_id(root, "projects", "project-details")).unwrap().outer_rect;
         for key in [baudet_i18n::Key::PermRead, baudet_i18n::Key::PermWrite, baudet_i18n::Key::PermExecute] {
             let label = baudet_i18n::Texts::get(key);
             assert!(
@@ -171,7 +172,7 @@ fn gesleepte_breedtes_blijven_staan_bij_andere_inhoud_en_venstermaat() {
                     let rect = egui::Rect::from_min_size(text.pos, text.galley.size());
                     text.galley.text() == label && footer.contains_rect(rect) && shape.clip_rect.contains_rect(rect)
                 }),
-                "{label} is niet volledig zichtbaar in {footer:?}"
+                "{label} is not fully visible in {footer:?}"
             );
         }
         out.drop_without_applying_deltas();

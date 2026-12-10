@@ -34,52 +34,52 @@ fn contrast(a: egui::Color32, b: egui::Color32) -> f32 {
     (hi + 0.05) / (lo + 0.05)
 }
 
-fn knop_adressen(ctx: &egui::Context) -> Vec<(&'static str, egui::Id)> {
+fn button_addresses(ctx: &egui::Context) -> Vec<(&'static str, egui::Id)> {
     let root = root_ui_id(ctx);
     vec![
         ("Add project", root.with((SIDEBAR_ADD, "add"))),
-        ("toggle flanker", root.with((PANEL_TOGGLES, "sidebar"))),
-        ("toggle boom", root.with((PANEL_TOGGLES, "filetree"))),
+        ("sidebar toggle", root.with((PANEL_TOGGLES, "sidebar"))),
+        ("tree toggle", root.with((PANEL_TOGGLES, "filetree"))),
     ]
 }
 
 #[test]
-fn elke_knop_schildert_voldoende_contrast_op_het_paneel() {
+fn every_button_paints_enough_contrast_on_the_panel() {
     let ctx = egui::Context::default();
     baudet_ui::palette::install(&ctx);
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
     let shapes = paint_shapes(&ctx, &mut app);
 
-    let vlakken: Vec<(egui::Rect, egui::Color32)> = shapes
+    let fills: Vec<(egui::Rect, egui::Color32)> = shapes
         .iter()
         .filter_map(|s| match s {
             egui::Shape::Rect(r) if r.corner_radius.nw > 0 => Some((r.rect, r.fill)),
             _ => None,
         })
         .collect();
-    assert!(!vlakken.is_empty(), "er wordt geen enkel afgerond vlak geschilderd: geen enkele knop meer");
+    assert!(!fills.is_empty(), "not a single rounded shape is painted: no button left");
 
-    for (naam, id) in knop_adressen(&ctx) {
+    for (name, id) in button_addresses(&ctx) {
         let rect = ctx
             .read_response(id)
-            .unwrap_or_else(|| panic!("knop {naam} tekent geen response, dus niemand kan hem vinden"))
+            .unwrap_or_else(|| panic!("button {name} draws no response, so nobody can find it"))
             .rect;
-        let vlak = vlakken
+        let fill = fills
             .iter()
             .filter(|(r, fill)| *fill != egui::Color32::TRANSPARENT && r.contains_rect(rect))
             .min_by(|(a, _), (b, _)| a.area().partial_cmp(&b.area()).unwrap())
-            .unwrap_or_else(|| panic!("knop {naam} op {rect:?} heeft geen gevuld vlak -- hij is onzichtbaar"));
-        let ratio = contrast(vlak.1, baudet_ui::palette::PANEL);
+            .unwrap_or_else(|| panic!("button {name} on {rect:?} has no filled shape -- it is invisible"));
+        let ratio = contrast(fill.1, baudet_ui::palette::PANEL);
         assert!(
             ratio >= 1.5,
-            "knop {naam} vult {vulling:?} = {ratio:.2}:1 op het paneel; dat is geen knop",
-            vulling = vlak.1
+            "button {name} fills {fill:?} = {ratio:.2}:1 on the panel; that is not a button",
+            fill = fill.1
         );
     }
 }
 
 #[test]
-fn het_palet_geeft_de_knoppen_het_veld_dat_de_tekenaar_haalt() {
+fn the_palette_gives_buttons_the_field_the_painter_reads() {
     let ctx = egui::Context::default();
     baudet_ui::palette::install(&ctx);
     let widgets = &ctx.global_style().visuals.widgets;
@@ -89,7 +89,7 @@ fn het_palet_geeft_de_knoppen_het_veld_dat_de_tekenaar_haalt() {
 }
 
 #[test]
-fn chatknoppen_staan_op_volgorde_boven_het_invoerveld() {
+fn given_a_narrow_composer_when_chat_actions_are_drawn_then_the_buttons_and_placeholder_are_fully_visible() {
     let ctx = egui::Context::default();
     baudet_ui::palette::install(&ctx);
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend());
@@ -97,23 +97,26 @@ fn chatknoppen_staan_op_volgorde_boven_het_invoerveld() {
     narrow.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(650.0, 360.0)));
     ctx.run_ui(narrow.clone(), |ui| app.paint(ui)).drop_without_applying_deltas();
     let out = ctx.run_ui(narrow, |ui| app.paint(ui));
-    let composer = egui::containers::PanelState::load(&ctx, egui::Id::new("composer")).unwrap().outer_rect;
+    let composer =
+        egui::containers::PanelState::load(&ctx, baudet_ui::panel_id(baudet_ui::root_ui_id(&ctx), &["composer"]))
+            .unwrap()
+            .outer_rect;
     let visible_text = |label| {
         out.shapes
             .iter()
             .find_map(|shape| {
                 let egui::Shape::Text(text) = &shape.shape else { return None };
-                let rect = egui::Rect::from_min_size(text.pos, text.galley.size());
+                let rect = text.visual_bounding_rect();
                 (text.galley.text() == label && composer.contains_rect(rect) && shape.clip_rect.contains_rect(rect))
                     .then_some(rect)
             })
-            .unwrap_or_else(|| panic!("{label} is niet volledig zichtbaar in {composer:?}"))
+            .unwrap_or_else(|| panic!("{label} is not fully visible in {composer:?}"))
     };
     use baudet_i18n::{Key, Texts};
     let buttons = [Key::SendButton, Key::CompactButton, Key::StopButton].map(|key| visible_text(Texts::get(key)));
     let input = visible_text("Ask something…  (Ctrl+Enter sends)");
     for button in buttons {
-        assert!(button.bottom() <= input.top(), "{button:?} hoort boven het invoerveld");
+        assert!(button.bottom() <= input.top(), "{button:?} belongs above the input field");
     }
     let [send, compact, stop] = buttons;
     assert!(compact.top() >= send.bottom() || compact.left() >= send.right());
@@ -124,11 +127,11 @@ fn chatknoppen_staan_op_volgorde_boven_het_invoerveld() {
 }
 
 #[test]
-fn de_koplijn_blijft_buiten_de_tekst_van_hidden_files() {
+fn the_header_line_stays_outside_the_hidden_files_text() {
     let ctx = egui::Context::default();
     baudet_ui::palette::install(&ctx);
     let mut app = TranscriptApp::new(TranscriptApp::demo_backend())
-        .with_status_balk("http://localhost:1234/v1 • local endpoint".into());
+        .with_startup_status("http://localhost:1234/v1 • local endpoint".into());
     ctx.run_ui(input(), |ui| app.paint(ui)).drop_without_applying_deltas();
     let out = ctx.run_ui(input(), |ui| app.paint(ui));
     let label = baudet_i18n::Texts::get(baudet_i18n::Key::FileTreeHidden);
@@ -141,12 +144,12 @@ fn de_koplijn_blijft_buiten_de_tekst_van_hidden_files() {
             }
             _ => None,
         })
-        .expect("Hidden files moet zichtbaar zijn");
+        .expect("Hidden files must be visible");
     for shape in &out.shapes {
         if let egui::Shape::LineSegment { points: [a, b], .. } = shape.shape {
             if a.y == b.y {
                 let line = egui::Rect::from_two_pos(a, b).intersect(shape.clip_rect);
-                assert!(!line.intersects(text_rect), "scheidingslijn {line:?} kruist {label} op {text_rect:?}");
+                assert!(!line.intersects(text_rect), "separator {line:?} crosses {label} at {text_rect:?}");
             }
         }
     }
@@ -162,7 +165,7 @@ fn given_either_theme_when_chat_actions_are_drawn_then_their_button_frames_have_
         baudet_ui::palette::install(&ctx);
         ctx.set_theme(theme);
         let mut app = TranscriptApp::new(TranscriptApp::demo_backend())
-            .with_status_balk("http://localhost:1234/v1 • local endpoint".into());
+            .with_startup_status("http://localhost:1234/v1 • local endpoint".into());
         let shapes = paint_shapes(&ctx, &mut app);
         let buttons = [Key::SendButton, Key::CompactButton, Key::HideReasoning, Key::StopButton].map(|key| {
             let label = Texts::get(key);

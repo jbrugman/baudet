@@ -683,11 +683,11 @@ mod tests {
     #[test]
     fn it_refuses_a_folder_that_is_not_a_directory() {
         let dir = tempfile::tempdir().unwrap();
-        let bestand = dir.path().join("niet-een-map");
-        fs::write(&bestand, "x\n").unwrap();
+        let not_a_dir = dir.path().join("not-a-directory");
+        fs::write(&not_a_dir, "x\n").unwrap();
         let rec = recorder(true);
         let mut ctx = ctx(dir.path(), &rec, false);
-        ctx.root = Some(bestand);
+        ctx.root = Some(not_a_dir);
         assert_eq!(
             ExecuteTool::default().execute(&json!({"command": "true"}), &ctx).output,
             "run_command: the project folder is not an existing directory"
@@ -697,11 +697,11 @@ mod tests {
     #[test]
     fn a_decline_runs_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let marker = dir.path().join("geland");
+        let marker = dir.path().join("landed");
         let rec = recorder(false);
         let result = run(json!({"command": format!("touch {}", marker.display())}), &ctx(dir.path(), &rec, false));
         assert!(result.output.starts_with("run_command: the user declined to run this command."));
-        assert!(!marker.exists(), "geweigerd betekent niets gedraaid");
+        assert!(!marker.exists(), "a decline runs nothing");
         assert_eq!(rec.asked.lock().unwrap().len(), 1);
     }
 
@@ -709,15 +709,17 @@ mod tests {
     fn it_reports_the_exit_code_and_both_streams_and_the_working_directory() {
         let dir = tempfile::tempdir().unwrap();
         let rec = recorder(true);
-        let result =
-            run(json!({"command": "pwd; echo uit; zoem 2>&1 || echo weg; exit 4"}), &ctx(dir.path(), &rec, false));
-        assert!(!result.ok, "een exit code van 4 is geen succes");
+        let result = run(
+            json!({"command": "pwd; echo out; missing_cmd 2>&1 || echo gone; exit 4"}),
+            &ctx(dir.path(), &rec, false),
+        );
+        assert!(!result.ok, "an exit code of 4 is not success");
         assert_eq!(result.exit_code, Some(4));
         assert!(!result.timed_out);
         assert!(result.output.starts_with("exit code: 4\n--- stdout ---\n"), "{}", result.output);
         assert!(
             result.output.contains(&fs::canonicalize(dir.path()).unwrap().to_string_lossy().into_owned()),
-            "de run moet in de projectmap draaien: {}",
+            "the run must run in the project folder: {}",
             result.output
         );
         assert_eq!(
@@ -730,10 +732,10 @@ mod tests {
     fn a_clean_run_is_ok_and_says_exit_zero() {
         let dir = tempfile::tempdir().unwrap();
         let rec = recorder(true);
-        let result = run(json!({"command": "echo hallo"}), &ctx(dir.path(), &rec, false));
+        let result = run(json!({"command": "echo hello"}), &ctx(dir.path(), &rec, false));
         assert!(result.ok);
         assert_eq!(result.exit_code, Some(0));
-        assert!(result.output.contains("hallo"));
+        assert!(result.output.contains("hello"));
     }
 
     #[test]
@@ -741,7 +743,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let rec = recorder(false);
         let result = run(json!({"command": "ls"}), &ctx(dir.path(), &rec, true));
-        assert!(result.ok, "een bewezen read-only commando draait zonder vraag");
+        assert!(result.ok, "a proven read-only command runs without asking");
         assert!(rec.asked.lock().unwrap().is_empty());
     }
 
@@ -758,7 +760,7 @@ mod tests {
     fn a_command_that_can_write_is_asked_even_when_its_family_is_trusted_as_read_only() {
         let dir = tempfile::tempdir().unwrap();
         let rec = recorder(false);
-        let result = run(json!({"command": "rm -r iets"}), &ctx(dir.path(), &rec, true));
+        let result = run(json!({"command": "rm -r something"}), &ctx(dir.path(), &rec, true));
         assert!(result.output.starts_with("run_command: the user declined to run this command."));
         assert_eq!(rec.asked.lock().unwrap().len(), 1);
     }
@@ -766,7 +768,7 @@ mod tests {
     #[test]
     fn a_pin_from_an_earlier_always_skips_the_prompt_and_reaches_the_run() {
         let dir = tempfile::tempdir().unwrap();
-        let command = "echo gepind";
+        let command = "echo pinned";
         let shared = Arc::new(Mutex::new(vec![command_signature::pinned(command)]));
         let source = Arc::clone(&shared);
         let rec = recorder(false);
@@ -774,7 +776,7 @@ mod tests {
         context.auto_allow_provider = Box::new(move || source.lock().unwrap().clone());
         let result = ExecuteTool::default().execute(&json!({"command": command}), &context);
         assert!(result.ok);
-        assert!(result.output.contains("gepind"));
+        assert!(result.output.contains("pinned"));
         assert!(rec.asked.lock().unwrap().is_empty());
     }
 
@@ -782,7 +784,7 @@ mod tests {
     fn the_timeout_reaches_the_run_and_is_capped() {
         assert_eq!(timeout_arg(&json!({"timeout_seconds": 5})), Some(5));
         assert_eq!(timeout_arg(&json!({"timeout_seconds": "7"})), Some(7));
-        assert_eq!(timeout_arg(&json!({"timeout_seconds": "niet-getald"})), None);
+        assert_eq!(timeout_arg(&json!({"timeout_seconds": "not-a-number"})), None);
         assert_eq!(timeout_arg(&json!({})), None);
         let capped = timeout_arg(&json!({"timeout_seconds": 10_000})).unwrap().clamp(1, MAX_TIMEOUT_SECONDS);
         assert_eq!(capped, MAX_TIMEOUT_SECONDS);
@@ -796,9 +798,9 @@ mod tests {
         let result = run(json!({"command": "sleep 30", "timeout_seconds": 1}), &ctx(dir.path(), &rec, false));
         assert!(result.timed_out);
         assert!(!result.ok);
-        assert_eq!(result.exit_code, None, "een gedoofd proces heeft geen exit code");
+        assert_eq!(result.exit_code, None, "a killed process has no exit code");
         assert!(result.output.starts_with("run_command timed out after 1s (no exit code)"), "{}", result.output);
-        assert!(started.elapsed() < std::time::Duration::from_secs(10), "de cap moet echt doden");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "the cap must really kill");
     }
 
     #[test]
@@ -806,7 +808,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let temp = ExecuteWorkspace::temp_dir().unwrap();
 
-        for command in ["echo netjes", "exit 4", "sleep 30"] {
+        for command in ["echo tidy", "exit 4", "sleep 30"] {
             let rec = recorder(true);
             let mut args = json!({"command": command});
             if command.starts_with("sleep") {
@@ -815,23 +817,23 @@ mod tests {
             let script = stage_script(&temp, command).unwrap();
             let outcome = run_staged(&script, dir.path(), &temp, 1, &|| false, &|_| {});
             fs::remove_file(&script).ok();
-            assert!(!script.exists(), "opruimen hoort bij de run, niet bij het succes: {command}");
+            assert!(!script.exists(), "cleanup belongs to the run, not to its success: {command}");
             drop(outcome);
             drop(rec);
         }
 
         let rec = recorder(false);
-        run(json!({"command": "echo Geen-Tmp-Run"}), &ctx(dir.path(), &rec, false));
-        let achtergebleven: Vec<_> = fs::read_dir(&temp)
+        run(json!({"command": "echo No-Tmp-Run"}), &ctx(dir.path(), &rec, false));
+        let leftovers: Vec<_> = fs::read_dir(&temp)
             .unwrap()
             .filter_map(|entry| entry.ok())
             .filter(|entry| {
                 entry.file_name().to_string_lossy().starts_with("baudet-run-")
                     && entry.path().extension().is_some_and(|ext| ext == "sh")
             })
-            .filter(|entry| fs::read_to_string(entry.path()).is_ok_and(|text| text.contains("Geen-Tmp-Run")))
+            .filter(|entry| fs::read_to_string(entry.path()).is_ok_and(|text| text.contains("No-Tmp-Run")))
             .collect();
-        assert!(achtergebleven.is_empty(), "geen script voor een geweigerde run");
+        assert!(leftovers.is_empty(), "no script left behind for a declined run");
     }
 
     #[test]
@@ -851,15 +853,15 @@ mod tests {
         assert_eq!(ExecuteTool::default().item_kind(), ItemKind::CommandExecution);
         assert!(
             ExecuteTool::default().can_run_parallel(&json!({"command": "ls"}), &context) != cfg!(target_os = "windows"),
-            "zonder isolatie op Windows vraagt ook een leescommando individuele goedkeuring"
+            "without isolation on Windows even a read command needs its own approval"
         );
         assert!(
-            !ExecuteTool::default().can_run_parallel(&json!({"command": "rm -r iets"}), &context),
-            "iets dat kan schrijven racet niet"
+            !ExecuteTool::default().can_run_parallel(&json!({"command": "rm -r something"}), &context),
+            "something that can write does not race"
         );
         assert!(
             !ExecuteTool::default().can_run_parallel(&json!({"command": "ls"}), &ctx(dir.path(), &rec, false)),
-            "met de gate uit is er wél een goedkeuring nodig, dus geen fan-out"
+            "with the gate off an approval is needed, so no fan-out"
         );
     }
 }

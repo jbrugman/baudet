@@ -191,7 +191,7 @@ fn a_deadline_ends_a_stream_that_goes_quiet() {
 }
 
 #[test]
-fn een_uitgelezen_terminator_is_measured_not_assumed() {
+fn a_drained_terminator_is_measured_not_assumed() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
     let addr = listener.local_addr().expect("a bound listener reports its address");
     let server = std::thread::spawn(move || {

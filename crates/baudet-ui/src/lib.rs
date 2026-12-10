@@ -16,11 +16,12 @@ mod settings;
 pub mod sidebar;
 mod svg_preview;
 
-pub use app::{chosen_backend, run, run_from, status_balk, with_chosen_backend, Startup, TranscriptApp};
+pub use app::{chosen_backend, run, run_from, startup_status, with_chosen_backend, Startup, TranscriptApp};
 
 pub use app::{root_ui_id, tab_size, Tab, TABSTRIP, TAB_GAP};
 pub use layout::{resolve_divider, worth_remembering, Dividers};
 pub use palette::DiffLine;
+pub use panels::{central_panel_id, panel_id, side_panel_id};
 pub use panels::{SidebarIntent, ASK_OK, CONFIRM_YES, PANEL_TOGGLES, SIDEBAR_ADD};
 pub use panels::{NO_FOLDER, NO_READ, ROW_MENU, ROW_MENU_LINK, TREE_REFRESH};
 pub use rows::Row;

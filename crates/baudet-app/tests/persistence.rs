@@ -69,8 +69,8 @@ fn run_turn(state: &Arc<AppState>, text: &str) {
     }
 }
 
-fn mentions_exact(state: &AppState, tekst: &str) -> usize {
-    state.rows().iter().filter(|row| baudet_app::reducer::streamed_text(row) == tekst).count()
+fn mentions_exact(state: &AppState, text: &str) -> usize {
+    state.rows().iter().filter(|row| baudet_app::reducer::streamed_text(row) == text).count()
 }
 
 #[test]
@@ -142,7 +142,7 @@ fn given_chat_messages_when_an_answer_streams_and_is_reloaded_then_both_timestam
 }
 
 #[test]
-fn een_beurt_overleeft_het_handvat() {
+fn a_restarted_state_replays_the_finished_turn() {
     let root = scratch("herstart");
     let (_, state) = persistent(&root, vec![answer("tu_1", "het eerste antwoord")]);
     run_turn(&state, "vraag een");
@@ -159,7 +159,7 @@ fn een_beurt_overleeft_het_handvat() {
 }
 
 #[test]
-fn een_herstart_leest_niet_het_hele_verleden() {
+fn a_restart_reads_the_tail_not_the_whole_past() {
     let root = scratch("paging");
     let turns = 25;
     let scripts: Vec<Vec<ThreadEvent>> =
@@ -207,22 +207,22 @@ fn een_herstart_leest_niet_het_hele_verleden() {
 }
 
 #[test]
-fn opslaan_schrijft_per_beurt_allen_de_staart() {
+fn saving_appends_only_the_new_turn() {
     let root = scratch("tail");
     let (_, state) = persistent(&root, vec![answer("tu_1", "antwoord een"), answer("tu_2", "antwoord twee")]);
     run_turn(&state, "vraag een");
-    let lines_een = count_lines(&root);
+    let lines_after_first = count_lines(&root);
     run_turn(&state, "vraag twee");
-    let lines_twee = count_lines(&root);
+    let lines_after_second = count_lines(&root);
 
-    assert_eq!(lines_een, 2, "één beurt laat precies vraag en antwoord achter: {lines_een}");
-    let growth = lines_twee - lines_een;
-    assert_eq!(growth, 2, "de tweede beurt hangt zijn eigen twee regels aan, niet het hele gesprek: {growth}");
-    assert_eq!(mentions_exact(&state, "vraag een"), 1, "het verleden wordt niet opnieuw geschreven");
+    assert_eq!(lines_after_first, 2, "one turn leaves exactly question and answer behind: {lines_after_first}");
+    let growth = lines_after_second - lines_after_first;
+    assert_eq!(growth, 2, "the second turn appends its own two lines, not the whole conversation: {growth}");
+    assert_eq!(mentions_exact(&state, "vraag een"), 1, "the past is not written a second time");
 }
 
 #[test]
-fn een_herstart_houdt_het_project_van_het_gesprek() {
+fn a_restart_keeps_the_projects_of_the_conversation() {
     let root = scratch("project");
     let state = AppState::new(Arc::new(ScriptedBackend::new(vec![])) as Arc<dyn Backend>, "systeem")
         .on_session(&root, "s-project", "model-van-hier", Some("p-tuis"))
@@ -238,43 +238,43 @@ fn een_herstart_houdt_het_project_van_het_gesprek() {
 }
 
 #[test]
-fn openen_ergens_raakt_de_huidige_staat_niet_aan() {
+fn opening_another_store_leaves_the_current_state_untouched() {
     let root = scratch("wissel");
     let (_, state) = persistent(&root, vec![answer("tu_1", "het eerste antwoord")]);
     run_turn(&state, "vraag een");
-    let hier = state.session_id();
+    let current = state.session_id();
 
     let (opened, session) = state
         .open_store(&root, "s-ander", "model-van-hier", Some("p-ander"))
-        .expect("een tweede gesprek op dezelfde map");
-    assert_eq!(state.session_id(), hier, "er is nog niets geruild");
-    assert_eq!(state.rows().len(), 2, "het scherm draagt nog steeds dit gesprek");
-    assert_eq!(session.project_id.as_deref(), Some("p-ander"), "het project komt mee uit de keuze");
+        .expect("a second conversation in the same folder");
+    assert_eq!(state.session_id(), current, "nothing has been swapped yet");
+    assert_eq!(state.rows().len(), 2, "the screen still carries this conversation");
+    assert_eq!(session.project_id.as_deref(), Some("p-ander"), "the project comes along with the choice");
 
     let project = state.switch_to(opened, session);
-    assert_eq!(project.as_deref(), Some("p-ander"), "de ruil geeft het project terug");
-    assert_eq!(state.session_id(), "s-ander", "dit handvat bedient nu dat gesprek");
-    assert!(state.rows().is_empty(), "een leeg gesprek tekent een leeg beeld");
-    assert!(state.persists(), "het handvat ging mee, anders schreef het volgende feit in het oude bestand");
+    assert_eq!(project.as_deref(), Some("p-ander"), "the swap returns the project");
+    assert_eq!(state.session_id(), "s-ander", "this handle now serves that conversation");
+    assert!(state.rows().is_empty(), "an empty conversation draws an empty screen");
+    assert!(state.persists(), "the handle came along, otherwise the next fact would write into the old file");
 }
 
 #[test]
-fn na_de_wissel_schrijft_de_beurt_in_het_nieuwe_spoor() {
+fn after_the_switch_the_turn_writes_to_the_new_track() {
     let root = scratch("spoor");
     let (_backend, state) = persistent(&root, vec![answer("tu_1", "hier"), answer("tu_2", "ginder")]);
     run_turn(&state, "vraag hier");
-    let hier = state.session_id();
+    let first_session = state.session_id();
 
     let (opened, session) = state.open_store(&root, "s-ginder", "model-van-hier", None).expect("open");
     state.switch_to(opened, session);
     run_turn(&state, "vraag ginder");
 
-    assert_eq!(count_lines_in(&root, "s-ginder"), 2, "de beurt hangt aan het gesprek dat openstaat");
-    assert_eq!(count_lines_in(&root, &hier), 2, "het vorige gesprek houdt zijn eigen twee regels");
+    assert_eq!(count_lines_in(&root, "s-ginder"), 2, "the turn hangs on the conversation that is open");
+    assert_eq!(count_lines_in(&root, &first_session), 2, "the previous conversation keeps its own two lines");
 }
 
 #[test]
-fn een_herstart_nummert_door_waar_het_gesprek_ophield() {
+fn a_restart_continues_where_the_conversation_stopped() {
     let root = scratch("dornummer");
     let (_, state) = persistent(&root, vec![answer("tu_1", "het eerste antwoord")]);
     run_turn(&state, "vraag een");
@@ -304,8 +304,8 @@ fn een_herstart_nummert_door_waar_het_gesprek_ophield() {
 
 fn count_lines_in(root: &std::path::Path, session_id: &str) -> usize {
     let mut total = 0usize;
-    for day in std::fs::read_dir(root).expect("de data-map") {
-        let dir = day.expect("een bucket").path().join(session_id);
+    for day in std::fs::read_dir(root).expect("the data folder") {
+        let dir = day.expect("a bucket").path().join(session_id);
         let Ok(items) = std::fs::read_to_string(dir.join("items.jsonl")) else { continue };
         total += items.lines().filter(|line| !line.trim().is_empty()).count();
     }
@@ -313,35 +313,35 @@ fn count_lines_in(root: &std::path::Path, session_id: &str) -> usize {
 }
 
 #[test]
-fn de_handvat_telling_is_de_schrijftelling() {
+fn the_handles_count_is_the_written_count() {
     let root = scratch("telling");
     let (_, state) =
         persistent(&root, vec![answer("tu_1", "het eerste antwoord"), answer("tu_2", "het tweede antwoord")]);
-    assert_eq!(state.disk_items(), Some(0), "een gesprek dat nog niets zei, staat met nul regels op schijf");
+    assert_eq!(state.disk_items(), Some(0), "a conversation that said nothing yet sits on disk with zero lines");
     run_turn(&state, "vraag een");
-    let na_een = count_lines(&root);
+    let lines_after_first = count_lines(&root);
     assert_eq!(
         state.disk_items(),
-        Some(na_een),
-        "na één beurt: handvat {:#?} tegen schijf {na_een}",
+        Some(lines_after_first),
+        "after one turn: handle {:#?} against disk {lines_after_first}",
         state.disk_items()
     );
-    assert!(na_een > 0, "er moet iets op schijf staan, anders meet deze test niets");
+    assert!(lines_after_first > 0, "there must be something on disk, or this test measures nothing");
     run_turn(&state, "vraag twee");
-    let na_twee = count_lines(&root);
+    let lines_after_second = count_lines(&root);
     assert_eq!(
         state.disk_items(),
-        Some(na_twee),
-        "na twee beurten: handvat {:?} tegen schijf {na_twee}",
+        Some(lines_after_second),
+        "after two turns: handle {:?} against disk {lines_after_second}",
         state.disk_items()
     );
-    assert!(na_twee > na_een, "de tweede beurt moet meer regels hebben achtergelaten");
+    assert!(lines_after_second > lines_after_first, "the second turn must have left more lines behind");
 
-    let (_, leads) = ledig_handvat();
-    assert_eq!(leads.disk_items(), None, "zonder handvat is er niets te tellen");
+    let (_, leads) = handle_without_persistence();
+    assert_eq!(leads.disk_items(), None, "without a handle there is nothing to count");
 }
 
-fn ledig_handvat() -> (Arc<ScriptedBackend>, Arc<AppState>) {
+fn handle_without_persistence() -> (Arc<ScriptedBackend>, Arc<AppState>) {
     let backend = Arc::new(ScriptedBackend::new(vec![]));
     let state = AppState::new(Arc::clone(&backend) as Arc<dyn Backend>, "systeem");
     (backend, Arc::new(state))
@@ -350,21 +350,21 @@ fn ledig_handvat() -> (Arc<ScriptedBackend>, Arc<AppState>) {
 fn count_lines(root: &std::path::Path) -> usize {
     const FILES: [&str; 1] = ["items.jsonl"];
     let mut total = 0usize;
-    let dag = match std::fs::read_dir(root) {
+    let days = match std::fs::read_dir(root) {
         Ok(iter) => iter,
         Err(_) => return 0,
     };
-    for bucket in dag.flatten() {
+    for bucket in days.flatten() {
         let bucket = bucket.path();
         if !bucket.is_dir() {
             continue;
         }
-        let sessies = match std::fs::read_dir(&bucket) {
+        let sessions = match std::fs::read_dir(&bucket) {
             Ok(iter) => iter,
             Err(_) => continue,
         };
-        for sessie in sessies.flatten() {
-            let dir = sessie.path();
+        for session in sessions.flatten() {
+            let dir = session.path();
             if !dir.is_dir() {
                 continue;
             }

@@ -576,10 +576,10 @@ mod tests {
             assert!(status.success(), "git {argv:?}");
         };
         run(&["init", "-q", "-b", "main"]);
-        fs::write(root.join("a.txt"), "een\n").unwrap();
+        fs::write(root.join("a.txt"), "one\n").unwrap();
         run(&["add", "--", "a.txt"]);
-        run(&["commit", "-q", "-m", "eerste"]);
-        fs::write(root.join("a.txt"), "twee\n").unwrap();
+        run(&["commit", "-q", "-m", "first"]);
+        fs::write(root.join("a.txt"), "two\n").unwrap();
         dir
     }
 
@@ -625,8 +625,8 @@ mod tests {
         let rec = recorder(true);
         let result = GitTool::default().execute(&json!({"command": "status"}), &ctx(dir.path(), true, false, &rec));
         assert!(!result.ok);
-        assert_ne!(result.exit_code, Some(0), "git klaagt over een map zonder repository");
-        assert!(result.output.starts_with("exit code: "), "de kop blijft een echte code: {}", result.output);
+        assert_ne!(result.exit_code, Some(0), "git complains about a folder without a repository");
+        assert!(result.output.starts_with("exit code: "), "the header stays a real code: {}", result.output);
     }
 
     #[test]
@@ -635,7 +635,7 @@ mod tests {
         let words = read["properties"]["command"]["enum"].as_array().unwrap();
         assert_eq!(words.len(), 9);
         assert!(!words.contains(&json!("commit")));
-        assert!(read["properties"].get("message").is_none(), "geen message-veld zonder writes");
+        assert!(read["properties"].get("message").is_none(), "no message field without writes");
 
         let with = GitTool::with_writes().parameters();
         let writable = with["properties"]["command"]["enum"].as_array().unwrap();
@@ -886,13 +886,13 @@ mod tests {
 
         let args = json!({"command": "add", "args": ["a.txt"]});
         let result = GitTool::with_writes().execute(&args, &context);
-        assert_eq!(result.output, "git: the user declined this git write", "onbekend teken vraagt");
+        assert_eq!(result.output, "git: the user declined this git write", "an unknown signature asks");
 
         let key = command_signature::pinned(&git_command::summary("add", &["a.txt".to_owned()], None));
         *shared.lock().unwrap() = vec![key];
         let result = GitTool::with_writes().execute(&args, &context);
         assert!(result.ok, "{}", result.output);
-        assert_eq!(rec.asked.lock().unwrap().len(), 1, "de tweede keer vraagt niet meer");
+        assert_eq!(rec.asked.lock().unwrap().len(), 1, "the second time does not ask again");
     }
 
     #[test]
@@ -906,7 +906,7 @@ mod tests {
         assert_eq!(no_message.output, "git: commit needs a message in the 'message' argument.");
         let amend = tool.execute(&json!({"command": "commit", "message": "x", "args": ["--amend"]}), &context);
         assert!(amend.output.contains("not allowed"), "{amend:?}");
-        assert!(rec.asked.lock().unwrap().is_empty(), "een geweigerde vorm opent geen kaart");
+        assert!(rec.asked.lock().unwrap().is_empty(), "a refused shape opens no card");
 
         let ok = tool.execute(&json!({"command": "add", "args": ["a.txt"]}), &context);
         assert!(ok.ok);
@@ -931,11 +931,11 @@ mod tests {
         assert!(GitTool::default().can_run_parallel(&json!({"command": "status"}), &read));
         assert!(
             !GitTool::default().can_run_parallel(&json!({"command": "add", "args": ["a.txt"]}), &read),
-            "een write-woord racet niet, ook al staat writes uit"
+            "a write verb does not race, even with writes off"
         );
         assert!(
             !GitTool::with_writes().can_run_parallel(&json!({"command": "commit", "message": "x"}), &read),
-            "een write-woord racet nooit"
+            "a write verb never races"
         );
         assert!(
             !GitTool::default().can_run_parallel(&json!({"command": "status"}), &ToolContext::default()),
@@ -948,7 +948,7 @@ mod tests {
     }
 
     #[test]
-    fn non_string_arguments_are_ignored_like_the_origineler() {
+    fn non_string_arguments_are_ignored_like_the_originator() {
         let dir = repo();
         let rec = recorder(true);
         let result = GitTool::default().execute(

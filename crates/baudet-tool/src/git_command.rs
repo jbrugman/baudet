@@ -196,7 +196,7 @@ mod tests {
         check_allowed(command, &args(extra), writes, message).is_none()
     }
 
-    fn waarom(command: &str, extra: &[&str], writes: GitWrites, message: Option<&str>) -> String {
+    fn refusal(command: &str, extra: &[&str], writes: GitWrites, message: Option<&str>) -> String {
         check_allowed(command, &args(extra), writes, message).unwrap_or_default()
     }
 
@@ -213,29 +213,29 @@ mod tests {
 
     #[test]
     fn an_unknown_verb_is_refused_with_the_offered_list() {
-        let tekst = waarom("reset", &[], GitWrites::Disabled, None);
-        assert!(tekst.starts_with("git: 'reset' is not an offered command."), "{tekst}");
-        assert!(tekst.contains("status, diff, diff_staged, log, show, branch, ls_files, rev_parse, blame"), "{tekst}");
-        assert!(!tekst.contains("commit"), "uitgeschakeld betekent niet adverteren: {tekst}");
-        assert!(waarom("reset", &[], GitWrites::Enabled, None).contains("commit"));
-        assert!(waarom("--help", &[], GitWrites::Enabled, None).contains("not an offered command"));
+        let text = refusal("reset", &[], GitWrites::Disabled, None);
+        assert!(text.starts_with("git: 'reset' is not an offered command."), "{text}");
+        assert!(text.contains("status, diff, diff_staged, log, show, branch, ls_files, rev_parse, blame"), "{text}");
+        assert!(!text.contains("commit"), "disabled does not mean advertised: {text}");
+        assert!(refusal("reset", &[], GitWrites::Enabled, None).contains("commit"));
+        assert!(refusal("--help", &[], GitWrites::Enabled, None).contains("not an offered command"));
     }
 
     #[test]
     fn a_blank_verb_asks_for_one() {
         for command in ["", "   "] {
-            assert_eq!(waarom(command, &[], GitWrites::Enabled, None), "git: a command is required");
+            assert_eq!(refusal(command, &[], GitWrites::Enabled, None), "git: a command is required");
         }
     }
 
     #[test]
     fn no_dash_option_reaches_a_read_only_verb() {
         for flag in ["-C", "/tmp/other", "--git-dir=/tmp/x", "--work-tree=/x", "-c", "core.pager=less"] {
-            let why = waarom("status", &["-c", flag], GitWrites::Disabled, None);
+            let why = refusal("status", &["-c", flag], GitWrites::Disabled, None);
             assert!(why.contains("global options cannot be passed"), "{flag}: {why}");
         }
         assert!(ok("status", &[], GitWrites::Disabled, None));
-        assert!(waarom("log", &["--oneline"], GitWrites::Disabled, None).contains("global options"));
+        assert!(refusal("log", &["--oneline"], GitWrites::Disabled, None).contains("global options"));
         assert!(ok("log", &["src/main.rs"], GitWrites::Disabled, None));
     }
 
@@ -249,17 +249,17 @@ mod tests {
     fn branch_lists_and_never_creates() {
         assert!(ok("branch", &[], GitWrites::Disabled, None));
         assert!(
-            waarom("branch", &["--all"], GitWrites::Disabled, None).contains("global options"),
-            "geen enkel dash-token buiten `--` komt door de read-only-route"
+            refusal("branch", &["--all"], GitWrites::Disabled, None).contains("global options"),
+            "no dash token except `--` gets through the read-only route"
         );
-        let why = waarom("branch", &["nieuw"], GitWrites::Disabled, None);
+        let why = refusal("branch", &["new"], GitWrites::Disabled, None);
         assert_eq!(why, "git: branch lists only here; it cannot create, rename or delete a branch.");
     }
 
     #[test]
     fn a_write_verb_is_refused_with_an_honest_reason_when_writes_are_off() {
         for verb in WRITE {
-            let why = waarom(verb, &[], GitWrites::Disabled, Some("bericht"));
+            let why = refusal(verb, &[], GitWrites::Disabled, Some("message"));
             assert!(why.contains("changes the repository"), "{verb}: {why}");
             assert!(why.contains("Read and Write permissions"), "{verb}: {why}");
             assert!(!why.contains("run_command"), "{verb}: {why}");
@@ -270,21 +270,21 @@ mod tests {
     fn add_stages_only_named_paths() {
         assert!(ok("add", &["src/a.rs"], GitWrites::Enabled, None));
         assert!(ok("add", &["src/a.rs", "README.md"], GitWrites::Enabled, None));
-        assert_eq!(waarom("add", &[], GitWrites::Enabled, None), "git: add needs at least one path to stage.");
-        assert!(waarom("add", &["-A"], GitWrites::Enabled, None).contains("not allowed for this command"));
+        assert_eq!(refusal("add", &[], GitWrites::Enabled, None), "git: add needs at least one path to stage.");
+        assert!(refusal("add", &["-A"], GitWrites::Enabled, None).contains("not allowed for this command"));
     }
 
     #[test]
     fn commit_carries_its_message_as_its_own_argument() {
-        assert!(ok("commit", &[], GitWrites::Enabled, Some("vast gezet")));
+        assert!(ok("commit", &[], GitWrites::Enabled, Some("fixed the parser")));
         for message in [None, Some(""), Some("   ")] {
             assert_eq!(
-                waarom("commit", &[], GitWrites::Enabled, message),
+                refusal("commit", &[], GitWrites::Enabled, message),
                 "git: commit needs a message in the 'message' argument."
             );
         }
-        assert!(waarom("commit", &["-a"], GitWrites::Enabled, Some("x")).contains("not allowed"));
-        assert!(waarom("commit", &["--amend"], GitWrites::Enabled, Some("x")).contains("not allowed"));
+        assert!(refusal("commit", &["-a"], GitWrites::Enabled, Some("x")).contains("not allowed"));
+        assert!(refusal("commit", &["--amend"], GitWrites::Enabled, Some("x")).contains("not allowed"));
     }
 
     #[test]
@@ -293,25 +293,28 @@ mod tests {
         assert!(ok("checkout", &["-b", "feature"], GitWrites::Enabled, None));
         assert!(ok("checkout", &["-B", "feature"], GitWrites::Enabled, None));
         assert_eq!(
-            waarom("checkout", &[], GitWrites::Enabled, None),
+            refusal("checkout", &[], GitWrites::Enabled, None),
             "git: checkout needs exactly one branch to switch to."
         );
         assert_eq!(
-            waarom("checkout", &["main", "feature"], GitWrites::Enabled, None),
+            refusal("checkout", &["main", "feature"], GitWrites::Enabled, None),
             "git: checkout needs exactly one branch to switch to."
         );
-        assert_eq!(waarom("checkout", &["-b"], GitWrites::Enabled, None), "git: -b needs exactly one new branch name.");
         assert_eq!(
-            waarom("checkout", &["-b", "a", "b"], GitWrites::Enabled, None),
+            refusal("checkout", &["-b"], GitWrites::Enabled, None),
             "git: -b needs exactly one new branch name."
         );
-        assert!(waarom("checkout", &["-f", "main"], GitWrites::Enabled, None).contains("not allowed"));
         assert_eq!(
-            waarom("checkout", &["-b", "-B"], GitWrites::Enabled, None),
+            refusal("checkout", &["-b", "a", "b"], GitWrites::Enabled, None),
+            "git: -b needs exactly one new branch name."
+        );
+        assert!(refusal("checkout", &["-f", "main"], GitWrites::Enabled, None).contains("not allowed"));
+        assert_eq!(
+            refusal("checkout", &["-b", "-B"], GitWrites::Enabled, None),
             "git: checkout takes at most one -b/-B flag."
         );
         assert_eq!(
-            waarom("checkout", &["--", "src/a.rs"], GitWrites::Enabled, None),
+            refusal("checkout", &["--", "src/a.rs"], GitWrites::Enabled, None),
             "git: checkout switches or creates a branch here; it cannot check out paths or discard changes."
         );
     }
@@ -321,17 +324,17 @@ mod tests {
         for sub in STASH_SUBS {
             assert!(ok("stash", &[sub], GitWrites::Enabled, None), "{sub}");
         }
-        assert!(ok("stash", &[], GitWrites::Enabled, None), "een kale stash is een push");
+        assert!(ok("stash", &[], GitWrites::Enabled, None), "a bare stash is a push");
         for verb in ["drop", "clear", "create"] {
-            let why = waarom("stash", &[verb], GitWrites::Enabled, None);
+            let why = refusal("stash", &[verb], GitWrites::Enabled, None);
             assert!(why.contains(&format!("stash '{verb}' is not allowed")), "{why}");
             assert!(why.contains("push, pop, apply, save, list"), "{why}");
         }
         assert_eq!(
-            waarom("stash", &["push", "bericht"], GitWrites::Enabled, None),
+            refusal("stash", &["push", "message"], GitWrites::Enabled, None),
             "git: stash takes a single subcommand."
         );
-        assert!(waarom("stash", &["-u"], GitWrites::Enabled, None).contains("not allowed"));
+        assert!(refusal("stash", &["-u"], GitWrites::Enabled, None).contains("not allowed"));
     }
 
     #[test]
@@ -351,9 +354,9 @@ mod tests {
             argv(root, "rev_parse", &list(&["HEAD"]), None),
             args(&["git", "-C", "/repo", "-c", "core.quotePath=false", "--no-pager", "rev-parse", "HEAD"])
         );
-        let commit = argv(root, "commit", &[], Some("vast gezet"));
+        let commit = argv(root, "commit", &[], Some("fixed the parser"));
         let pos = commit.iter().position(|t| t == "-m").unwrap();
-        assert_eq!(commit[pos + 1], "vast gezet");
+        assert_eq!(commit[pos + 1], "fixed the parser");
         assert!(base("reset", None).is_empty());
     }
 
@@ -361,7 +364,7 @@ mod tests {
     fn the_summary_reads_as_a_command_a_person_would_type() {
         assert_eq!(summary("status", &[], None), "git status --short --branch");
         assert_eq!(summary("add", &list(&["src/a.rs"]), None), "git add -- src/a.rs");
-        assert_eq!(summary("commit", &[], Some("vast gezet")), "git commit -m \"vast gezet\"");
+        assert_eq!(summary("commit", &[], Some("fixed the parser")), "git commit -m \"fixed the parser\"");
         assert!(!summary("commit", &[], Some("x")).contains("-C"));
         assert!(!summary("commit", &[], Some("x")).contains("no-pager"));
     }

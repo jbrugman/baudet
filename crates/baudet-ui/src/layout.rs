@@ -62,44 +62,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn een_gezien_stand_wint_van_het_bestand() {
+    fn a_seen_value_wins_over_the_file() {
         assert_eq!(resolve_divider(Some(311.0), 280, 240.0), 311.0);
     }
 
     #[test]
-    fn een_ontbrekende_gezichtspunt_valt_op_het_bestand_terug() {
+    fn a_missing_live_value_falls_back_to_the_file() {
         assert_eq!(resolve_divider(None, 280, 240.0), 280.0);
     }
 
     #[test]
-    fn een_nul_in_het_bestand_is_geen_breedte() {
+    fn a_zero_in_the_file_is_not_a_width() {
         assert_eq!(resolve_divider(None, 0, 280.0), 280.0);
-        assert_eq!(resolve_divider(None, -5, 280.0), 280.0, "een onleesbaar getal redt niets");
+        assert_eq!(resolve_divider(None, -5, 280.0), 280.0, "an unreadable number saves nothing");
     }
 
     #[test]
-    fn een_ingeklapte_balk_vervangt_het_onthield_niet() {
+    fn a_collapsed_panel_does_not_replace_what_was_remembered() {
         assert_eq!(worth_remembering(0.0, 1200.0, 280), 280);
-        assert_eq!(worth_remembering(1200.0, 1200.0, 280), 280, "aan de rand is ook ingeklapt");
+        assert_eq!(worth_remembering(1200.0, 1200.0, 280), 280, "at the edge is also collapsed");
         assert_eq!(worth_remembering(-1.0, 1200.0, 280), 280);
     }
 
     #[test]
-    fn een_gelegde_balk_is_wel_waard() {
+    fn a_placed_panel_is_worth_remembering() {
         assert_eq!(worth_remembering(455.5, 1200.0, 280), 455);
     }
 
     #[test]
-    fn de_band_hoogte_volgt_de_balk_en_niet_de_willekeur() {
+    fn the_band_height_follows_the_panel_and_not_the_arbitrary_number() {
         assert_eq!(band_height(700.0, 500.0), 200.0);
         assert_eq!(band_height(900.0, 900.0 - CHANGES_HEIGHT), CHANGES_HEIGHT);
-        assert_eq!(band_height(300.0, 480.0), 0.0, "een balk voorbij de vloer is geen diepte");
+        assert_eq!(band_height(300.0, 480.0), 0.0, "a panel past the floor is no depth");
     }
 
     #[test]
-    fn de_verticale_as_meten_tegen_zijn_hoogte() {
+    fn the_vertical_axis_measures_against_its_height() {
         assert_eq!(worth_remembering(480.0, 700.0, 200), 480);
-        assert_eq!(worth_remembering(700.0, 700.0, 200), 200, "op de vloer is het een inklapping");
+        assert_eq!(worth_remembering(700.0, 700.0, 200), 200, "on the floor it is a collapse");
         assert_eq!(worth_remembering(900.0, 700.0, 200), 200);
     }
 }

@@ -64,7 +64,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn leege_rechten_zijn_nul_en_nul_blijft_leeg() {
+    fn empty_permissions_are_zero_and_zero_stays_empty() {
         assert_eq!(Permissions::encode([]), 0);
         assert!(Permissions::decode(0).is_empty());
     }

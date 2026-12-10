@@ -70,32 +70,32 @@ mod tests {
     #[test]
     fn it_refuses_a_path_that_is_a_file_or_a_lie() {
         let dir = tempfile::tempdir().unwrap();
-        let bestand = dir.path().join("notes.txt");
-        fs::write(&bestand, "x\n").unwrap();
-        assert_eq!(ExecuteWorkspace::project_dir(&bestand), None, "een bestand is geen werkmap");
-        assert_eq!(ExecuteWorkspace::project_dir(&dir.path().join("er-niet")), None);
+        let file = dir.path().join("notes.txt");
+        fs::write(&file, "x\n").unwrap();
+        assert_eq!(ExecuteWorkspace::project_dir(&file), None, "a file is not a working folder");
+        assert_eq!(ExecuteWorkspace::project_dir(&dir.path().join("not-there")), None);
     }
 
     #[cfg(unix)]
     #[test]
     fn a_symlinked_project_resolves_to_the_real_folder() {
-        let echt = tempfile::tempdir().unwrap();
-        fs::write(echt.path().join("marker.txt"), "x\n").unwrap();
-        let de_lader = tempfile::tempdir().unwrap();
-        let link = de_lader.path().join("project");
-        symlink(echt.path(), &link).unwrap();
+        let real = tempfile::tempdir().unwrap();
+        fs::write(real.path().join("marker.txt"), "x\n").unwrap();
+        let holder = tempfile::tempdir().unwrap();
+        let link = holder.path().join("project");
+        symlink(real.path(), &link).unwrap();
 
-        let resolved = ExecuteWorkspace::project_dir(&link).expect("de link wijst naar een bestaande map");
-        assert_eq!(resolved, fs::canonicalize(echt.path()).unwrap());
-        assert_ne!(resolved, link, "het link-pad zélf is niet wat de tool mag noemen");
+        let resolved = ExecuteWorkspace::project_dir(&link).expect("the link points at an existing folder");
+        assert_eq!(resolved, fs::canonicalize(real.path()).unwrap());
+        assert_ne!(resolved, link, "the link path itself is not what the tool may name");
     }
 
     #[test]
     fn the_temp_folder_is_real_a_directory_and_writable() {
-        let temp = ExecuteWorkspace::temp_dir().expect("deze machine heeft een temp");
+        let temp = ExecuteWorkspace::temp_dir().expect("this machine has a temp");
         assert!(temp.is_dir());
         assert!(is_writable(&temp));
-        assert_eq!(fs::canonicalize(&temp).unwrap(), temp, "het antwoord is al het echte pad");
+        assert_eq!(fs::canonicalize(&temp).unwrap(), temp, "the answer is already the real path");
     }
 
     #[test]
@@ -105,8 +105,8 @@ mod tests {
         fs::write(&script, "#!/bin/bash\ntrue\n").unwrap();
         assert!(ExecuteWorkspace::within_allowed(&script, std::slice::from_ref(&temp)));
 
-        let buiten = tempfile::tempdir().unwrap();
-        assert!(!ExecuteWorkspace::within_allowed(buiten.path().join("x.sh").as_path(), std::slice::from_ref(&temp)));
+        let outside = tempfile::tempdir().unwrap();
+        assert!(!ExecuteWorkspace::within_allowed(outside.path().join("x.sh").as_path(), std::slice::from_ref(&temp)));
         fs::remove_file(&script).ok();
     }
 
@@ -114,27 +114,27 @@ mod tests {
     #[test]
     fn the_check_compares_the_real_path_so_a_link_out_of_the_temp_is_visible_as_such() {
         let temp = ExecuteWorkspace::temp_dir().unwrap();
-        let buiten = tempfile::tempdir().unwrap();
-        let buiten_script = buiten.path().join("werkelijk.sh");
-        fs::write(&buiten_script, "x\n").unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let outside_script = outside.path().join("actual.sh");
+        fs::write(&outside_script, "x\n").unwrap();
         let link = temp.join(format!("baudet-run-link-{}.sh", std::process::id()));
-        symlink(&buiten_script, &link).unwrap();
+        symlink(&outside_script, &link).unwrap();
 
         assert_eq!(
             ExecuteWorkspace::within_allowed(&link, std::slice::from_ref(&temp)),
             fs::canonicalize(&link).unwrap().starts_with(&temp),
-            "de check is puur een padvergelijking op het echte pad"
+            "the check is purely a path comparison on the real path"
         );
         fs::remove_file(&link).ok();
-        fs::remove_file(&buiten_script).ok();
+        fs::remove_file(&outside_script).ok();
     }
 
     #[test]
     fn a_script_that_does_not_exist_is_not_within_anything() {
         let temp = ExecuteWorkspace::temp_dir().unwrap();
         assert!(
-            !ExecuteWorkspace::within_allowed(&temp.join("er-ligt-niets.sh"), &[temp]),
-            "een pad dat niet bestaat, is nergens beland"
+            !ExecuteWorkspace::within_allowed(&temp.join("nothing-there.sh"), &[temp]),
+            "a path that does not exist has landed nowhere"
         );
     }
 }

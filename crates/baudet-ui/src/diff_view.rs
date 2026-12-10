@@ -171,7 +171,7 @@ impl DiffView {
             }
         }
         let can_write = self.can_write(project);
-        let editor_id = Id::new(("file-editor", &self.request.relative));
+        let editor_id = Id::unique(("file-editor", &self.request.relative));
         let dirty = self.dirty();
         let mut save_clicked = false;
         let mut discard_clicked = false;
@@ -180,7 +180,7 @@ impl DiffView {
         let mut open = true;
         let saved_size = saved_size.filter(|size| size.iter().all(|n| n.is_finite() && *n > 0.0));
         let window = Window::new(title)
-            .id(Id::new("diff-view"))
+            .id(Id::unique("diff-view"))
             .open(&mut open)
             .order(egui::Order::Foreground)
             .collapsible(false)
