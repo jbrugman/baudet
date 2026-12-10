@@ -1074,7 +1074,7 @@ impl TranscriptApp {
     }
 
     fn composer_height(&self, max: f32) -> f32 {
-        layout::resolve_divider(None, self.dividers.composer, 160.0).clamp(88.0_f32.min(max), max)
+        layout::resolve_divider(None, self.dividers.composer, 150.0).clamp(88.0_f32.min(max), max)
     }
 
     fn honesty_footer(&self, ui: &mut egui::Ui) {
@@ -1156,6 +1156,7 @@ impl TranscriptApp {
                         |ui| {
                             ui.set_width(left_width);
                             ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.y = 4.0;
                                 let send = ui
                                     .add_enabled(can_start || can_steer, egui::Button::new(Texts::get(send_label)))
                                     .clicked();
