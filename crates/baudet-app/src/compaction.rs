@@ -38,7 +38,6 @@ pub struct CompactionPlan {
     pub keep_recent: usize,
     pub max_chars: usize,
     pub max_tokens: u32,
-    pub retry_tokens: u32,
 }
 
 impl From<&ContextLimits> for CompactionPlan {
@@ -51,19 +50,10 @@ impl From<&ContextLimits> for CompactionPlan {
                 (SUMMARY_PROMPT.len() as u32).div_ceil(3) + baudet_store::history::PER_TURN_OVERHEAD as u32 * 2;
             (tokens / 2).min(tokens.saturating_sub(max_tokens).saturating_sub(prompt_tokens)).saturating_mul(3)
         });
-        let retry_tokens = window.map_or(max_tokens.saturating_mul(2), |tokens| {
-            let prompt_tokens =
-                (SUMMARY_PROMPT.len() as u32).div_ceil(3) + baudet_store::history::PER_TURN_OVERHEAD as u32 * 2;
-            max_tokens
-                .saturating_mul(2)
-                .min(tokens.saturating_sub(prompt_tokens).saturating_sub(source / 3))
-                .max(max_tokens)
-        });
         Self {
             keep_recent: limits.keep_recent_messages,
             max_chars: 48_000.min(budget).min(source) as usize,
             max_tokens,
-            retry_tokens,
         }
     }
 }
@@ -100,11 +90,11 @@ fn summary_cost(summary: Option<&str>) -> usize {
 
 enum FoldStop {
     Refused(String),
-    CutOff(String),
     NoRoom,
 }
 
-// "length" is the chat-completions word for a reply stopped by its own output cap.
+// "length" is the chat-completions word for a reply stopped by its own output cap, but servers
+// also use it for a reply that never produced text. Only a reply that carries text is a cut off.
 fn output_limit_hit(reason: &str) -> bool {
     matches!(
         reason.trim().to_ascii_lowercase().as_str(),
@@ -114,13 +104,10 @@ fn output_limit_hit(reason: &str) -> bool {
 
 fn accepted(turn: Turn) -> Result<String, FoldStop> {
     let text = turn.text.trim();
-    let cut_off = turn.incomplete_reason.as_deref().is_some_and(output_limit_hit)
+    let stopped_at_cap = turn.incomplete_reason.as_deref().is_some_and(output_limit_hit)
         || turn.final_event.as_deref().is_some_and(output_limit_hit);
-    if cut_off {
-        return match text {
-            "" => Err(FoldStop::CutOff("the reply stopped at its output limit".into())),
-            text => Ok(text.to_owned()),
-        };
+    if stopped_at_cap && !text.is_empty() {
+        return Ok(text.to_owned());
     }
     if let Some(reason) = &turn.incomplete_reason {
         return Err(FoldStop::Refused(reason.clone()));
@@ -132,25 +119,6 @@ fn accepted(turn: Turn) -> Result<String, FoldStop> {
         return Err(FoldStop::Refused("the model returned no summary text".into()));
     }
     Ok(text.to_owned())
-}
-
-// One retry with a larger cap: a summary cut off by its own output limit is a cap problem, not a
-// refusal. The retry cap comes from the plan, so input, framing and reply still fit the window.
-fn attempt(
-    summarize: &mut impl FnMut(&str, u32) -> Result<Turn, String>,
-    source: &str,
-    cap: u32,
-    retry: u32,
-) -> Result<Result<String, FoldStop>, String> {
-    let first = accepted(summarize(source, cap)?);
-    let Err(FoldStop::CutOff(reason)) = first else { return Ok(first) };
-    if retry <= cap {
-        return Ok(Err(FoldStop::CutOff(reason)));
-    }
-    match accepted(summarize(source, retry)?) {
-        Err(FoldStop::CutOff(_)) => Ok(Err(FoldStop::CutOff(reason))),
-        other => Ok(other),
-    }
 }
 
 pub struct Compactor;
@@ -182,12 +150,7 @@ impl Compactor {
                 })
                 .count();
             let result = if count > 0 {
-                attempt(
-                    &mut summarize,
-                    &source(summary.as_deref(), &remaining[..count]),
-                    plan.max_tokens,
-                    plan.retry_tokens,
-                )
+                summarize(&source(summary.as_deref(), &remaining[..count]), plan.max_tokens).map(accepted)
             } else {
                 Self::fold_large(plan, first, summary.as_deref(), &mut summarize)
             };
@@ -199,9 +162,6 @@ impl Compactor {
                     remaining = &remaining[count..];
                     continue;
                 }
-                Ok(Err(FoldStop::CutOff(reason))) if folded == 0 => {
-                    return Ok(CompactionOutcome::SummaryRefused(reason));
-                }
                 Ok(Err(FoldStop::Refused(reason))) if folded == 0 => {
                     return Ok(CompactionOutcome::SummaryRefused(reason));
                 }
@@ -209,7 +169,7 @@ impl Compactor {
                     return Ok(CompactionOutcome::OversizedTurn { max_chars: plan.max_chars });
                 }
                 Err(err) if folded == 0 => return Err(err),
-                Ok(Err(FoldStop::CutOff(reason))) | Ok(Err(FoldStop::Refused(reason))) | Err(reason) => reason,
+                Ok(Err(FoldStop::Refused(reason))) | Err(reason) => reason,
                 Ok(Err(FoldStop::NoRoom)) => "No room for the next message and its existing summary".into(),
             };
             return Ok(CompactionOutcome::PartiallyCompacted {
@@ -241,7 +201,7 @@ impl Compactor {
             }
             let end = text.char_indices().nth(room).map_or(text.len(), |(end, _)| end);
             let piece = Msg::new(&message.role, &text[..end]);
-            match attempt(summarize, &source(summary.as_deref(), &[piece]), plan.max_tokens, plan.retry_tokens)? {
+            match accepted(summarize(&source(summary.as_deref(), &[piece]), plan.max_tokens)?) {
                 Ok(next) => summary = Some(next),
                 Err(reason) => return Ok(Err(reason)),
             }
@@ -258,7 +218,7 @@ mod tests {
     #[test]
     fn given_a_successful_batch_when_a_later_slice_is_refused_then_only_the_first_batch_is_compacted() {
         let messages = [Msg::user("short"), Msg::user("é".repeat(140)), Msg::user("recent")];
-        let plan = CompactionPlan { keep_recent: 1, max_chars: 60, max_tokens: 512, retry_tokens: 1_024 };
+        let plan = CompactionPlan { keep_recent: 1, max_chars: 60, max_tokens: 512 };
         let mut calls = 0;
         let result = Compactor::fold(&plan, &messages, None, |source, _| {
             assert!(chars(source) <= 60);
@@ -284,23 +244,34 @@ mod tests {
     }
 
     #[test]
-    fn a_summary_cut_off_by_its_output_limit_is_retried_with_a_larger_cap_before_it_is_refused() {
-        let plan = CompactionPlan { keep_recent: 1, max_chars: 100, max_tokens: 512, retry_tokens: 1_024 };
+    fn a_summary_that_stopped_at_its_output_limit_keeps_the_text_it_did_produce() {
+        let plan = CompactionPlan { keep_recent: 1, max_chars: 100, max_tokens: 512 };
         let messages = [Msg::user("old"), Msg::user("recent")];
-        let mut caps = Vec::new();
-        let result = Compactor::fold(&plan, &messages, None, |_, cap| {
-            caps.push(cap);
-            let mut turn = Turn::text(if caps.len() == 1 { "" } else { "the facts worth keeping" });
+        for reason in ["length", "max_output_tokens"] {
+            let mut turn = Turn::text("the facts worth keeping");
+            turn.incomplete_reason = Some(reason.into());
+            assert_eq!(
+                Compactor::fold(&plan, &messages, None, |_, _| Ok(turn.clone())).unwrap(),
+                CompactionOutcome::Compacted { summary: "the facts worth keeping".into(), folded: 1 },
+                "{reason} carries text, so the summary is usable"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reply_that_stopped_at_its_output_limit_without_text_is_refused_once() {
+        let plan = CompactionPlan { keep_recent: 1, max_chars: 100, max_tokens: 512 };
+        let messages = [Msg::user("old"), Msg::user("recent")];
+        let mut calls = 0;
+        let result = Compactor::fold(&plan, &messages, None, |_, _| {
+            calls += 1;
+            let mut turn = Turn::text("");
             turn.incomplete_reason = Some("length".into());
             Ok(turn)
         })
         .unwrap();
-        assert_eq!(
-            result,
-            CompactionOutcome::Compacted { summary: "the facts worth keeping".into(), folded: 1 },
-            "a reply cut off by the output limit keeps its text"
-        );
-        assert_eq!(caps, vec![512, 1_024], "the retry asks for twice the cap");
+        assert!(matches!(result, CompactionOutcome::SummaryRefused(_)), "{result:?}");
+        assert_eq!(calls, 1, "an empty reply is refused without a second request");
     }
 
     #[test]
@@ -322,7 +293,7 @@ mod tests {
 
     #[test]
     fn only_completed_nonempty_summaries_are_accepted() {
-        let plan = CompactionPlan { keep_recent: 1, max_chars: 100, max_tokens: 512, retry_tokens: 1_024 };
+        let plan = CompactionPlan { keep_recent: 1, max_chars: 100, max_tokens: 512 };
         let messages = [Msg::user("old"), Msg::user("recent")];
         for response in [Turn::text(" "), Turn { final_event: None, ..Turn::text("looks complete") }] {
             assert!(matches!(

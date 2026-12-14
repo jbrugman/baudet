@@ -394,7 +394,7 @@ fn compaction_commits_summary_with_retained_context_and_keeps_the_display_trail(
     let state = AppState::new(backend.clone(), "system").on_session(&root, &id, "model", None).unwrap();
     state.set_request_choices(Some("chosen-model".into()), None, None);
     let before = state.rows();
-    let plan = CompactionPlan { keep_recent: 2, max_chars: 4000, max_tokens: 1024, retry_tokens: 2048 };
+    let plan = CompactionPlan { keep_recent: 2, max_chars: 4000, max_tokens: 1024 };
     assert_eq!(
         state.compact(&plan).unwrap(),
         CompactionOutcome::Compacted { summary: "retained facts".into(), folded: 2 }
@@ -446,7 +446,7 @@ fn given_two_batches_when_the_second_summary_is_refused_then_only_the_first_is_r
     let (_, state) = persistent(&root, vec![answer("tu_1", "second batch"), first, refused]);
     let question = "q".repeat(40);
     run_turn(&state, &question);
-    let plan = CompactionPlan { keep_recent: 0, max_chars: 60, max_tokens: 512, retry_tokens: 1024 };
+    let plan = CompactionPlan { keep_recent: 0, max_chars: 60, max_tokens: 512 };
 
     assert_eq!(
         state.compact(&plan).unwrap(),
@@ -479,7 +479,7 @@ fn manual_compact_preserves_history_when_a_summary_is_unusable() {
         let (_, state) = persistent(&root, vec![answer("tu_1", "old answer"), summary]);
         run_turn(&state, "old question");
         let before = state.build_session().unwrap();
-        let plan = CompactionPlan { keep_recent: 1, max_chars: 4000, max_tokens: 1024, retry_tokens: 2048 };
+        let plan = CompactionPlan { keep_recent: 1, max_chars: 4000, max_tokens: 1024 };
         assert_eq!(state.compact(&plan).unwrap(), CompactionOutcome::SummaryRefused(expected.into()));
         let retained = state.build_session().unwrap();
         assert_eq!(retained.messages, before.messages);
