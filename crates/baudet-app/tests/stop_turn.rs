@@ -10,12 +10,16 @@ use baudet_projects::{Catalog, FolderPermission, Permissions};
 use baudet_settings::config::ToolMode;
 use baudet_settings::Settings;
 use baudet_tool::mcp::McpServers;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+// Tests run in parallel inside one process, so the name alone would let one test remove the
+// directory another is still using.
 fn scratch(name: &str) -> std::path::PathBuf {
-    let root = std::env::temp_dir().join(format!("baudet-{}-{}", name, std::process::id()));
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let unique = CALLS.fetch_add(1, Ordering::SeqCst);
+    let root = std::env::temp_dir().join(format!("baudet-{}-{}-{unique}", name, std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     root

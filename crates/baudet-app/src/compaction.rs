@@ -44,7 +44,7 @@ impl From<&ContextLimits> for CompactionPlan {
     fn from(limits: &ContextLimits) -> Self {
         let window = limits.context_window();
         let budget = limits.typed_budget().map_or(48_000, |tokens| tokens.saturating_mul(3));
-        let max_tokens = window.map_or(2_048, |tokens| (tokens / 4).clamp(1_536, 2_048).min((tokens / 2).max(1)));
+        let max_tokens = window.map_or(4_096, |tokens| (tokens / 8).clamp(2_048, 8_192).min((tokens / 2).max(1)));
         let source = window.map_or(48_000, |tokens| {
             let prompt_tokens =
                 (SUMMARY_PROMPT.len() as u32).div_ceil(3) + baudet_store::history::PER_TURN_OVERHEAD as u32 * 2;
@@ -93,17 +93,32 @@ enum FoldStop {
     NoRoom,
 }
 
+// "length" is the chat-completions word for a reply stopped by its own output cap, but servers
+// also use it for a reply that never produced text. Only a reply that carries text is a cut off.
+fn output_limit_hit(reason: &str) -> bool {
+    matches!(
+        reason.trim().to_ascii_lowercase().as_str(),
+        "max_output_tokens" | "max_tokens" | "output_limit" | "length"
+    )
+}
+
 fn accepted(turn: Turn) -> Result<String, FoldStop> {
+    let text = turn.text.trim();
+    let stopped_at_cap = turn.incomplete_reason.as_deref().is_some_and(output_limit_hit)
+        || turn.final_event.as_deref().is_some_and(output_limit_hit);
+    if stopped_at_cap && !text.is_empty() {
+        return Ok(text.to_owned());
+    }
     if let Some(reason) = &turn.incomplete_reason {
         return Err(FoldStop::Refused(reason.clone()));
     }
     if !turn.completed() {
         return Err(FoldStop::Refused("missing successful completion event".into()));
     }
-    if turn.text.trim().is_empty() {
+    if text.is_empty() {
         return Err(FoldStop::Refused("the model returned no summary text".into()));
     }
-    Ok(turn.text.trim().to_owned())
+    Ok(text.to_owned())
 }
 
 pub struct Compactor;
@@ -210,7 +225,7 @@ mod tests {
             calls += 1;
             if calls == 3 {
                 let mut refusal = Turn::text("partial");
-                refusal.incomplete_reason = Some("length".into());
+                refusal.incomplete_reason = Some("model overloaded".into());
                 Ok(refusal)
             } else {
                 Ok(Turn::text(format!("summary {calls}")))
@@ -223,9 +238,40 @@ mod tests {
                 summary: "summary 1".into(),
                 folded: 1,
                 remaining: 1,
-                reason: "length".into(),
+                reason: "model overloaded".into(),
             }
         );
+    }
+
+    #[test]
+    fn a_summary_that_stopped_at_its_output_limit_keeps_the_text_it_did_produce() {
+        let plan = CompactionPlan { keep_recent: 1, max_chars: 100, max_tokens: 512 };
+        let messages = [Msg::user("old"), Msg::user("recent")];
+        for reason in ["length", "max_output_tokens"] {
+            let mut turn = Turn::text("the facts worth keeping");
+            turn.incomplete_reason = Some(reason.into());
+            assert_eq!(
+                Compactor::fold(&plan, &messages, None, |_, _| Ok(turn.clone())).unwrap(),
+                CompactionOutcome::Compacted { summary: "the facts worth keeping".into(), folded: 1 },
+                "{reason} carries text, so the summary is usable"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reply_that_stopped_at_its_output_limit_without_text_is_refused_once() {
+        let plan = CompactionPlan { keep_recent: 1, max_chars: 100, max_tokens: 512 };
+        let messages = [Msg::user("old"), Msg::user("recent")];
+        let mut calls = 0;
+        let result = Compactor::fold(&plan, &messages, None, |_, _| {
+            calls += 1;
+            let mut turn = Turn::text("");
+            turn.incomplete_reason = Some("length".into());
+            Ok(turn)
+        })
+        .unwrap();
+        assert!(matches!(result, CompactionOutcome::SummaryRefused(_)), "{result:?}");
+        assert_eq!(calls, 1, "an empty reply is refused without a second request");
     }
 
     #[test]
