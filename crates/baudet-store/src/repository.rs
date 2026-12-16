@@ -7,7 +7,7 @@ use std::path::Path;
 
 pub mod page {
     pub const INITIAL: usize = 10;
-    pub const SCROLL: usize = 20;
+    pub const SCROLL: usize = 10;
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -315,7 +315,7 @@ mod tests {
             }
             assert!(pulls < 10, "bladeren moet bij de start ophouden");
         }
-        assert_eq!(pulls, 2, "vijfentwintig rijen in bladen van twintig zijn twee bladen");
+        assert_eq!(pulls, 3, "vijfentwintig rijen in bladen van tien zijn drie bladen");
         seen.sort();
         seen.dedup();
         assert_eq!(seen.len(), 25, "geen rij gemist en geen rij dubbel");

@@ -83,6 +83,18 @@ fn trailing_tool_call(text: &str) -> Option<ToolCall> {
     call_from(&value)
 }
 
+fn xml_tool_calls(text: &str) -> Vec<ToolCall> {
+    let mut remaining = text;
+    let mut calls = Vec::new();
+    while let Some(open) = remaining.find("<tool_call>") {
+        let body = &remaining[open + "<tool_call>".len()..];
+        let Some(close) = body.find("</tool_call>") else { break };
+        calls.extend(calls_from_body(&body[..close]));
+        remaining = &body[close + "</tool_call>".len()..];
+    }
+    calls
+}
+
 #[derive(Debug, Clone)]
 pub struct ExtraTool {
     pub name: String,
@@ -190,6 +202,7 @@ impl CallExtractor for PromptedCallExtractor {
             })
             .collect();
 
+        calls.extend(xml_tool_calls(&turn.text));
         calls.extend(tagged_blocks(&turn.text, FENCE_TAG).iter().flat_map(|body| calls_from_body(body)));
         if calls.is_empty() {
             calls.extend(trailing_tool_call(&turn.text).filter(|call| registry.get(&call.tool).is_some()));
@@ -237,6 +250,16 @@ mod tests {
         let calls = extract(&turn);
         assert_eq!(calls.len(), 1);
         assert_eq!(call_of(&calls, 0), ("read_file", &json!({"file": "a.txt"}), None));
+    }
+
+    #[test]
+    fn given_a_registered_tool_in_model_tool_call_markup_when_parsing_the_reply_then_the_action_is_returned() {
+        let turn = prose(
+            "<think>private reasoning</think><tool_call>{\"name\":\"git\",\"arguments\":{\"command\":\"status\"}}</tool_call>",
+        );
+        let calls = extract(&turn);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(call_of(&calls, 0), ("git", &json!({"command":"status"}), None));
     }
 
     #[test]

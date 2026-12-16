@@ -450,7 +450,8 @@ fn read_lines_backwards(
         Err(error) => return Err(error),
     };
     let index = tail_index(path)?;
-    let bound = before_seq.unwrap_or_else(|| index.rows()).min(index.rows());
+    // The cursor names a row already handed out, so start below it.
+    let bound = before_seq.map(|before| before.min(index.rows())).unwrap_or_else(|| index.rows());
     let mut out: Vec<(u64, String)> = Vec::new();
     let mut row = bound;
     while row > 0 {
@@ -677,6 +678,54 @@ mod tests {
         }
         let items = Rollout::open(&root.0, id).unwrap().items().unwrap();
         assert_eq!(items.len(), 4, "the trail keeps what was rendered, including what was not said");
+    }
+
+    #[test]
+    fn given_a_cursor_at_an_already_read_row_when_paging_backwards_then_that_row_is_not_read_again() {
+        let root = Root::new("paging-cursor");
+        let id = "s-2026-11-19T09-00-10Z-page00001";
+        {
+            let mut rollout = Rollout::create(&root.0, &SessionMeta::new(id)).unwrap();
+            for turn in 0..9 {
+                rollout.append_item(&user(&format!("vraag {turn}"))).unwrap();
+                rollout.append_item(&agent(&format!("tu_{turn}"), &format!("antwoord {turn}"))).unwrap();
+            }
+        }
+        let rollout = Rollout::open(&root.0, id).unwrap();
+        let mut seen: Vec<u64> = Vec::new();
+        let mut cursor: Option<u64> = None;
+        let mut pages = 0;
+        loop {
+            // Repository::items_window asks for one row beyond the page it keeps.
+            let rows = rollout.item_rows(Some(crate::repository::page::SCROLL + 1), cursor).unwrap();
+            if rows.is_empty() {
+                break;
+            }
+            pages += 1;
+            let page: Vec<u64> = rows.iter().map(|(seq, _)| *seq).collect();
+            if let Some(before) = cursor {
+                assert!(
+                    page.iter().all(|seq| *seq < before),
+                    "page {pages:?} repeats the cursor row {before}: {page:?}"
+                );
+            }
+            let shown: Vec<u64> = page.iter().take(crate::repository::page::SCROLL).copied().collect();
+            assert!(
+                shown.iter().all(|seq| *seq >= *shown.iter().min().unwrap()),
+                "page {pages:?} is not newest-first: {shown:?}"
+            );
+            let next = *shown.iter().min().unwrap();
+            seen.extend(shown);
+            cursor = Some(next);
+            assert!(pages < 20, "paging must terminate");
+        }
+        assert_eq!(
+            pages,
+            18 / crate::repository::page::SCROLL + 1,
+            "the row beyond a full page is the proof that more exists"
+        );
+        seen.sort_unstable();
+        assert_eq!(seen, (0..18).collect::<Vec<_>>(), "no row twice, no row missed");
     }
 
     #[test]

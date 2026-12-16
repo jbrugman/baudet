@@ -433,6 +433,31 @@ fn one_answer_row_and_one_reasoning_row_open_whatever_the_server_splits() {
 }
 
 #[test]
+fn given_inline_think_tags_split_across_chunks_when_the_response_streams_then_thoughts_use_the_reasoning_row() {
+    let mut state = StreamState::new("th_1");
+    let mut turn = TurnAccumulator::new();
+    let mut events = Vec::new();
+    for payload in [
+        r#"{"type":"response.output_text.delta","delta":"Answer <thi"}"#,
+        r#"{"type":"response.output_text.delta","delta":"nk>private thought</think> final"}"#,
+        r#"{"type":"response.completed","response":{"id":"resp_1"}}"#,
+    ] {
+        if let Some(delta) = turn.feed(None, payload) {
+            events.extend(events_for_payload(&mut state, "tu_1", &delta));
+        }
+    }
+    let result = turn.finish();
+    assert_eq!(result.text, "Answer  final");
+    assert_eq!(result.reasoning, "private thought");
+    assert!(events.iter().any(|event| matches!(event,
+        ThreadEvent::ItemDelta { kind: ItemKind::Reasoning, delta, .. } if delta == "private thought"
+    )));
+    assert!(!events.iter().any(|event| matches!(event,
+        ThreadEvent::ItemDelta { kind: ItemKind::AgentMessage, delta, .. } if delta.contains("private thought")
+    )));
+}
+
+#[test]
 fn closing_rows_names_the_status_the_turn_ended_with() {
     let mut state = StreamState::new("th_1");
     events_for_payload(&mut state, "tu_1", &Delta { text: Some("x".into()), reasoning: Some("y".into()) });

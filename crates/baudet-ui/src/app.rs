@@ -68,6 +68,16 @@ struct Snapshot {
     compaction: Option<String>,
 }
 
+#[derive(Clone, Copy)]
+struct ScrollRestore {
+    offset: f32,
+    content_height: f32,
+    viewport_height: f32,
+    old_row_count: usize,
+    rows_loaded: bool,
+    target_offset: Option<f32>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Chat,
@@ -125,6 +135,8 @@ pub struct TranscriptApp {
     data_root: Option<std::path::PathBuf>,
     loading: bool,
     more_older: bool,
+    scroll_restore: Option<ScrollRestore>,
+    older_scroll_latched: bool,
     show_sidebar: bool,
     show_filetree: bool,
     dividers: Dividers,
@@ -221,6 +233,8 @@ impl TranscriptApp {
             data_root: root,
             loading: false,
             more_older: false,
+            scroll_restore: None,
+            older_scroll_latched: false,
             show_sidebar: true,
             show_filetree: true,
             dividers,
@@ -528,7 +542,15 @@ impl TranscriptApp {
             self.more_older = report.has_more_older;
             self.busy = report.busy;
             if !report.rows.is_empty() || report.reason.is_none() {
+                if let Some(restore) = &mut self.scroll_restore {
+                    restore.rows_loaded = report.rows.len() > restore.old_row_count;
+                    if !restore.rows_loaded && !report.loading {
+                        self.scroll_restore = None;
+                    }
+                }
                 self.rows = report.rows;
+            } else if !report.loading && self.scroll_restore.is_some_and(|restore| !restore.rows_loaded) {
+                self.scroll_restore = None;
             }
             self.status = match (&report.reason, &self.fell_back, report.busy, report.loading) {
                 (Some(reason), _, _, _) if reason == baudet_tool::tool_loop::MISSING_COMPLETION => {
@@ -656,12 +678,39 @@ impl TranscriptApp {
                             let _ = self.settings_tx.send(command);
                         }
                     }
-                    ScrollArea::new([!self.settings.transcript_wrap(), true])
+                    // The scroll area consumes its wheel delta. Capture it first so a
+                    // gesture that reaches the top can still request the older page.
+                    let scrolled_up = ui.input(|input| input.smooth_scroll_delta.y) > 0.0;
+                    let restoring_scroll = self.scroll_restore.is_some();
+                    let restore_offset = self.scroll_restore.and_then(|restore| restore.target_offset);
+                    let mut scroll = ScrollArea::new([!self.settings.transcript_wrap(), true])
                         .id_salt("center-scroll")
                         .auto_shrink([false, false])
-                        .stick_to_bottom(true)
-                        .show(ui, |ui| self.transcript(ui));
-                    self.ask_for_older(ui);
+                        .stick_to_bottom(true);
+                    if let Some(offset) = restore_offset {
+                        scroll = scroll.vertical_scroll_offset(offset);
+                    }
+                    let transcript = scroll.show(ui, |ui| self.transcript(ui));
+                    if restore_offset.is_some() {
+                        self.scroll_restore = None;
+                    } else if let Some(restore) = self.scroll_restore.filter(|restore| restore.rows_loaded) {
+                        let added_height = (transcript.content_size.y - restore.content_height).max(0.0);
+                        let page_bottom = (added_height - restore.viewport_height).max(0.0);
+                        self.scroll_restore = Some(ScrollRestore {
+                            target_offset: Some(restore.offset + page_bottom),
+                            rows_loaded: false,
+                            ..restore
+                        });
+                        ui.ctx().request_repaint();
+                    }
+                    self.ask_for_older(
+                        transcript.state.clamped_offset().y <= 1.0,
+                        scrolled_up,
+                        transcript.state.clamped_offset().y,
+                        transcript.content_size.y,
+                        transcript.inner_rect.height(),
+                        restoring_scroll,
+                    );
                 }
                 Tab::Settings => settings::body(ui, &mut self.settings, &self.settings_tx),
             }
@@ -1030,18 +1079,37 @@ impl TranscriptApp {
         }
     }
 
-    fn ask_for_older(&mut self, ui: &mut egui::Ui) {
-        if self.busy || self.loading {
+    fn ask_for_older(
+        &mut self,
+        at_top: bool,
+        scrolled_up: bool,
+        offset: f32,
+        content_height: f32,
+        viewport_height: f32,
+        restoring_scroll: bool,
+    ) {
+        if !at_top || (!scrolled_up && !restoring_scroll) {
+            self.older_scroll_latched = false;
+        }
+        if self.busy || self.loading || restoring_scroll {
             return;
         }
-        let scrolled_up = ui.input(|input| input.smooth_scroll_delta.y) > 0.0;
-        if !scrolled_up {
+        if !at_top || !scrolled_up || self.older_scroll_latched || self.scroll_restore.is_some() {
             return;
         }
         if !self.has_more_older() {
             return;
         }
         self.loading = true;
+        self.older_scroll_latched = true;
+        self.scroll_restore = Some(ScrollRestore {
+            offset,
+            content_height,
+            viewport_height,
+            old_row_count: self.rows.len(),
+            rows_loaded: false,
+            target_offset: None,
+        });
         let _ = self.intents.send(Intent::LoadOlder);
     }
 
@@ -3016,7 +3084,16 @@ fn worker_loop(
                 let (has_more_older, cursor, _) = state.paging();
                 if has_more_older {
                     if let Some(before) = cursor {
-                        state.load_older(before).ok();
+                        if let Err(error) = state.load_older(before) {
+                            publish(
+                                &state,
+                                false,
+                                &catalog,
+                                Some(format!("Could not load older messages: {error}")),
+                                None,
+                            );
+                            continue;
+                        }
                     }
                 }
             }

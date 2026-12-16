@@ -163,6 +163,8 @@ pub struct TurnAccumulator {
     response_arguments: std::collections::HashMap<String, ResponseArguments>,
     chat_calls: std::collections::BTreeMap<u64, FunctionCall>,
     chat_finish_seen: bool,
+    inline_reasoning: bool,
+    inline_pending: String,
     events: Vec<(String, u32)>,
     samples: Vec<(String, String)>,
     response_id: Option<String>,
@@ -202,6 +204,12 @@ impl TurnAccumulator {
             .unwrap_or_else(|| NO_TYPE.to_string());
         self.record(&name, data);
         let delta = self.extract(&name, &object, &payload);
+        let terminal = self.chat_finish_seen
+            || matches!(name.as_str(), "response.completed" | "response.incomplete" | "response.failed");
+        let delta = delta
+            .map(|delta| self.split_inline_reasoning(delta, terminal))
+            .or_else(|| terminal.then(|| self.split_inline_reasoning(Delta { text: None, reasoning: None }, true)));
+        let delta = delta.filter(|delta| delta.text.is_some() || delta.reasoning.is_some());
         if let Some(delta) = &delta {
             if let Some(text) = &delta.text {
                 self.text.push_str(text);
@@ -231,7 +239,15 @@ impl TurnAccumulator {
         Err(reason)
     }
 
-    pub fn finish(self) -> Turn {
+    pub fn finish(mut self) -> Turn {
+        if !self.inline_pending.is_empty() {
+            if self.inline_reasoning {
+                self.reasoning.push_str(&self.inline_pending);
+            } else {
+                self.text.push_str(&self.inline_pending);
+            }
+            self.inline_pending.clear();
+        }
         let event_count = self.event_count;
         Turn {
             text: self.text,
@@ -344,6 +360,51 @@ impl TurnAccumulator {
             return (text.is_some() || reasoning.is_some()).then_some(Delta { text, reasoning });
         }
         None
+    }
+
+    // Some compatible model servers put <think> blocks inside ordinary text deltas.
+    // Split those blocks before they reach the transcript event stream.
+    fn split_inline_reasoning(&mut self, delta: Delta, terminal: bool) -> Delta {
+        let mut text = String::new();
+        let mut reasoning = delta.reasoning.unwrap_or_default();
+        if let Some(chunk) = delta.text {
+            self.inline_pending.push_str(&chunk);
+        }
+        loop {
+            let marker = if self.inline_reasoning { "</think>" } else { "<think>" };
+            if let Some(at) = self.inline_pending.find(marker) {
+                let part = self.inline_pending[..at].to_owned();
+                if self.inline_reasoning {
+                    reasoning.push_str(&part);
+                } else {
+                    text.push_str(&part);
+                }
+                self.inline_pending.drain(..at + marker.len());
+                self.inline_reasoning = !self.inline_reasoning;
+                continue;
+            }
+            if terminal {
+                if self.inline_reasoning {
+                    reasoning.push_str(&self.inline_pending);
+                } else {
+                    text.push_str(&self.inline_pending);
+                }
+                self.inline_pending.clear();
+                break;
+            }
+            let keep =
+                (1..marker.len()).rev().find(|length| self.inline_pending.ends_with(&marker[..*length])).unwrap_or(0);
+            let emit_len = self.inline_pending.len() - keep;
+            let rest = self.inline_pending.split_off(emit_len);
+            if self.inline_reasoning {
+                reasoning.push_str(&self.inline_pending);
+            } else {
+                text.push_str(&self.inline_pending);
+            }
+            self.inline_pending = rest;
+            break;
+        }
+        Delta { text: (!text.is_empty()).then_some(text), reasoning: (!reasoning.is_empty()).then_some(reasoning) }
     }
 
     fn absorb(&mut self, name: &str, object: &Map<String, Value>) {
