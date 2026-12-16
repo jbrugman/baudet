@@ -704,16 +704,26 @@ mod tests {
             pages += 1;
             let page: Vec<u64> = rows.iter().map(|(seq, _)| *seq).collect();
             if let Some(before) = cursor {
-                assert!(page.iter().all(|seq| *seq < before), "page {pages:?} repeats the cursor row {before}: {page:?}");
+                assert!(
+                    page.iter().all(|seq| *seq < before),
+                    "page {pages:?} repeats the cursor row {before}: {page:?}"
+                );
             }
             let shown: Vec<u64> = page.iter().take(crate::repository::page::SCROLL).copied().collect();
-            assert!(shown.iter().all(|seq| *seq >= *shown.iter().min().unwrap()), "page {pages:?} is not newest-first: {shown:?}");
+            assert!(
+                shown.iter().all(|seq| *seq >= *shown.iter().min().unwrap()),
+                "page {pages:?} is not newest-first: {shown:?}"
+            );
             let next = *shown.iter().min().unwrap();
             seen.extend(shown);
             cursor = Some(next);
             assert!(pages < 20, "paging must terminate");
         }
-        assert_eq!(pages, 18 / crate::repository::page::SCROLL + 1, "the row beyond a full page is the proof that more exists");
+        assert_eq!(
+            pages,
+            18 / crate::repository::page::SCROLL + 1,
+            "the row beyond a full page is the proof that more exists"
+        );
         seen.sort_unstable();
         assert_eq!(seen, (0..18).collect::<Vec<_>>(), "no row twice, no row missed");
     }
