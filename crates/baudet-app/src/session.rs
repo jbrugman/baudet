@@ -50,6 +50,7 @@ pub struct TurnReport {
 pub struct ContextStatus {
     pub messages: usize,
     pub reading: baudet_store::ContextReading,
+    pub configured_budget: Option<u32>,
     pub context_window: Option<u32>,
     pub server_session: Option<String>,
     pub last_turn: Option<TurnReport>,
@@ -413,6 +414,7 @@ impl AppState {
         ContextStatus {
             messages: active.messages.len(),
             reading,
+            configured_budget: limits.typed_budget(),
             context_window: limits.context_window(),
             server_session,
             last_turn: self.last_turn.lock().unwrap().clone(),

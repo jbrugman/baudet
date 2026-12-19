@@ -749,7 +749,10 @@ impl TranscriptApp {
     fn status_line(status: &ContextStatus) -> String {
         let reading = status.reading;
         let compact = if !reading.trimming && reading.percent > 80 { Texts::get(Key::CompactRecommended) } else { "" };
-        let capacity = status.context_window.or_else(|| (reading.budget > 0).then_some(reading.budget));
+        let capacity = status
+            .configured_budget
+            .or(status.context_window)
+            .or_else(|| (reading.budget > 0).then_some(reading.budget));
         let context = match capacity {
             Some(capacity) => {
                 let percent = reading.used.saturating_mul(100) / u64::from(capacity);
@@ -2189,6 +2192,27 @@ mod geometry_tests {
         assert!(line.starts_with("id=resp_current · prompt=48 · completion=? · last=response.completed · ~"));
         state.clear_session();
         assert!(state.context_status(&settings, true).last_turn.is_none());
+    }
+
+    #[test]
+    fn status_line_uses_updated_context_budget_for_an_active_session() {
+        let state = AppState::new(TranscriptApp::demo_backend(), "");
+        let mut settings = baudet_settings::Settings {
+            base_url: "http://localhost:8000/v1".into(),
+            model: Some("gpt-4.1".into()),
+            context_budget_tokens: 1_047_576,
+            ..Default::default()
+        };
+        let mut session = baudet_store::session::Session::new("fixture", "");
+        session.messages.push(baudet_core::Msg::user("A short question."));
+        state.adopt(session);
+
+        let original = TranscriptApp::status_line(&state.context_status(&settings, false));
+        assert!(original.ends_with("/ 1047576 tokens (0%) · client-side replay"));
+
+        settings.context_budget_tokens = 265_000;
+        let updated = TranscriptApp::status_line(&state.context_status(&settings, false));
+        assert!(updated.ends_with("/ 265000 tokens (0%) · client-side replay"));
     }
 
     #[test]
