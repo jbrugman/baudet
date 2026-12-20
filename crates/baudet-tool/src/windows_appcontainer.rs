@@ -15,9 +15,9 @@ use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeleteAppContainerProfile, GetAppContainerFolderPath,
 };
 use windows_sys::Win32::Security::{
-    CreateWellKnownSid, FreeSid, GetTokenInformation, TokenIsAppContainer, WinCapabilityInternetClientSid,
+    CreateWellKnownSid, FreeSid, GetTokenInformation, TokenIsAppContainer, TokenUser, WinCapabilityInternetClientSid,
     WinCapabilityPrivateNetworkClientServerSid, PSID, SECURITY_CAPABILITIES, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES,
-    TOKEN_QUERY, WELL_KNOWN_SID_TYPE,
+    TOKEN_QUERY, TOKEN_USER, WELL_KNOWN_SID_TYPE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     DefineDosDeviceW, GetLogicalDrives, DDD_EXACT_MATCH_ON_REMOVE, DDD_NO_BROADCAST_SYSTEM, DDD_REMOVE_DEFINITION,
@@ -121,17 +121,8 @@ impl Profile {
         Ok(Self { name, sid, elevated: false })
     }
 
-    fn sid_string(&self) -> io::Result<Vec<u16>> {
-        let mut raw_sid = null_mut();
-        check(unsafe { ConvertSidToStringSidW(self.sid, &mut raw_sid) })?;
-        let len = (0..).take_while(|index| unsafe { *raw_sid.add(*index) != 0 }).count();
-        let sid = unsafe { std::slice::from_raw_parts(raw_sid, len + 1) }.to_vec();
-        unsafe { LocalFree(raw_sid.cast()) };
-        Ok(sid)
-    }
-
     fn folder(&self) -> io::Result<std::path::PathBuf> {
-        let sid = self.sid_string()?;
+        let sid = sid_string(self.sid)?;
         let mut raw = null_mut();
         let result = unsafe { GetAppContainerFolderPath(sid.as_ptr(), &mut raw) };
         if result < 0 {
@@ -143,8 +134,8 @@ impl Profile {
         Ok(folder.into())
     }
 
-    fn grant_workspace(&self, path: &Path, writable: bool) -> io::Result<()> {
-        let sid = self.sid_string()?;
+    fn grant_workspace(&self, path: &Path, writable: bool, git_workspace: bool) -> io::Result<()> {
+        let sid = sid_string(self.sid)?;
         let sid = String::from_utf16_lossy(&sid[..sid.len() - 1]);
         let system_root =
             std::env::var_os("SystemRoot").ok_or_else(|| io::Error::other("SystemRoot is unavailable"))?;
@@ -159,6 +150,13 @@ impl Profile {
             }
             Ok(())
         };
+        // An elevated host can create the snapshot with Administrators as owner.
+        // Git checks it against the user SID of the restricted child process.
+        if git_workspace {
+            let owner = current_user_sid_string()?;
+            let owner = String::from_utf16_lossy(&owner[..owner.len() - 1]);
+            apply(&["/setowner", &format!("*{owner}"), "/T", "/L"])?;
+        }
         let rights = if writable { "M" } else { "RX" };
         apply(&["/grant:r", &format!("*{sid}:(OI)(CI){rights}")])?;
         if writable {
@@ -169,6 +167,33 @@ impl Profile {
         }
         Ok(())
     }
+}
+
+fn sid_string(sid: PSID) -> io::Result<Vec<u16>> {
+    let mut raw_sid = null_mut();
+    check(unsafe { ConvertSidToStringSidW(sid, &mut raw_sid) })?;
+    let len = (0..).take_while(|index| unsafe { *raw_sid.add(*index) != 0 }).count();
+    let sid = unsafe { std::slice::from_raw_parts(raw_sid, len + 1) }.to_vec();
+    unsafe { LocalFree(raw_sid.cast()) };
+    Ok(sid)
+}
+
+fn current_user_sid_string() -> io::Result<Vec<u16>> {
+    let mut token = null_mut();
+    check(unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) })?;
+    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+    let mut size = 0;
+    unsafe { GetTokenInformation(token.as_raw_handle(), TokenUser, null_mut(), 0, &mut size) };
+    if size == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // TOKEN_USER contains a pointer into this aligned buffer.
+    let mut buffer = vec![0usize; (size as usize).div_ceil(size_of::<usize>())];
+    check(unsafe {
+        GetTokenInformation(token.as_raw_handle(), TokenUser, buffer.as_mut_ptr().cast(), size, &mut size)
+    })?;
+    let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
+    sid_string(user.User.Sid)
 }
 
 impl Drop for Profile {
@@ -247,18 +272,19 @@ pub fn run_in_workspace(
     timeout_ms: u32,
 ) -> io::Result<ProcessOutcome> {
     let profile = Profile::unique()?;
-    profile.grant_workspace(workspace.path(), writable)?;
+    profile.grant_workspace(workspace.path(), writable, false)?;
     launch(&profile, executable, workspace.path(), command_line, timeout_ms, &|| false, &|_| {})
 }
 
 pub(crate) struct ProjectAccess {
     pub writable: bool,
     pub elevated: bool,
+    pub git_workspace: bool,
 }
 
 pub(crate) fn run_project(
     root: &Path,
-    ProjectAccess { writable, elevated }: ProjectAccess,
+    ProjectAccess { writable, elevated, git_workspace }: ProjectAccess,
     executable: &Path,
     command_line: &str,
     timeout_ms: u32,
@@ -273,7 +299,7 @@ pub(crate) fn run_project(
     } else {
         crate::windows_workspace::Workspace::stage_in(root, &folder)?
     };
-    profile.grant_workspace(workspace.path(), writable)?;
+    profile.grant_workspace(workspace.path(), writable, git_workspace)?;
     if command_line.contains('\0') {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "a Windows command must not contain NUL"));
     }

@@ -369,7 +369,8 @@ mod tests {
 
     // A tool line like "path:3" exactly as the tool prints it, platform separator included.
     fn result_contains(result: &str, relative: &str, line: usize) -> bool {
-        result.lines().any(|row| row == format!("{}:{line}", Path::new(relative).display()))
+        let relative: std::path::PathBuf = Path::new(relative).components().map(|part| part.as_os_str()).collect();
+        result.lines().any(|row| row == format!("{}:{line}", relative.display()))
     }
 
     #[test]

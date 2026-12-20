@@ -359,9 +359,12 @@ fn render(front: &[u8], tail: &VecDeque<Vec<u8>>, total: usize, truncated: bool)
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::sync::atomic::{AtomicBool, Ordering};
+    #[cfg(unix)]
     use std::sync::Arc;
 
+    #[cfg(unix)]
     fn sh(script: &str, timeout: Duration) -> ProcessOutcome {
         let dir = std::env::temp_dir();
         ProcessRunner::run(&["/bin/sh", "-c", script], &dir, timeout).expect("sh must start here")
@@ -379,6 +382,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn it_keeps_the_exit_code_of_a_clean_run() {
         let result = sh("exit 3", Duration::from_secs(10));
         assert_eq!(result.exit_code, Some(3), "the exit code must survive, it is the feedback for the model");
@@ -386,6 +390,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn it_captures_both_streams_without_mixing_them() {
         let result = sh("echo to-stdout; echo to-stderr >&2", Duration::from_secs(10));
         assert_eq!(result.exit_code, Some(0));
@@ -396,6 +401,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_timeout_kills_the_run_and_reports_no_exit_code() {
         let started = Instant::now();
         let result = sh("sleep 2", Duration::from_millis(200));
@@ -415,6 +421,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_chatty_run_neither_hangs_the_pipe_nor_floods_the_text() {
         let result =
             sh("for i in $(seq 1 8000); do echo 'a line of text to take up some width'; done", Duration::from_secs(30));
@@ -426,6 +433,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn the_kept_tail_holds_the_last_lines_because_failures_report_there() {
         let result = sh("for i in $(seq 1 8000); do echo $i; done; echo LAST-LINE", Duration::from_secs(30));
         assert!(result.stdout.truncated);
@@ -433,6 +441,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_small_output_is_kept_whole_without_any_marker() {
         let result = sh("echo small", Duration::from_secs(10));
         assert!(!result.stdout.truncated);
@@ -441,6 +450,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn the_body_labels_the_streams_and_says_so_when_there_is_nothing() {
         let quiet = sh("true", Duration::from_secs(10));
         assert_eq!(quiet.body(), "\n(no output)");
@@ -474,6 +484,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn given_a_run_that_outlives_the_stop_request_when_the_stop_flag_is_set_then_the_run_ends_at_once() {
         let dir = std::env::temp_dir();
         let stopped = Arc::new(AtomicBool::new(false));
@@ -528,6 +539,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn given_a_run_that_finishes_while_nobody_stops_it_when_the_run_ends_then_nothing_is_reported_as_stopped() {
         let dir = std::env::temp_dir();
         let outcome = ProcessRunner::run_cancellable(

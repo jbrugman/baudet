@@ -259,6 +259,21 @@ fn opening_another_store_leaves_the_current_state_untouched() {
 }
 
 #[test]
+fn given_an_active_session_when_its_transcript_is_closed_and_reopened_then_the_session_is_unchanged() {
+    let root = scratch("reopen_transcript");
+    let (_backend, state) = persistent(&root, vec![]);
+    let id = state.session_id();
+    let model = state.model();
+
+    state.close_transcript();
+    assert!(!state.persists());
+    state.reopen_transcript(&root, &id, &model).unwrap();
+
+    assert!(state.persists());
+    assert_eq!(state.session_id(), id);
+}
+
+#[test]
 fn after_the_switch_the_turn_writes_to_the_new_track() {
     let root = scratch("spoor");
     let (_backend, state) = persistent(&root, vec![answer("tu_1", "hier"), answer("tu_2", "ginder")]);
