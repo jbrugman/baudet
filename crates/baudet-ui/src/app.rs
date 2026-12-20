@@ -3084,7 +3084,15 @@ fn worker_loop(
                 }
             }
             Intent::DeleteSession { id, reply } => {
-                let result = (|| {
+                let was_active = state.session_id() == id;
+                let active = if was_active && root.is_some() && state.persists() {
+                    let active = (state.session_id(), state.model());
+                    state.close_transcript();
+                    Some(active)
+                } else {
+                    None
+                };
+                let mut result = (|| {
                     let root = root.as_deref().ok_or_else(|| "conversation storage unavailable".to_owned())?;
                     let catalog = catalog.as_ref().ok_or_else(|| "project catalogue unavailable".to_owned())?;
                     let project = catalog.project_of_session(&id);
@@ -3093,13 +3101,19 @@ fn worker_loop(
                         Err(error @ baudet_projects::CatalogError::SessionCleanup(_)) => Some(error.to_string()),
                         Err(error) => return Err(error.to_string()),
                     };
-                    let was_active = state.session_id() == id;
                     if was_active {
                         state.switch_project(project.clone());
                         state.clear_session();
                     }
                     Ok(DeletedConversation { id, project, was_active, cleanup_warning })
                 })();
+                if let (Some(error), Some((id, model)), Some(root)) =
+                    (result.as_ref().err().cloned(), active, root.as_deref())
+                {
+                    if let Err(restore_error) = state.reopen_transcript(root, &id, &model) {
+                        result = Err(format!("{error}; could not restore active conversation: {restore_error}"));
+                    }
+                }
                 publish(&state, false, &catalog, None, None);
                 let _ = reply.send(result);
                 continue;

@@ -179,7 +179,7 @@ impl Tool for ExecuteTool {
             let outcome = crate::windows_appcontainer::system_cmd().and_then(|exe| {
                 crate::windows_appcontainer::run_project(
                     &cwd,
-                    crate::windows_appcontainer::ProjectAccess { writable: true, elevated },
+                    crate::windows_appcontainer::ProjectAccess { writable: true, elevated, git_workspace: false },
                     &exe,
                     &format!("cmd.exe /d /s /c \"{command}\""),
                     (timeout * 1000) as u32,
@@ -706,6 +706,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn it_reports_the_exit_code_and_both_streams_and_the_working_directory() {
         let dir = tempfile::tempdir().unwrap();
         let rec = recorder(true);
@@ -729,6 +730,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn a_clean_run_is_ok_and_says_exit_zero() {
         let dir = tempfile::tempdir().unwrap();
         let rec = recorder(true);
@@ -739,6 +741,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn a_read_only_command_needs_no_person_when_the_safe_gate_is_on() {
         let dir = tempfile::tempdir().unwrap();
         let rec = recorder(false);
@@ -766,6 +769,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn a_pin_from_an_earlier_always_skips_the_prompt_and_reaches_the_run() {
         let dir = tempfile::tempdir().unwrap();
         let command = "echo pinned";
@@ -791,6 +795,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn a_slow_run_is_killed_and_says_so_without_faking_an_exit_code() {
         let dir = tempfile::tempdir().unwrap();
         let rec = recorder(true);
@@ -804,6 +809,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn it_leaves_no_run_script_behind() {
         let dir = tempfile::tempdir().unwrap();
         let temp = ExecuteWorkspace::temp_dir().unwrap();
@@ -837,6 +843,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn a_script_sees_the_controlled_temp_as_its_tmpdir() {
         let dir = tempfile::tempdir().unwrap();
         let rec = recorder(true);

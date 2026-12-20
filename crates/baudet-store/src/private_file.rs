@@ -31,7 +31,9 @@ fn persist(mut temporary: NamedTempFile, path: &Path) -> io::Result<()> {
     };
     use windows_sys::Win32::Storage::FileSystem::{FileRenameInfoEx, SetFileInformationByHandle, FILE_RENAME_INFO};
 
-    let name: Vec<u16> = std::path::absolute(path)?.as_os_str().encode_wide().collect();
+    let name: Vec<u16> = std::path::absolute(path)?.as_os_str().encode_wide().chain([0]).collect();
+    // FileNameLength excludes the NUL, but the filename buffer must contain it.
+    let name_bytes = size_of_val(&name[..name.len() - 1]);
     let bytes = size_of_val(name.as_slice());
     let offset = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
     let buffer_len = (offset + bytes).max(size_of::<FILE_RENAME_INFO>());
@@ -40,15 +42,16 @@ fn persist(mut temporary: NamedTempFile, path: &Path) -> io::Result<()> {
     const REPLACE_IF_EXISTS: u32 = 1;
     const POSIX_SEMANTICS: u32 = 2;
     buffer[0].Anonymous.Flags = REPLACE_IF_EXISTS | POSIX_SEMANTICS;
-    buffer[0].FileNameLength = u32::try_from(bytes).map_err(io::Error::other)?;
+    buffer[0].FileNameLength = u32::try_from(name_bytes).map_err(io::Error::other)?;
     let buffer_ptr = buffer.as_mut_ptr().cast::<u8>();
+    let buffer_size = u32::try_from(buffer.len() * size_of::<FILE_RENAME_INFO>()).map_err(io::Error::other)?;
     let status = unsafe {
         ptr::copy_nonoverlapping(name.as_ptr().cast::<u8>(), buffer_ptr.add(offset), bytes);
         SetFileInformationByHandle(
             temporary.as_file().as_raw_handle(),
             FileRenameInfoEx,
             buffer_ptr.cast(),
-            u32::try_from(buffer_len).map_err(io::Error::other)?,
+            buffer_size,
         )
     };
     if status == 0 {

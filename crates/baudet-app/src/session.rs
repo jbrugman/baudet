@@ -750,6 +750,16 @@ impl AppState {
         self.adopt(Session::new("", self.model()));
     }
 
+    pub fn close_transcript(&self) {
+        *self.transcript.lock().unwrap() = None;
+    }
+
+    pub fn reopen_transcript(&self, root: &std::path::Path, session_id: &str, model: &str) -> Result<(), String> {
+        let (transcript, _) = self.open_store(root, session_id, model, None)?;
+        *self.transcript.lock().unwrap() = Some(transcript);
+        Ok(())
+    }
+
     pub fn disk_items(&self) -> Option<usize> {
         let transcript = self.transcript.lock().unwrap();
         let transcript = transcript.as_ref()?;

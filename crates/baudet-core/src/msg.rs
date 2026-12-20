@@ -54,16 +54,16 @@ mod tests {
 
     #[test]
     fn a_turn_without_backend_answers_stays_silent_about_them() {
-        let json = serde_json::to_string(&Msg::user("hallo")).unwrap();
-        assert_eq!(json, r#"{"role":"user","content":"hallo"}"#);
-        assert!(!Msg::user("hallo").chained());
+        let json = serde_json::to_string(&Msg::user("hello")).unwrap();
+        assert_eq!(json, r#"{"role":"user","content":"hello"}"#);
+        assert!(!Msg::user("hello").chained());
     }
 
     #[test]
     fn backend_answers_round_trip_under_their_wire_spelling() {
         let msg = Msg {
             role: "assistant".into(),
-            content: "antwoord".into(),
+            content: "answer".into(),
             response_id: Some("resp_7".into()),
             prompt_tokens: Some(1234),
             native_call: None,

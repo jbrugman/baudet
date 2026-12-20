@@ -65,7 +65,7 @@ mod tests {
         fs::create_dir(dir.path().join("src")).unwrap();
         fs::write(dir.path().join("src/a.rs"), "x").unwrap();
         let text = hint(dir.path());
-        assert_eq!(text, " Files here: b.txt, src/a.rs");
+        assert_eq!(text, format!(" Files here: b.txt, {}", Path::new("src").join("a.rs").display()));
     }
 
     #[test]

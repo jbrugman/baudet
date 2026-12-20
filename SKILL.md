@@ -13,5 +13,6 @@ Keep code comments to an absolute minimum.
 - Avoid redundant, obvious, verbose, or narrational comments.
 - Do not add comments just to document straightforward implementation details.
 - Preserve existing useful comments and only modify them when necessary.
+- Code comments and function names are in English
 
 **Default rule: No comments unless they are genuinely needed. When in doubt, don't add one.**
