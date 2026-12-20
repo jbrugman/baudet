@@ -32,6 +32,22 @@ impl Msg {
     }
 }
 
+pub const PER_TURN_OVERHEAD: usize = 8;
+
+pub fn cost_chars(msg: &Msg) -> usize {
+    let call_cost = msg.native_call.as_ref().map_or(0, |call| {
+        call.name.chars().count()
+            + call.arguments.chars().count()
+            + call.call_id.as_deref().map_or(0, |id| id.chars().count())
+            + PER_TURN_OVERHEAD
+    });
+    msg.content.chars().count() + msg.role.chars().count() + PER_TURN_OVERHEAD + call_cost
+}
+
+pub fn estimate_tokens(messages: &[Msg]) -> usize {
+    messages.iter().map(cost_chars).sum::<usize>() / 3
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

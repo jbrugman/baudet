@@ -1,11 +1,11 @@
 pub mod tool_turn;
 
 use crate::reducer::{reduce, Emitter, Rows};
+use baudet_agent::tool_loop::{filter_completion_delta, hide_completion_markers};
 use baudet_backend::{Backend, SendRequest, TurnHandle};
 use baudet_core::{Item, ItemKind, ItemStatus, Msg, ThreadEvent, Turn};
 use baudet_store::session::Session;
 use baudet_store::Transcript;
-use baudet_tool::tool_loop::{filter_completion_delta, hide_completion_markers};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

@@ -428,7 +428,7 @@ impl Session {
             .map_err(|error| error.to_string())?;
         match result.as_deref() {
             None => Ok("end_turn"),
-            Some(baudet_tool::tool_loop::APPROVAL_DENIED_REASON) => Ok("end_turn"),
+            Some(baudet_agent::tool_loop::APPROVAL_DENIED_REASON) => Ok("end_turn"),
             Some("length" | "max_output_tokens") => Ok("max_tokens"),
             Some(reason) => Err(reason.to_owned()),
         }

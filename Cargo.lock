@@ -180,9 +180,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "baudet-agent"
+version = "0.1.34"
+dependencies = [
+ "baudet-core",
+ "baudet-tool",
+ "baudet-tool-port",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "baudet-app"
 version = "0.1.34"
 dependencies = [
+ "baudet-agent",
  "baudet-backend",
  "baudet-core",
  "baudet-projects",
@@ -285,8 +298,10 @@ dependencies = [
 name = "baudet-tool"
 version = "0.1.34"
 dependencies = [
+ "baudet-agent",
  "baudet-core",
  "baudet-store",
+ "baudet-tool-port",
  "cap-std",
  "libc",
  "same-file",
@@ -297,6 +312,14 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "baudet-tool-port"
+version = "0.1.34"
+dependencies = [
+ "baudet-core",
+ "serde_json",
 ]
 
 [[package]]

@@ -1,6 +1,5 @@
-//! Permission-gated project tools and the model tool loop.
+//! Permission-gated project tools.
 
-pub mod call_extractor;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod codex_environment;
 mod command_policy;
@@ -19,10 +18,9 @@ pub mod process_runner;
 pub mod project_files;
 pub mod read_file;
 pub mod safe_commands;
+pub use baudet_agent::{call_extractor, tool_loop, turn_source};
 pub mod tool;
-pub mod tool_loop;
 pub mod transcript;
-pub mod turn_source;
 
 #[cfg(windows)]
 #[doc(hidden)]

@@ -1,5 +1,9 @@
 use super::{failed, history_events, receive_turn, AppState, RequestChoices, TurnBusy};
 use crate::compaction::{summarize, CompactionOutcome, CompactionPlan, Compactor};
+use baudet_agent::call_extractor::{protocol_for, ExtraTool};
+use baudet_agent::tool::{approved, Tool, ToolCall, ToolContext, ToolRegistry};
+use baudet_agent::tool_loop::{ItemSink, LoopOutcome, LoopRun, ToolLoop};
+use baudet_agent::turn_source::{TurnFuture, TurnRequest, TurnSource};
 use baudet_backend::{Backend, SendRequest};
 use baudet_core::{
     AgentMessageItem, ApprovalDecision, ApprovalRequest, CommandExecutionItem, FileChangeItem, ImageItem, Item,
@@ -9,7 +13,6 @@ use baudet_projects::{agent_instructions::AgentInstructions, tool_gate, FolderPe
 use baudet_settings::{config::ToolMode, Settings};
 use baudet_store::ContextStrategy;
 use baudet_tool::{
-    call_extractor::{protocol_for, ExtraTool},
     edit_file::EditFileTool,
     execute_tool::ExecuteTool,
     folder_boundary::{FolderBoundary, Resolved},
@@ -17,9 +20,6 @@ use baudet_tool::{
     mcp::McpServers,
     project_files::ProjectFilesTool,
     read_file::ReadFileTool,
-    tool::{approved, Tool, ToolCall, ToolContext, ToolRegistry},
-    tool_loop::{ItemSink, LoopOutcome, LoopRun, ToolLoop},
-    turn_source::{TurnFuture, TurnRequest, TurnSource},
 };
 use std::collections::{HashSet, VecDeque};
 use std::sync::{
@@ -539,7 +539,7 @@ impl Source<'_> {
             .filter(|(index, msg)| {
                 *index < replay.initial_len
                     || (keep_tool_history_message(msg, history.get(index + 1))
-                        && !baudet_tool::tool_loop::is_retry_nudge(msg))
+                        && !baudet_agent::tool_loop::is_retry_nudge(msg))
             })
             .map(|(_, msg)| msg.clone())
             .collect();
