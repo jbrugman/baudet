@@ -202,6 +202,9 @@ impl Shared {
         let body = match self.endpoint.protocol {
             Protocol::Responses => Value::Object(request_body(&shape)),
             Protocol::ChatCompletions => Value::Object(chat_request_body(&shape)),
+            _ => {
+                return Err(BackendError::Core(CoreError::Unanswered { request: "unknown protocol" }));
+            }
         };
         let mut call = self.client.post(self.endpoint.url_for(self.endpoint.protocol)).json(&body);
         if let Some(key) = &self.endpoint.credential.value {
@@ -419,6 +422,9 @@ impl Shared {
             Protocol::Responses => value.get("status").and_then(Value::as_str).map(|status| (status, "completed")),
             Protocol::ChatCompletions => {
                 value.pointer("/choices/0/finish_reason").and_then(Value::as_str).map(|reason| (reason, "stop"))
+            }
+            _ => {
+                return Err(BackendError::Core(CoreError::Unanswered { request: "completeOnce" }));
             }
         };
         if finish.is_none_or(|(actual, expected)| actual != expected) {

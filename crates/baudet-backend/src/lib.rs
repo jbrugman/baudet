@@ -5,6 +5,7 @@ use tokio::sync::mpsc;
 
 pub mod openai;
 pub mod protocol;
+pub mod provider;
 pub mod scripted;
 pub mod sse;
 pub mod transport;
