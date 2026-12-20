@@ -95,6 +95,27 @@ fn every_event_scopes_itself_by_thread_and_turn() {
 }
 
 #[test]
+fn given_a_thread_event_when_it_round_trips_through_json_then_its_public_contract_is_unchanged() {
+    let event = ThreadEvent::TurnCompleted {
+        thread_id: "th_1".into(),
+        turn_id: "tu_1".into(),
+        response_id: Some("resp_1".into()),
+        usage: Some(Usage::new(Some(10), Some(3), Some(13))),
+        final_event: Some("response.completed".into()),
+        end_turn: Some(true),
+        message_phase: None,
+        incomplete_reason: None,
+    };
+
+    let json = serde_json::to_string(&event).unwrap();
+    let decoded: ThreadEvent = serde_json::from_str(&json).unwrap();
+
+    assert_eq!(decoded, event);
+    assert_eq!(decoded.wire_method(), "turn/completed");
+    assert!(json.contains("\"method\":\"turn/completed\""), "{json}");
+}
+
+#[test]
 fn event_methods_match_the_protocol() {
     assert_eq!(ThreadEvent::TurnStarted { thread_id: "t".into(), turn_id: "t".into() }.wire_method(), "turn/started");
     assert_eq!(started().wire_method(), "item/started");

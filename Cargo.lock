@@ -186,6 +186,7 @@ dependencies = [
  "baudet-backend",
  "baudet-core",
  "baudet-projects",
+ "baudet-provider",
  "baudet-settings",
  "baudet-store",
  "baudet-tool",
@@ -201,6 +202,7 @@ name = "baudet-backend"
 version = "0.1.34"
 dependencies = [
  "baudet-core",
+ "baudet-provider",
  "futures-util",
  "reqwest",
  "serde",
@@ -244,13 +246,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "baudet-provider"
+version = "0.1.34"
+dependencies = [
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "baudet-settings"
 version = "0.1.34"
 dependencies = [
  "baudet-core",
  "baudet-i18n",
+ "baudet-provider",
  "baudet-store",
- "reqwest",
  "serde",
  "serde_json",
  "tempfile",

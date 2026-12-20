@@ -1,5 +1,6 @@
 use baudet_app::session::pump;
 use baudet_app::AppState;
+use baudet_backend::provider::BackendProviderAdapter;
 use baudet_backend::scripted::{Script, ScriptedBackend};
 use baudet_core::*;
 use std::sync::{Arc, Mutex};
@@ -279,4 +280,15 @@ fn the_state_is_shareable_behind_one_handle() {
     let guard = shared.lock().unwrap();
     let _ = guard.send("kan dit").unwrap();
     assert_eq!(guard.rows().len(), 1);
+}
+
+#[test]
+fn given_a_provider_adapter_when_an_app_turn_runs_then_the_existing_facade_forwards_the_turn() {
+    let expected = answer("th_1", "tu_1");
+    let adapter = BackendProviderAdapter::new(scripted(expected.clone()));
+    let state = Arc::new(AppState::new(Arc::new(adapter) as Arc<dyn baudet_backend::Backend>, "system"));
+
+    let seen = run_turn(&state, "hallo");
+
+    assert_eq!(seen, expected);
 }

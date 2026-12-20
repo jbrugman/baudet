@@ -1,7 +1,7 @@
 use baudet_core::{FunctionCall, ItemKind, ThreadEvent, Turn, Usage};
 use serde_json::{Map, Value};
 
-pub const RESPONSES_PATH: &str = "/responses";
+pub use baudet_provider::RESPONSES_PATH;
 
 pub const REASONING_DEFAULT: &str = "";
 
