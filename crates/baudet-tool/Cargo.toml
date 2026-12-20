@@ -6,6 +6,8 @@ license.workspace = true
 
 [dependencies]
 baudet-core = { workspace = true }
+baudet-agent = { workspace = true }
+baudet-tool-port = { workspace = true }
 baudet-store = { workspace = true }
 cap-std = "4.0.3"
 same-file = "1.0.6"

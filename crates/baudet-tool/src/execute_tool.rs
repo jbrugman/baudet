@@ -244,7 +244,7 @@ impl Tool for ExecuteTool {
 }
 
 /// Shared with the tool loop, which recognises an interrupted turn by this text.
-pub const STOPPED_OUTPUT: &str = "run_command stopped because the user stopped the turn";
+pub const STOPPED_OUTPUT: &str = baudet_agent::tool_loop::STOPPED_REASON;
 
 /// The model must not read a stop as a command failure it should retry or work around.
 fn stopped_result() -> ToolResult {

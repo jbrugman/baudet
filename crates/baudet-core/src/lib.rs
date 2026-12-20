@@ -20,6 +20,6 @@ pub use item::{
     UserMessageItem,
 };
 pub use model_windows::known as known_context_window;
-pub use msg::Msg;
+pub use msg::{cost_chars, estimate_tokens, Msg, PER_TURN_OVERHEAD};
 pub use protocol::{FunctionCall, Turn};
 pub use usage::Usage;
