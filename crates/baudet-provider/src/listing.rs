@@ -1,4 +1,5 @@
-use crate::config::Settings;
+//! Model listing, endpoint normalization and credential redaction.
+
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -70,12 +71,6 @@ impl Provider {
             None => format!("{without_slash}/v1"),
         };
         Ok(Provider { base_url: base, api_key: None })
-    }
-
-    pub fn from_settings(settings: &Settings) -> Result<Provider, ListingError> {
-        let mut provider = Provider::from_base_url(&settings.base_url)?;
-        provider.api_key = settings.resolved_key();
-        Ok(provider)
     }
 
     pub fn with_key(base_url: &str, api_key: Option<String>) -> Result<Provider, ListingError> {
@@ -394,24 +389,6 @@ mod tests {
         assert_eq!(blank.api_key, None);
         assert_eq!(blank.base_url(), "http://127.0.0.1:1234/v1");
         assert_eq!(Provider::from_base_url("127.0.0.1:1234/v1").unwrap().api_key, None);
-    }
-
-    #[test]
-    fn from_settings_offers_the_resolved_key_and_none_when_there_is_none() {
-        let typed = Settings {
-            base_url: "http://127.0.0.1:1234/v1".into(),
-            api_key: Some("typed-key".into()),
-            api_key_env_var: "BAUDET_UNSET_TEST_KEY".into(),
-            ..Default::default()
-        };
-        assert_eq!(Provider::from_settings(&typed).unwrap().api_key.as_deref(), Some("typed-key"));
-        let none = Settings {
-            base_url: "http://127.0.0.1:1234/v1".into(),
-            api_key: None,
-            api_key_env_var: "BAUDET_UNSET_TEST_KEY".into(),
-            ..Default::default()
-        };
-        assert_eq!(Provider::from_settings(&none).unwrap().api_key, None);
     }
 
     #[test]

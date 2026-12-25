@@ -298,7 +298,7 @@ impl Tool for GitTool {
         #[cfg(windows)]
         let run = crate::windows_appcontainer::run_project(
             &root_for_run,
-            crate::windows_appcontainer::ProjectAccess { writable, elevated: false },
+            crate::windows_appcontainer::ProjectAccess { writable, elevated: false, git_workspace: true },
             &program,
             &sandbox_argv.iter().map(|argument| windows_quote(argument)).collect::<Vec<_>>().join(" "),
             (TIMEOUT_SECONDS * 1000) as u32,

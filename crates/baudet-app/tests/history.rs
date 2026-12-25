@@ -1,9 +1,10 @@
 use baudet_app::session::pump;
 use baudet_app::AppState;
 use baudet_backend::openai::RequestShape;
-use baudet_backend::protocol::{chat_request_body, wire_history, Protocol};
+use baudet_backend::protocol::{chat_request_body, wire_history};
 use baudet_backend::scripted::{Script, ScriptedBackend};
 use baudet_core::*;
+use baudet_provider::Protocol;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 

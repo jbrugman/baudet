@@ -35,9 +35,9 @@ mod tests {
         fn next_turn<'a>(&'a self, mut request: TurnRequest<'a>) -> TurnFuture<'a> {
             Box::pin(async move {
                 (request.on_delta)("halve ");
-                let laatst = request.history.last().map(|msg| msg.content.clone()).unwrap_or_default();
-                (request.on_reasoning)("denkwerk");
-                Turn { text: format!("antwoord op {laatst}"), ..Turn::text(String::new()) }
+                let last = request.history.last().map(|msg| msg.content.clone()).unwrap_or_default();
+                (request.on_reasoning)("thinking");
+                Turn { text: format!("answer to {last}"), ..Turn::text(String::new()) }
             })
         }
     }
@@ -64,9 +64,9 @@ mod tests {
     #[tokio::test]
     async fn a_source_is_driven_through_the_seam_alone() {
         let source: &dyn TurnSource = &Scripted;
-        let history = vec![Msg::user("vraag")];
+        let history = vec![Msg::user("question")];
         let turn = source.next_turn(TurnRequest { history: &history, ..leased() }).await;
-        assert_eq!(turn.text, "antwoord op vraag");
+        assert_eq!(turn.text, "answer to question");
         let extractor: &dyn CallExtractor = &AlwaysEmpty;
         assert!(extractor.extract(&turn, &ToolRegistry::default()).is_empty());
     }
@@ -78,6 +78,6 @@ mod tests {
             let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
             runtime.block_on(source.next_turn(leased())).text
         });
-        assert_eq!(handle.join().unwrap(), "antwoord op ");
+        assert_eq!(handle.join().unwrap(), "answer to ");
     }
 }

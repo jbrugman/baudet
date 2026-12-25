@@ -1,0 +1,12 @@
+[package]
+name = "baudet-session"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+baudet-core = { workspace = true }
+baudet-store = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

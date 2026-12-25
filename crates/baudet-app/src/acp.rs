@@ -6,9 +6,10 @@ use crate::session::{
 use crate::AppState;
 use baudet_core::{ApprovalDecision, ApprovalRequest, Item, ItemKind, ItemStatus, Msg, ThreadEvent};
 use baudet_projects::{Catalog, FolderPermission, Project};
+use baudet_provider::{Model, Provider};
 use baudet_settings::{
     config::{ContextStrategy, ToolMode},
-    Model, Provider, Settings, SettingsFile,
+    Settings, SettingsFile,
 };
 use baudet_tool::mcp::McpServers;
 use serde::Deserialize;
@@ -92,7 +93,7 @@ impl Session {
         let endpoint = endpoint_from_settings(&settings)?;
         let backend = configured_backend(&settings, endpoint)?;
         let app = AppState::new(backend, settings.resolved_system_prompt());
-        let mut models = Provider::from_settings(&settings)
+        let mut models = Provider::with_key(&settings.base_url, settings.resolved_key())
             .ok()
             .and_then(|provider| provider.list_models().ok())
             .unwrap_or_default();
@@ -427,7 +428,7 @@ impl Session {
             .map_err(|error| error.to_string())?;
         match result.as_deref() {
             None => Ok("end_turn"),
-            Some(baudet_tool::tool_loop::APPROVAL_DENIED_REASON) => Ok("end_turn"),
+            Some(baudet_agent::tool_loop::APPROVAL_DENIED_REASON) => Ok("end_turn"),
             Some("length" | "max_output_tokens") => Ok("max_tokens"),
             Some(reason) => Err(reason.to_owned()),
         }

@@ -1,20 +1,6 @@
 use baudet_core::Msg;
 
-pub fn cost_chars(msg: &Msg) -> usize {
-    let call_cost = msg.native_call.as_ref().map_or(0, |call| {
-        call.name.chars().count()
-            + call.arguments.chars().count()
-            + call.call_id.as_deref().map_or(0, |id| id.chars().count())
-            + PER_TURN_OVERHEAD
-    });
-    msg.content.chars().count() + msg.role.chars().count() + PER_TURN_OVERHEAD + call_cost
-}
-
-pub const PER_TURN_OVERHEAD: usize = 8;
-
-pub fn estimate_tokens(messages: &[Msg]) -> usize {
-    messages.iter().map(cost_chars).sum::<usize>() / 3
-}
+pub use baudet_core::{cost_chars, estimate_tokens, PER_TURN_OVERHEAD};
 
 pub fn history_of(messages: &[Msg]) -> Vec<Msg> {
     messages.to_vec()

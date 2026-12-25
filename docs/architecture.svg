@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="775" viewBox="0 0 1240 775" role="img" aria-labelledby="title description">
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="855" viewBox="0 0 1240 855" role="img" aria-labelledby="title description">
   <title id="title">Baudet system architecture</title>
-  <desc id="description">Baudet is a Rust desktop app with nine crates. An editor such as JetBrains AI Chat launches baudet-ui with --acp and connects over standard input and output to the ACP server in baudet-app. The egui interface also uses the application layer, which owns conversation state and turn orchestration and uses the project, tool and backend crates. The project layer discovers scoped file guidance. The tool layer handles retry and repetition checks, file edits and sandboxed shell execution. Settings store context windows reported by model endpoints. The backend connects to an OpenAI-compatible model endpoint, and the tool crate can connect to configured MCP servers outside the app. Arrows show selected dependencies and external connections. The diagram does not show execution order.</desc>
+  <desc id="description">Baudet is a Rust desktop app with thirteen crates. An editor such as JetBrains AI Chat launches baudet-ui with --acp and connects over standard input and output to the ACP server in baudet-app. The egui interface also uses the application layer, which composes the provider, agent, session, tool and project crates without owning their internals. The provider crate handles model discovery, credentials and protocol dialects. The agent crate owns the model and tool loop behind neutral ports, while baudet-tool keeps tool implementations, approvals and sandboxing. The session crate owns session lifecycle and persistence on top of baudet-store. Settings store context windows reported by model endpoints. The backend connects to an OpenAI-compatible model endpoint, and the tool crate can connect to configured MCP servers outside the app. Arrows show selected dependencies and external connections. The diagram does not show execution order.</desc>
   <defs>
     <marker id="dependency" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
       <path d="M0 0L10 5L0 10Z" fill="#52647d"/>
@@ -14,6 +14,7 @@
     .title { font-size: 32px; font-weight: 720; }
     .section { font-size: 18px; font-weight: 700; }
     .name { font-size: 17px; font-weight: 700; }
+    .small-name { font-size: 15px; font-weight: 700; }
     .body { font-size: 14px; fill: #43546a; }
     .label { font-size: 13px; font-weight: 650; fill: #43546a; }
     .card { fill: #fff; stroke: #c3cfde; }
@@ -22,32 +23,32 @@
     .external { stroke: #226d74; stroke-dasharray: 5 4; marker-end: url(#external); }
   </style>
 
-  <rect width="1240" height="775" fill="#f7f9fc"/>
+  <rect width="1240" height="855" fill="#f7f9fc"/>
   <text x="28" y="51" class="title">Baudet architecture</text>
   <text x="28" y="78" class="body">Desktop and editor entry points, responsibilities and system boundaries</text>
 
-  <rect x="28" y="105" width="924" height="601" rx="18" fill="#eef3f9" stroke="#a7b8ce" stroke-width="1.5"/>
+  <rect x="28" y="105" width="924" height="681" rx="18" fill="#eef3f9" stroke="#a7b8ce" stroke-width="1.5"/>
   <text x="52" y="139" class="section">Baudet desktop app</text>
-  <text x="928" y="139" text-anchor="end" class="body">Rust workspace · egui</text>
+  <text x="928" y="139" text-anchor="end" class="body">Rust workspace · 13 crates · egui</text>
   <text x="1000" y="139" class="section">External connections</text>
 
   <g id="application">
     <rect x="52" y="160" width="876" height="76" rx="10" class="card"/>
     <text x="70" y="189" class="name">baudet-ui</text>
     <text x="70" y="213" class="body">Desktop interface and --acp entry</text>
-    <text x="340" y="189" class="body">Chat, project navigation, settings and approvals</text>
+    <text x="340" y="189" class="body">Chat, speech dictation, settings and approvals</text>
     <text x="340" y="213" class="body">egui worker or ACP launch connects to the application</text>
 
     <path d="M490 236V266" class="dependency"/>
 
     <rect x="52" y="268" width="876" height="76" rx="10" fill="#e0ebf9" stroke="#9eb5d1"/>
     <text x="70" y="297" class="name">baudet-app</text>
-    <text x="70" y="321" class="body">Conversation runtime and ACP server</text>
-    <text x="340" y="297" class="body">Session lifecycle, context management and compaction</text>
-    <text x="340" y="321" class="body">Runs model and tool turns and reduces events into chat state</text>
+    <text x="70" y="321" class="body">Composition root, ACP server and reducer</text>
+    <text x="340" y="297" class="body">Composes provider, agent, session, tools and projects</text>
+    <text x="340" y="321" class="body">Runs turn adapters and reduces events into chat state</text>
   </g>
 
-  <g id="integrations">
+  <g id="domain-layers">
     <path d="M192 344V382" class="dependency"/>
     <path d="M490 344V382" class="dependency"/>
     <path d="M788 344V382" class="dependency"/>
@@ -58,14 +59,29 @@
     <text x="70" y="461" class="body">Folder rights and scoped AGENTS.md</text>
 
     <rect x="350" y="384" width="280" height="94" rx="10" class="card"/>
-    <text x="368" y="414" class="name">baudet-tool</text>
-    <text x="368" y="439" class="body">Tool loop, retries and repetition checks</text>
-    <text x="368" y="461" class="body">File edits, Git, shell policy and MCP</text>
+    <text x="368" y="414" class="name">baudet-agent</text>
+    <text x="368" y="439" class="body">Model/tool loop, retries and</text>
+    <text x="368" y="461" class="body">repetition checks via ports</text>
 
     <rect x="648" y="384" width="280" height="94" rx="10" class="card"/>
-    <text x="666" y="414" class="name">baudet-backend</text>
-    <text x="666" y="439" class="body">Model API and streaming transport</text>
-    <text x="666" y="461" class="body">Responses and Chat Completions</text>
+    <text x="666" y="414" class="name">baudet-provider</text>
+    <text x="666" y="439" class="body">Model discovery, credentials and</text>
+    <text x="666" y="461" class="body">protocol dialects</text>
+
+    <rect x="52" y="496" width="280" height="94" rx="10" class="card"/>
+    <text x="70" y="526" class="name">baudet-tool</text>
+    <text x="70" y="551" class="body">File edits, Git, shell policy and MCP</text>
+    <text x="70" y="573" class="body">Approvals and sandboxing</text>
+
+    <rect x="350" y="496" width="280" height="94" rx="10" class="card"/>
+    <text x="368" y="526" class="name">baudet-session</text>
+    <text x="368" y="551" class="body">SessionManager: loading, saving,</text>
+    <text x="368" y="573" class="body">switching and paging</text>
+
+    <rect x="648" y="496" width="280" height="94" rx="10" class="card"/>
+    <text x="666" y="526" class="name">baudet-backend</text>
+    <text x="666" y="551" class="body">Model API and streaming transport</text>
+    <text x="666" y="573" class="body">Responses and Chat Completions</text>
   </g>
 
   <g id="external-services">
@@ -76,47 +92,52 @@
     <text x="1017" y="316" class="body">e.g. JetBrains AI Chat</text>
     <text x="1017" y="334" class="body">Launches baudet-ui --acp</text>
 
-    <path d="M928 431H998" class="external"/>
-    <path d="M490 478V533H998" class="external"/>
-    <text x="745" y="521" text-anchor="middle" class="label">MCP connection</text>
+    <path d="M928 543H998" class="external"/>
+    <rect x="1000" y="496" width="212" height="94" rx="10" fill="#edf6f5" stroke="#8db0b2"/>
+    <text x="1017" y="526" class="name">Model server</text>
+    <text x="1017" y="551" class="body">OpenAI-compatible endpoint</text>
+    <text x="1017" y="573" class="body">HTTP with SSE, e.g. oMLX</text>
 
-    <rect x="1000" y="384" width="212" height="94" rx="10" fill="#edf6f5" stroke="#8db0b2"/>
-    <text x="1017" y="414" class="name">Model server</text>
-    <text x="1017" y="439" class="body">OpenAI-compatible endpoint</text>
-    <text x="1017" y="461" class="body">HTTP with SSE, e.g. oMLX</text>
-
-    <rect x="1000" y="493" width="212" height="80" rx="10" fill="#edf6f5" stroke="#8db0b2"/>
-    <text x="1017" y="523" class="name">MCP servers</text>
-    <text x="1017" y="548" class="body">Optional configured tools</text>
+    <path d="M192 590V655H998" class="external"/>
+    <text x="745" y="643" text-anchor="middle" class="label">MCP connection</text>
+    <rect x="1000" y="615" width="212" height="80" rx="10" fill="#edf6f5" stroke="#8db0b2"/>
+    <text x="1017" y="645" class="name">MCP servers</text>
+    <text x="1017" y="670" class="body">Optional configured tools</text>
   </g>
 
   <g id="supporting-crates">
-    <text x="52" y="573" class="section">Local data and shared services</text>
+    <text x="52" y="640" class="section">Local data and shared services</text>
 
-    <rect x="52" y="590" width="207" height="89" rx="10" class="card"/>
-    <text x="69" y="619" class="name">baudet-store</text>
-    <text x="69" y="642" class="body">Local transcripts, history</text>
-    <text x="69" y="663" class="body">and context budgets</text>
+    <rect x="52" y="660" width="166" height="89" rx="10" class="card"/>
+    <text x="66" y="689" class="small-name">baudet-store</text>
+    <text x="66" y="712" class="body">Transcripts, history</text>
+    <text x="66" y="733" class="body">and budgets</text>
 
-    <rect x="275" y="590" width="207" height="89" rx="10" class="card"/>
-    <text x="292" y="619" class="name">baudet-settings</text>
-    <text x="292" y="642" class="body">Preferences, endpoints and</text>
-    <text x="292" y="663" class="body">reported model windows</text>
+    <rect x="227" y="660" width="166" height="89" rx="10" class="card"/>
+    <text x="241" y="689" class="small-name">baudet-settings</text>
+    <text x="241" y="712" class="body">Preferences and</text>
+    <text x="241" y="733" class="body">model windows</text>
 
-    <rect x="498" y="590" width="207" height="89" rx="10" class="card"/>
-    <text x="515" y="619" class="name">baudet-core</text>
-    <text x="515" y="642" class="body">Shared messages, events</text>
-    <text x="515" y="663" class="body">and protocol types</text>
+    <rect x="402" y="660" width="166" height="89" rx="10" class="card"/>
+    <text x="416" y="689" class="small-name">baudet-core</text>
+    <text x="416" y="712" class="body">Messages, events</text>
+    <text x="416" y="733" class="body">and protocols</text>
 
-    <rect x="721" y="590" width="207" height="89" rx="10" class="card"/>
-    <text x="738" y="619" class="name">baudet-i18n</text>
-    <text x="738" y="642" class="body">Interface translations</text>
+    <rect x="577" y="660" width="166" height="89" rx="10" class="card"/>
+    <text x="591" y="689" class="small-name">baudet-tool-port</text>
+    <text x="591" y="712" class="body">Neutral tool and</text>
+    <text x="591" y="733" class="body">runner contracts</text>
+
+    <rect x="752" y="660" width="166" height="89" rx="10" class="card"/>
+    <text x="766" y="689" class="small-name">baudet-i18n</text>
+    <text x="766" y="712" class="body">Interface</text>
+    <text x="766" y="733" class="body">translations</text>
   </g>
 
   <g id="legend">
-    <path d="M28 740H64" class="dependency"/>
-    <text x="76" y="745" class="label">Selected crate dependency</text>
-    <path d="M295 740H331" class="external"/>
-    <text x="343" y="745" class="label">Connection outside the desktop app</text>
+    <path d="M28 820H64" class="dependency"/>
+    <text x="76" y="825" class="label">Selected crate dependency</text>
+    <path d="M295 820H331" class="external"/>
+    <text x="343" y="825" class="label">Connection outside the desktop app</text>
   </g>
 </svg>

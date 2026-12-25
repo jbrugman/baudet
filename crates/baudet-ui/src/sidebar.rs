@@ -1,5 +1,7 @@
+use crate::settings::SettingsCommand;
 use baudet_i18n::{Key, Texts};
 use baudet_projects::{Catalog, FolderPermission, Permissions, Project, SessionSummary};
+use std::collections::BTreeMap;
 
 pub const UNASSIGNED: &str = "Unassigned";
 
@@ -84,6 +86,7 @@ pub struct SidebarModel {
     pub name_entry: String,
     pub pending_target: Option<String>,
     pub confirm: Option<Confirm>,
+    sidebar_open: BTreeMap<String, bool>,
 }
 
 impl SidebarModel {
@@ -106,7 +109,28 @@ impl SidebarModel {
             name_entry: String::new(),
             pending_target: None,
             confirm: None,
+            sidebar_open: BTreeMap::new(),
         }
+    }
+
+    pub fn load_sidebar_open(&mut self, sidebar_open: BTreeMap<String, bool>) {
+        self.sidebar_open = sidebar_open;
+    }
+
+    pub fn is_sidebar_open(&self, key: &str) -> bool {
+        self.sidebar_open.get(key).copied().unwrap_or(true)
+    }
+
+    pub fn remember_sidebar_open(&mut self, key: &str, open: bool) -> Option<SettingsCommand> {
+        if self.is_sidebar_open(key) == open {
+            return None;
+        }
+        if open {
+            self.sidebar_open.remove(key);
+        } else {
+            self.sidebar_open.insert(key.to_owned(), false);
+        }
+        Some(SettingsCommand::SaveSidebarOpen { key: key.to_owned(), open })
     }
 
     pub fn catalog(&self) -> &Catalog {

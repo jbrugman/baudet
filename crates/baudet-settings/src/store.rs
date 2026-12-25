@@ -106,6 +106,7 @@ pub enum WriteError {
 mod tests {
     use super::*;
     use baudet_i18n::Language;
+    use std::collections::BTreeMap;
 
     #[test]
     fn a_saved_file_reads_back_identical() {
@@ -155,6 +156,7 @@ mod tests {
             speech_locale: Some("nl-NL".into()),
             appearance: crate::config::Appearance::Dark,
             zoom_factor: 1.2,
+            sidebar_open: BTreeMap::new(),
         };
         file.write(&settings).unwrap();
         assert_eq!(file.read().settings(), &settings);
