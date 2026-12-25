@@ -1,9 +1,10 @@
 pub mod tool_turn;
 
 use crate::reducer::{reduce, Emitter, Rows};
-use baudet_agent::tool_loop::{filter_completion_delta, hide_completion_markers};
+use baudet_agent::tool_loop::filter_completion_delta;
 use baudet_backend::{Backend, SendRequest, TurnHandle};
 use baudet_core::{Item, ItemKind, ItemStatus, Msg, ThreadEvent, Turn};
+use baudet_session::{sanitize_model_item, SessionManager};
 use baudet_store::session::Session;
 use baudet_store::Transcript;
 use std::collections::BTreeMap;
@@ -30,12 +31,10 @@ pub struct AppState {
     system: String,
     choices: Mutex<RequestChoices>,
     rows: Mutex<Rows>,
-    transcript: Mutex<Option<Transcript>>,
-    active: Mutex<Session>,
+    sessions: SessionManager,
     live_turns: AtomicUsize,
     auto_compacting: AtomicBool,
     turn_counter: AtomicUsize,
-    project: Mutex<Option<String>>,
     live: Mutex<Option<Arc<Mutex<TurnHandle>>>>,
     last_turn: Mutex<Option<TurnReport>>,
 }
@@ -142,14 +141,6 @@ pub fn pump_events(handle: &Arc<Mutex<TurnHandle>>, mut publish: impl FnMut(Thre
         }
     }
     pending.into_values().for_each(publish);
-}
-
-fn sanitize_model_item(item: &mut Item) {
-    match item {
-        Item::AgentMessage(message) => hide_completion_markers(&mut message.text),
-        Item::Reasoning(reasoning) => hide_completion_markers(&mut reasoning.text),
-        _ => {}
-    }
 }
 
 pub(crate) fn failed(detail: impl Into<String>) -> Turn {
@@ -259,7 +250,7 @@ impl AppState {
         self.live_turns.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).map_err(|_| TurnBusy.to_string())?;
         let result = (|| {
             let (messages, summary) = {
-                let active = self.active.lock().unwrap();
+                let active = self.sessions.active();
                 (active.messages.clone(), active.summary.clone())
             };
             let backend = self.backend();
@@ -279,15 +270,7 @@ impl AppState {
     }
 
     fn commit_compacted_context(&self, retained: &[Msg], summary: &str) -> Result<(), String> {
-        let mut transcript = self.transcript.lock().unwrap();
-        let mut active = self.active.lock().unwrap();
-        if let Some(transcript) = transcript.as_mut() {
-            transcript.compact_context(&mut active, retained, summary).map_err(|error| error.to_string())?;
-            active.persisted_messages = retained.len();
-        }
-        active.messages = retained.to_vec();
-        active.summary = Some(summary.to_owned());
-        active.previous_response_id = None;
+        self.sessions.commit_compacted_context(retained, summary)?;
         *self.last_turn.lock().unwrap() = None;
         Ok(())
     }
@@ -302,14 +285,12 @@ impl AppState {
             system: system.into(),
             choices: Mutex::new(RequestChoices::default()),
             rows: Mutex::new(Rows::new()),
-            transcript: Mutex::new(None),
-            active: Mutex::new(Session::new("", "")),
+            sessions: SessionManager::new(),
             live_turns: AtomicUsize::new(0),
             auto_compacting: AtomicBool::new(false),
             turn_counter: AtomicUsize::new(0),
             live: Mutex::new(None),
             last_turn: Mutex::new(None),
-            project: Mutex::new(None),
         }
     }
 
@@ -320,7 +301,7 @@ impl AppState {
     pub fn replace_backend(&self, backend: Arc<dyn Backend>) {
         *self.last_turn.lock().unwrap() = None;
         *self.backend.lock().unwrap() = backend;
-        self.active.lock().unwrap().previous_response_id = None;
+        self.sessions.with_active(|active| active.previous_response_id = None);
     }
 
     pub fn set_request_choices(
@@ -396,7 +377,7 @@ impl AppState {
     pub fn context_status(&self, settings: &baudet_settings::Settings, tools_active: bool) -> ContextStatus {
         let choices = self.choices.lock().unwrap().clone();
         let limits = Self::context_limits(&*self.backend(), settings, &choices);
-        let active = self.active.lock().unwrap();
+        let active = self.sessions.active();
         let mut reading = limits.context_reading(&active.messages);
         if reading.trimming {
             reading.used += active.summary.as_deref().map_or(0, |summary| summary.chars().count().div_ceil(3) as u64);
@@ -441,7 +422,7 @@ impl AppState {
         let backend = self.backend();
         let thread_id = "th_1".to_string();
         let (turn_id, history, system) = {
-            let mut active = self.active.lock().unwrap();
+            let mut active = self.sessions.active();
             let summary = active.summary.as_deref();
             let (history, system) = match settings {
                 Some(settings) => {
@@ -504,7 +485,7 @@ impl AppState {
 
         Ok(Sent {
             turn_id,
-            messages_before: self.active.lock().unwrap().messages.len() - 1,
+            messages_before: self.sessions.with_active(|active| active.messages.len()) - 1,
             handle: Arc::clone(&handle),
             reader: Mutex::new(Some(handle)),
         })
@@ -558,7 +539,7 @@ impl AppState {
     }
 
     pub fn emit(&self, item: &Item) {
-        let mut active = self.active.lock().unwrap();
+        let mut active = self.sessions.active();
         let mut rows = self.rows.lock().unwrap();
         if rows.get(item.item_id()).is_some() {
             rows.replace_for_screen(item.clone());
@@ -575,7 +556,7 @@ impl AppState {
     }
 
     pub fn apply(&self, event: &ThreadEvent) -> bool {
-        let mut active = self.active.lock().unwrap();
+        let mut active = self.sessions.active();
         if let ThreadEvent::TurnCompleted { response_id, usage, final_event, .. } = event {
             *self.last_turn.lock().unwrap() =
                 Some(TurnReport { response_id: response_id.clone(), usage: *usage, final_event: final_event.clone() });
@@ -603,58 +584,31 @@ impl AppState {
     }
 
     pub fn paging(&self) -> (bool, Option<u64>, u64) {
-        let active = self.active.lock().unwrap();
-        (active.has_more_older(), active.oldest_loaded_seq, active.items.len() as u64)
+        self.sessions.paging()
     }
 
     pub fn transcript_len(&self) -> (usize, usize) {
-        let active = self.active.lock().unwrap();
-        (active.items.len(), active.messages.len())
+        self.sessions.transcript_len()
     }
 
     pub fn load_older(&self, before_seq: u64) -> Result<usize, String> {
-        let window = {
-            let transcript = self.transcript.lock().unwrap();
-            let transcript = transcript.as_ref().ok_or("dit gesprek heeft geen opslag-map")?;
-            transcript
-                .items_window(baudet_store::repository::page::SCROLL, Some(before_seq))
-                .map_err(|error| error.to_string())?
-        };
-        Ok(self.prepend_older(window.items, window.older_seq))
+        let (older, older_seq) = self.sessions.older_window(before_seq)?;
+        Ok(self.prepend_older(older, older_seq))
     }
 
-    pub fn prepend_older(&self, mut older: Vec<Item>, older_seq: Option<u64>) -> usize {
-        let mut active = self.active.lock().unwrap();
-        let held: Vec<String> = active.items.iter().map(|row| row.item_id().to_string()).collect();
-        older.retain(|row| !held.iter().any(|id| id == row.item_id()));
-        let new_ids: Vec<String> = older.iter().map(|row| row.item_id().to_string()).collect();
-        let added = older.len();
-        if added == 0 {
-            active.oldest_loaded_seq = older_seq;
-            return 0;
-        }
-        for mut row in older.into_iter().rev() {
-            sanitize_model_item(&mut row);
-            active.items.insert(0, row);
-        }
-        active.oldest_loaded_seq = older_seq;
+    pub fn prepend_older(&self, older: Vec<Item>, older_seq: Option<u64>) -> usize {
+        let added = self.sessions.prepend_older(older, older_seq);
+        let count = added.len();
         let mut rows = self.rows.lock().unwrap();
-        // Prepending in reverse preserves chronological order.
-        for id in new_ids.iter().rev() {
-            let Some(row) = active.items.iter().find(|held| held.item_id() == id) else { continue };
-            rows.prepend_for_screen(row.clone());
+        for row in added {
+            rows.prepend_for_screen(row);
         }
-        added
+        count
     }
 
-    pub fn adopt(&self, mut session: Session) {
+    pub fn adopt(&self, session: Session) {
         *self.last_turn.lock().unwrap() = None;
-        session.items.iter_mut().for_each(sanitize_model_item);
-        for message in session.messages.iter_mut().filter(|message| message.role == "assistant") {
-            hide_completion_markers(&mut message.content);
-        }
-        let items = session.items.clone();
-        *self.active.lock().unwrap() = session;
+        let items = self.sessions.adopt(session);
         self.draw(&items);
     }
 
@@ -667,16 +621,7 @@ impl AppState {
     }
 
     pub fn build_session(&self) -> Result<Session, String> {
-        let transcript = self.transcript.lock().unwrap();
-        let transcript = transcript.as_ref().ok_or("dit gesprek heeft geen opslag-map")?;
-        let mut session = transcript.build(&self.model()).map_err(|error| error.to_string())?;
-        if session.model.trim().is_empty() {
-            session.model = self.model();
-        }
-        if session.project_id.is_none() {
-            session.project_id = self.project.lock().unwrap().clone();
-        }
-        Ok(session)
+        self.sessions.build_session(&self.model())
     }
 
     pub fn open_store(
@@ -686,20 +631,7 @@ impl AppState {
         model: &str,
         project_id: Option<&str>,
     ) -> Result<(Transcript, Session), String> {
-        baudet_store::Rollout::require_acp_closed(root, session_id).map_err(|error| error.to_string())?;
-        let opened =
-            Transcript::open_or_create(root, session_id, Some(model), None).map_err(|error| error.to_string())?;
-        let mut session = match opened.build(model) {
-            Ok(session) => session,
-            Err(_) => Session::new(session_id, model),
-        };
-        if session.model.trim().is_empty() {
-            session.model = model.to_owned();
-        }
-        if session.project_id.is_none() {
-            session.project_id = project_id.map(str::to_owned);
-        }
-        Ok((opened, session))
+        self.sessions.open_store(root, session_id, model, project_id)
     }
 
     fn highest_turn_index(items: &[Item]) -> usize {
@@ -714,27 +646,20 @@ impl AppState {
             .unwrap_or(0)
     }
 
-    pub fn switch_to(&self, transcript: Transcript, mut session: Session) -> Option<String> {
+    pub fn switch_to(&self, transcript: Transcript, session: Session) -> Option<String> {
         *self.last_turn.lock().unwrap() = None;
-        if session.project_id.is_none() {
-            session.project_id = self.project.lock().unwrap().clone();
-        }
-        let project = session.project_id.clone();
-        *self.project.lock().unwrap() = project.clone();
-        let items = session.items.clone();
+        let (project, items) = self.sessions.switch_to(transcript, session);
         self.turn_counter.fetch_max(Self::highest_turn_index(&items), Ordering::SeqCst);
-        *self.transcript.lock().unwrap() = Some(transcript);
-        *self.active.lock().unwrap() = session;
         self.draw(&items);
         project
     }
 
     pub fn project(&self) -> Option<String> {
-        self.project.lock().unwrap().clone()
+        self.sessions.project()
     }
 
     pub fn switch_project(&self, project_id: Option<String>) {
-        *self.project.lock().unwrap() = project_id;
+        self.sessions.switch_project(project_id);
     }
 
     pub fn model(&self) -> String {
@@ -742,39 +667,33 @@ impl AppState {
     }
 
     pub fn session_id(&self) -> String {
-        self.active.lock().unwrap().session_id.clone()
+        self.sessions.session_id()
     }
 
     pub fn clear_session(&self) {
-        *self.transcript.lock().unwrap() = None;
-        self.adopt(Session::new("", self.model()));
+        *self.last_turn.lock().unwrap() = None;
+        let items = self.sessions.clear_session(&self.model());
+        self.draw(&items);
     }
 
     pub fn close_transcript(&self) {
-        *self.transcript.lock().unwrap() = None;
+        self.sessions.close_transcript();
     }
 
     pub fn reopen_transcript(&self, root: &std::path::Path, session_id: &str, model: &str) -> Result<(), String> {
-        let (transcript, _) = self.open_store(root, session_id, model, None)?;
-        *self.transcript.lock().unwrap() = Some(transcript);
-        Ok(())
+        self.sessions.reopen_transcript(root, session_id, model)
     }
 
     pub fn disk_items(&self) -> Option<usize> {
-        let transcript = self.transcript.lock().unwrap();
-        let transcript = transcript.as_ref()?;
-        transcript.item_count().ok()
+        self.sessions.disk_items()
     }
 
     pub fn persists(&self) -> bool {
-        self.transcript.lock().unwrap().is_some()
+        self.sessions.persists()
     }
 
     pub fn persist(&self) -> Option<String> {
-        let mut transcript = self.transcript.lock().unwrap();
-        let transcript = transcript.as_mut()?;
-        let mut active = self.active.lock().unwrap();
-        transcript.persist(&mut active).err().map(|error| error.to_string())
+        self.sessions.persist()
     }
 
     pub fn cancel_turn(&self) {
@@ -800,9 +719,7 @@ impl AppState {
     }
 
     pub(crate) fn assign_acp_project(&self, project_id: String) -> Result<(), String> {
-        self.active.lock().unwrap().project_id = Some(project_id.clone());
-        self.switch_project(Some(project_id));
-        self.persist().map_or(Ok(()), Err)
+        self.sessions.set_active_project(project_id)
     }
 
     pub(crate) fn attach_acp_storage(
@@ -811,17 +728,7 @@ impl AppState {
         session_id: &str,
         project_id: Option<&str>,
     ) -> Result<(), String> {
-        let model = self.model();
-        let opened =
-            Transcript::open_or_create(root, session_id, Some(&model), None).map_err(|error| error.to_string())?;
-        let mut transcript = self.transcript.lock().unwrap();
-        let mut active = self.active.lock().unwrap();
-        active.session_id = session_id.to_owned();
-        active.model = model;
-        active.project_id = project_id.map(str::to_owned);
-        *self.project.lock().unwrap() = active.project_id.clone();
-        *transcript = Some(opened);
-        Ok(())
+        self.sessions.attach_storage(root, session_id, &self.model(), project_id)
     }
 
     pub fn with_persistence(self, root: &std::path::Path, model: &str) -> Result<AppState, String> {
@@ -835,21 +742,10 @@ impl AppState {
         model: &str,
         project_id: Option<&str>,
     ) -> Result<AppState, String> {
-        let opened =
-            Transcript::open_or_create(root, session_id, Some(model), None).map_err(|error| error.to_string())?;
-        let state = self;
-        let mut active = match opened.build(model) {
-            Ok(session) => session,
-            Err(_) => Session::new(session_id, model),
-        };
-        active.project_id = project_id.map(str::to_owned).or(active.project_id);
-        *state.project.lock().unwrap() = active.project_id.clone();
-        let items = active.items.clone();
-        state.turn_counter.fetch_max(Self::highest_turn_index(&items), Ordering::SeqCst);
-        *state.transcript.lock().unwrap() = Some(opened);
-        *state.active.lock().unwrap() = active;
-        state.draw(&items);
-        Ok(state)
+        let items = self.sessions.open_session(root, session_id, model, project_id)?;
+        self.turn_counter.fetch_max(Self::highest_turn_index(&items), Ordering::SeqCst);
+        self.draw(&items);
+        Ok(self)
     }
 
     pub fn finish(&self) {

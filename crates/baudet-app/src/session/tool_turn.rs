@@ -151,7 +151,7 @@ impl AppState {
         }));
         // The tool loop owns model history. The sink writes display items only.
         let (history, summary, previous) = {
-            let mut active = self.active.lock().unwrap();
+            let mut active = self.sessions.active();
             active.messages.push(Msg::user(text));
             (active.messages.clone(), active.summary.clone(), active.previous_response_id.clone())
         };
@@ -330,7 +330,7 @@ impl AppState {
             }
         };
         {
-            let mut active = self.active.lock().unwrap();
+            let mut active = self.sessions.active();
             let mut messages = messages.into_iter().peekable();
             while let Some(message) = messages.next() {
                 if keep_tool_history_message(&message, messages.peek()) {
@@ -345,7 +345,7 @@ impl AppState {
         let replay = source.replay.into_inner().unwrap();
         if replay.folded > 0 {
             let retained = {
-                let active = self.active.lock().unwrap();
+                let active = self.sessions.active();
                 active
                     .messages
                     .strip_prefix(replay.prefix.as_slice())
@@ -700,7 +700,7 @@ impl Sink<'_> {
                 item: item.clone(),
             }));
         }
-        let mut active = self.app.active.lock().unwrap();
+        let mut active = self.app.sessions.active();
         let mut rows = self.app.rows.lock().unwrap();
         crate::Emitter::storing(&mut rows, &mut active.items, "th_1", &self.turn).completed(item);
     }

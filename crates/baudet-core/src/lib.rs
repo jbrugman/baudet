@@ -1,5 +1,6 @@
 //! Shared model requests, transcript items, and application events.
 
+pub mod completion;
 pub mod context;
 pub mod error;
 pub mod event;
@@ -11,6 +12,7 @@ pub mod msg;
 pub mod protocol;
 pub mod usage;
 
+pub use completion::{hide_completion_markers, FINAL_BLOCKED, FINAL_DONE};
 pub use context::{probe_changes, probe_git, ChangeKind, ChangedFile, GitMeta, SessionContext, GIT_PROBE_TIMEOUT};
 pub use error::CoreError;
 pub use event::{delta_method, ApprovalRequest, ThreadEvent};

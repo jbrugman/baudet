@@ -37,8 +37,7 @@ const ACTION_NUDGE: &str = "Your previous tool call was invalid. If the tool is 
 const CONTINUE_TURN: &str = "Continue the current request.";
 pub const MISSING_COMPLETION: &str =
     "The model still did not produce a usable answer or tool call after automatic recovery.";
-pub const FINAL_DONE: &str = "[[BAUDET_DONE]]";
-pub const FINAL_BLOCKED: &str = "[[BAUDET_BLOCKED]]";
+pub use baudet_core::completion::{hide_completion_markers, FINAL_BLOCKED, FINAL_DONE};
 const FINAL_MARKERS: [&str; 2] = [FINAL_DONE, FINAL_BLOCKED];
 
 pub fn is_retry_nudge(message: &Msg) -> bool {
@@ -173,18 +172,6 @@ pub fn filter_completion_delta(chunk: &str, pending: &mut String) -> String {
         .unwrap_or(0);
     let rest = pending.split_off(pending.len() - keep);
     std::mem::replace(pending, rest)
-}
-
-pub fn hide_completion_markers(text: &mut String) {
-    let trailing = FINAL_MARKERS.iter().any(|marker| text.trim_end().ends_with(marker));
-    for marker in FINAL_MARKERS {
-        if text.contains(marker) {
-            *text = text.replace(marker, "");
-        }
-    }
-    if trailing {
-        text.truncate(text.trim_end().len());
-    }
 }
 
 fn is_blankish(text: &str) -> bool {

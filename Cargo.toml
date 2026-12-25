@@ -1,12 +1,13 @@
 [workspace]
 resolver = "2"
-members = ["crates/baudet-core", "crates/baudet-provider", "crates/baudet-backend", "crates/baudet-agent", "crates/baudet-tool-port", "crates/baudet-app", "crates/baudet-store", "crates/baudet-settings", "crates/baudet-projects", "crates/baudet-tool", "crates/baudet-i18n", "crates/baudet-ui"]
+members = ["crates/baudet-core", "crates/baudet-provider", "crates/baudet-backend", "crates/baudet-agent", "crates/baudet-session", "crates/baudet-tool-port", "crates/baudet-app", "crates/baudet-store", "crates/baudet-settings", "crates/baudet-projects", "crates/baudet-tool", "crates/baudet-i18n", "crates/baudet-ui"]
 
 [workspace.dependencies]
 baudet-core = { path = "crates/baudet-core" }
 baudet-provider = { path = "crates/baudet-provider" }
 baudet-backend = { path = "crates/baudet-backend" }
 baudet-agent = { path = "crates/baudet-agent" }
+baudet-session = { path = "crates/baudet-session" }
 baudet-tool-port = { path = "crates/baudet-tool-port" }
 baudet-app = { path = "crates/baudet-app" }
 baudet-store = { path = "crates/baudet-store" }
