@@ -12,9 +12,10 @@ Bij de laatste controle was dit de stand:
 
 - Branch: `refactor`, na rebase op `main` (`a2479b7`) lokaal `ahead 13, behind 9` van `origin/refactor`; niet gepusht. `main` en `develop` zijn ongewijzigd.
 - Laatste gecontroleerde code-commit: `24523f9` (`plan: fase 4 geïmplementeerd`); de refactor-commits zijn zonder conflicts op `main` gerebased. Daarmee zijn alle functionaliteiten uit `main`, inclusief spraakdictatie (`crates/baudet-ui/src/speech/*`) en `speech_locale`, behouden. De oude PR #22-commits zijn nu `3e9ccd5`, `f17bbb4`, `087badb`, `23757c0`, `dd2a0a2`; fase 3/4 en documentatie zijn `7eb85c4`, `50f5894`, `2eb9c53`, `24523f9`.
-- Fase 0 is gestart, maar niet volledig afgerond. Fase 1 is als verticale proef geïmplementeerd. Fase 2, fase 3 en fase 4 zijn geïmplementeerd.
+- Fase 0 is gestart, maar niet volledig afgerond. Fase 1 is als verticale proef geïmplementeerd. Fase 2, fase 3 en fase 4 zijn geïmplementeerd; fase 5 is als compositiecontrole afgerond zonder productiecodewijzigingen.
 - De gebruiker heeft fase 3 afgerond verklaard op basis van een groene `cargo test --workspace --locked --no-fail-fast` buiten de Codex-sandbox. `cargo fmt --all -- --check` en `cargo clippy --workspace --all-targets --locked -- -D warnings` zijn op de gerebasede `refactor` (`24523f9`) groen.
 - Fase 4 is geïmplementeerd met `baudet-session` als sessiefacade en `AppState` als ongewijzigde publieke facade; de gerichte tests zijn groen. Na de rebase op `main` heeft de volledige workspace-test in deze harness dezelfde bekende Rosetta-/rechtenfouten in 4 targets, plus één timing-afwijking in `baudet-backend --test stream_closure` die geïsoleerd 9/9 groen is; de spraaktests (6/6) zijn groen. De groene workspace-run van de gebruiker blijft hiervoor de referentie.
+- Na de rebase zijn `cargo clean` + `cargo build --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings` en de spraaktests (6/6) groen; de workspace-test in deze harness heeft alleen de bekende 10 Rosetta-/rechtenfouten in 4 targets.
 - De settings→provider-wrapperdependency blijft bewust tijdelijk tot fase 6 en de volledige smoke-afsluiting blijft open; de wrapperdependency wordt pas in fase 6 verwijderd, na een aparte UI-migratie.
 - Bestaande front-end/egui-code blijft ongemoeid. Voor deze migratie zijn geen nieuwe front-end-wijzigingen toegestaan.
 
@@ -345,6 +346,15 @@ Provider, agent en sessie importeren geen `AppState`, UI of ACP. `baudet-app` is
 - Desktop en ACP gebruiken dezelfde bestaande applicatiefacade en events.
 - Bestaande app-, ACP- en persistentietests slagen.
 - De volledige mijlpaalcontroles uit sectie 4 zijn groen.
+
+### Vastgestelde compositie
+
+- `baudet-app/src/provider.rs` is de enige settings→endpoint→backend-compositie; zowel `baudet-ui/src/app.rs` als `baudet-app/src/acp.rs` gebruiken `endpoint_from_settings`, `configured_backend` en `AppState::new`.
+- `AppState` composeert `SessionManager`, `baudet-agent` en de bestaande toolports; `baudet-app/src/acp.rs` en `baudet-app/src/session/tool_turn.rs` blijven de enige turn-adapters.
+- `baudet-provider`, `baudet-agent` en `baudet-session` importeren geen `AppState`, UI of ACP.
+- Er zijn in deze fase geen egui-bestanden of productiecode gewijzigd; de resterende directe imports van lagere crates in `baudet-ui` zijn expliciet buiten scope en horen bij een latere, apart goedgekeurde UI-migratie.
+
+**Status:** fase 5 is als compositiecontrole afgerond zonder extra productiecode. `cargo fmt --all -- --check`, `cargo clean` + `cargo build --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings` en de spraaktests (6/6) zijn groen. `cargo test --workspace --locked --no-fail-fast` in deze harness heeft uitsluitend dezelfde 10 bekende Rosetta-/rechtenfouten in 4 targets als vóór fase 5; er zijn geen nieuwe failures en `baudet-backend --test stream_closure` is nu volledig groen. De volledige smoke-lijst uit sectie 4 en een eigen groene workspace-run van de gebruiker op de gerebasede `refactor` staan nog open, dus er wordt geen onvoorwaardelijke smoke-greenclaim gedaan.
 
 ### Rollback
 
