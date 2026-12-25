@@ -6,16 +6,16 @@ Dit document is een architectuurrichting en een gefaseerd uitvoeringsplan. Het i
 
 ### Feitelijke uitgangspositie
 
-**Peildatum:** 2026-12-19 21:54 CET (Europe/Amsterdam). De branch- en working-tree-status hieronder is een momentopname.
+**Peildatum:** 2026-12-20 (Europe/Amsterdam). De branch- en working-tree-status hieronder is een momentopname.
 
 Bij de laatste controle was dit de stand:
 
-- Branch: `develop`, lokaal `ahead 3` van `origin/develop`.
-- HEAD: `1aeb07e` (`bugfix context status`). Deze commit bevat een aparte contextstatus-bugfix en valt **niet** onder deze migratie. Die bug wordt niet opnieuw opgepakt.
-- De working tree bevat uncommitted fase-0-, fase-1- en fase-2-wijzigingen en dit untracked `plan.md`. Er is nog geen commit of nieuwe branch gemaakt.
-- Fase 0 is gestart, maar niet volledig afgerond. Fase 1 is als verticale proef geïmplementeerd. De gebruiker meldt dat de handmatige testrun overal groen is; de eerdere sandbox-/approvalblokkade is voor die handmatige run opgelost.
-- Fase 2 is op expliciete opdracht gestart. De neutrale `baudet-provider`-crate en een tijdelijke settings-compatibiliteitswrapper zijn geïmplementeerd; de definitieve verwijdering van de wrapperdependency volgt pas na een aparte UI-migratie.
-- Bestaande front-end/egui-code, inclusief de wijzigingen in `1aeb07e`, blijft ongemoeid. Voor deze migratie zijn geen nieuwe front-end-wijzigingen toegestaan.
+- Branch: `refactor`, gelijk aan `origin/refactor`. `main` en `develop` zijn ongewijzigd.
+- HEAD: `a1cb983` (`bugfix phase 3, english text`); fase 3 is geïmplementeerd in `d843982` en `a1cb983`.
+- Fase 0 is gestart, maar niet volledig afgerond. Fase 1 is als verticale proef geïmplementeerd. Fase 2 en fase 3 zijn geïmplementeerd.
+- De gebruiker heeft fase 3 afgerond verklaard op basis van een groene `cargo test --workspace --locked --no-fail-fast` buiten de Codex-sandbox. `cargo fmt --all -- --check` en `cargo clippy --workspace --all-targets --locked -- -D warnings` zijn op `a1cb983` groen.
+- De settings→provider-wrapperdependency blijft bewust tijdelijk tot fase 6 en de volledige smoke-afsluiting blijft open; de wrapperdependency wordt pas in fase 6 verwijderd, na een aparte UI-migratie.
+- Bestaande front-end/egui-code blijft ongemoeid. Voor deze migratie zijn geen nieuwe front-end-wijzigingen toegestaan.
 
 Aan het begin van fase 0 worden branch, HEAD en working tree opnieuw gecontroleerd met:
 
@@ -74,8 +74,10 @@ Dit is de map op basis van de huidige manifests en modules. De gewenste volgorde
 | `baudet-backend` | `Backend`, `SendRequest`, `TurnHandle`, HTTP/SSE, Responses/Chat-mapping, scripted backend en compatibele discovery-re-exports | `baudet-core`, `baudet-provider` |
 | `baudet-settings` | Settings/configuratie en een tijdelijke provider-compatibiliteitswrapper | `baudet-core`, `baudet-provider`, `baudet-store`, `baudet-i18n` |
 | `baudet-projects` | Projectcatalogus, permissions en tool-gate | `baudet-core`, `baudet-store` |
-| `baudet-tool` | Tools, approvals/sandboxing, MCP, git, maar ook `tool_loop`, `turn_source` en tool-transcriptlogica | `baudet-core`, `baudet-store` |
-| `baudet-app` | `AppState`, turn-orchestratie in `session/tool_turn.rs`, compaction, providerconfiguratie en ACP-adapter | `baudet-core`, `baudet-provider`, `baudet-backend`, `baudet-store`, `baudet-tool`, `baudet-settings`, `baudet-projects` |
+| `baudet-tool-port` | Neutrale tool-, resultaat- en runnercontracten | `baudet-core` |
+| `baudet-agent` | `tool_loop`, `turn_source`, call-extractor en agent-toolcontracten; geen concrete tools | `baudet-core`, `baudet-tool-port` |
+| `baudet-tool` | Tools, approvals/sandboxing, MCP, git, tool-transcriptlogica en tijdelijke re-exports naar `baudet-agent` | `baudet-core`, `baudet-store`, `baudet-agent`, `baudet-tool-port` |
+| `baudet-app` | `AppState`, sessielevenscyclus, turn-adapter in `session/tool_turn.rs`, compaction, providerconfiguratie en ACP-adapter | `baudet-core`, `baudet-agent`, `baudet-provider`, `baudet-backend`, `baudet-store`, `baudet-tool`, `baudet-settings`, `baudet-projects` |
 | `baudet-ui` | egui en directe imports van onder andere backend/scripted backend | `baudet-app` en meerdere lagere crates |
 
 Kernpunten voor de fasering:
@@ -274,6 +276,15 @@ De agentloop importeert geen concrete HTTP-, storage- of UI-module. `baudet-app`
 - Bestaande `tool_loop`-, `turn_source`-, retry-, sturings- en stop-tests slagen via de publieke interfaces.
 - Toolapprovals en sandboxing gebruiken nog steeds het bestaande pad.
 - De volledige mijlpaalcontroles uit sectie 4 zijn groen.
+
+### Geïmplementeerde fase-3-extractie
+
+- Nieuwe crates `baudet-agent` en `baudet-tool-port`; `tool_loop.rs` en `turn_source.rs` verhuisd naar `baudet-agent`, toolcontracten naar `baudet-tool-port`.
+- `baudet-tool` behoudt tijdelijke `pub use`-re-exports (`call_extractor`, `tool_loop`, `turn_source`, `tool::*`); bestaande consumers en testpaden blijven werken.
+- `baudet-app/src/session/tool_turn.rs` gebruikt de agentloop via poorten; `AppState` en `ThreadEvent` zijn niet gewijzigd.
+- `baudet-agent` en `baudet-tool-port` importeren geen `AppState`, `baudet-store`, `baudet-backend`, HTTP, egui of ACP.
+
+**Status:** fase 3 is door de gebruiker afgerond verklaard. `cargo fmt --all -- --check` en `cargo clippy --workspace --all-targets --locked -- -D warnings` zijn op `a1cb983` groen; `cargo test --workspace --locked --no-fail-fast` is door de gebruiker buiten de sandbox groen gerapporteerd. De clean build en de volledige smoke-lijst uit sectie 4 zijn voor deze commit niet opnieuw door Codex uitgevoerd; er wordt geen onvoorwaardelijke smoke-greenclaim gedaan.
 
 ### Rollback
 
