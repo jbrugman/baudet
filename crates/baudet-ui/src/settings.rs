@@ -16,6 +16,7 @@ pub enum SettingsCommand {
     Save(Box<Settings>),
     SaveAppearance(Appearance),
     SaveZoomFactor(f32),
+    SaveSidebarOpen { key: String, open: bool },
     SaveChatLayout { composer: i32, thinking: i32 },
     SaveReasoningVisibility(bool),
     LearnContext { key: String, tokens: u32 },
@@ -219,6 +220,7 @@ impl SettingsView {
         self.stored_context.right_divider = settings.right_divider;
         self.stored_context.right_panel_width = settings.right_panel_width;
         self.stored_context.diff_window_size = settings.diff_window_size;
+        self.stored_context.sidebar_open = settings.sidebar_open.clone();
         self.stored_context.files_divider = settings.files_divider;
         self.stored_context.composer_height = settings.composer_height;
         self.stored_context.thinking_height = settings.thinking_height;
@@ -285,6 +287,7 @@ impl SettingsView {
             right_divider: self.stored_context.right_divider,
             right_panel_width: self.stored_context.right_panel_width,
             diff_window_size: self.stored_context.diff_window_size,
+            sidebar_open: self.stored_context.sidebar_open.clone(),
             files_divider: self.stored_context.files_divider,
             composer_height: self.stored_context.composer_height,
             thinking_height: self.stored_context.thinking_height,
@@ -293,6 +296,10 @@ impl SettingsView {
             appearance: self.appearance(),
             zoom_factor: self.zoom_factor(),
         })
+    }
+
+    pub(crate) fn sidebar_open(&self) -> &std::collections::BTreeMap<String, bool> {
+        &self.stored_context.sidebar_open
     }
 
     pub(crate) fn zoom_factor(&self) -> f32 {

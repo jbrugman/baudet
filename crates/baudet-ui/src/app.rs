@@ -200,6 +200,8 @@ impl TranscriptApp {
         speech.set_locale(settings.speech_locale().map(str::to_owned));
         settings.set_speech_options(speech.supported(), Speech::available_locales());
         let dividers = settings.dividers();
+        let mut sidebar = sidebar;
+        sidebar.load_sidebar_open(settings.sidebar_open().clone());
         TranscriptApp {
             attachment: None,
             thinking_hidden: !settings.show_reasoning(),
@@ -492,7 +494,7 @@ impl TranscriptApp {
         let visible_right = (right * scale).floor();
         let mut intents = if self.show_sidebar {
             let max = budget - if self.show_filetree { visible_right } else { 0.0 };
-            panels::project_sidebar(ui, &mut self.sidebar, &mut left, visible_left, max)
+            panels::project_sidebar(ui, &mut self.sidebar, &mut left, visible_left, max, &self.settings_tx)
         } else {
             Vec::new()
         };
@@ -2918,6 +2920,84 @@ mod geometry_tests {
             assert_eq!(panel.size().x, width);
         }
     }
+
+    #[test]
+    fn given_a_collapsed_project_when_baudet_restarts_then_that_node_stays_collapsed_and_unknown_nodes_open() {
+        let root = tempfile::tempdir().unwrap();
+        let catalog = baudet_projects::Catalog::open(root.path()).unwrap();
+        let project = catalog.create_project("Fixture project").unwrap();
+        catalog.save_acp_session("session-1", "demo", Some(&project.id), 0, "Fixture session".into()).unwrap();
+        let start = |root: &std::path::Path| {
+            TranscriptApp::new_with_storage(
+                TranscriptApp::demo_backend(),
+                false,
+                false,
+                root.to_owned(),
+                SidebarModel::new(baudet_projects::Catalog::open(root).unwrap()),
+            )
+        };
+        let mut app = start(root.path());
+        let ctx = egui::Context::default();
+        let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0));
+        let paint_tree = |app: &mut TranscriptApp, ctx: &egui::Context, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(screen_rect), events, ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                let mut width = 260.0;
+                let visible = width;
+                let _ =
+                    crate::panels::project_sidebar(ui, &mut app.sidebar, &mut width, visible, 500.0, &app.settings_tx);
+            });
+            output.textures_delta.clear();
+            output
+        };
+        let has_text = |output: &egui::FullOutput, text: &str| {
+            output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == text))
+        };
+        let initial = paint_tree(&mut app, &ctx, Vec::new());
+        assert!(has_text(&initial, "Fixture session"), "a project starts open");
+        let header = initial
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Fixture project" => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .expect("the project header is visible");
+        for pressed in [true, false] {
+            paint_tree(
+                &mut app,
+                &ctx,
+                vec![
+                    egui::Event::PointerMoved(header),
+                    egui::Event::PointerButton {
+                        pos: header,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            )
+            .drop_without_applying_deltas();
+        }
+        assert!(!app.sidebar.is_sidebar_open(&project.id), "clicking the header collapses the project");
+        paint_tree(&mut app, &ctx, Vec::new()).drop_without_applying_deltas();
+
+        let file = baudet_settings::SettingsFile::at(root.path().join("settings.json"));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !file.read().settings().sidebar_open.contains_key(&project.id) {
+            assert!(std::time::Instant::now() < deadline, "the collapse choice must be persisted");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        drop(app);
+
+        let mut reopened = start(root.path());
+        let fresh_ctx = egui::Context::default();
+        let fresh = paint_tree(&mut reopened, &fresh_ctx, Vec::new());
+        assert!(!has_text(&fresh, "Fixture session"), "the chosen collapsed state is restored");
+        assert!(has_text(&fresh, Texts::get(Key::InboxNode)), "unknown nodes still start open");
+    }
 }
 
 #[cfg(test)]
@@ -3562,6 +3642,13 @@ fn settings_worker_loop(
                     let _ = report.send(SettingsEvent::Saved(Err(error)));
                 }
             }
+            SettingsCommand::SaveSidebarOpen { key, open } => {
+                let mut settings = file.read().settings().clone();
+                settings.set_sidebar_open(key, open);
+                if let Err(error) = file.write(&settings) {
+                    let _ = report.send(SettingsEvent::Saved(Err(error)));
+                }
+            }
             SettingsCommand::SaveAppearance(appearance) => {
                 let mut settings = file.read().settings().clone();
                 settings.appearance = appearance;
@@ -3588,6 +3675,7 @@ fn settings_worker_loop(
                 settings.show_reasoning = current.settings().show_reasoning;
                 settings.appearance = current.settings().appearance;
                 settings.zoom_factor = current.settings().zoom_factor;
+                settings.sidebar_open = current.settings().sidebar_open.clone();
                 settings.learned_context_windows = current.settings().learned_context_windows.clone();
                 settings.listed_context_windows = current.settings().listed_context_windows.clone();
                 let outcome = file.write(&settings);

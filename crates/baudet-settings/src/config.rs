@@ -155,6 +155,8 @@ pub struct Settings {
     pub speech_locale: Option<String>,
     pub appearance: Appearance,
     pub zoom_factor: f32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sidebar_open: BTreeMap<String, bool>,
 }
 
 fn parse_language<'de, D>(deserializer: D) -> Result<Language, D::Error>
@@ -211,6 +213,7 @@ impl Default for Settings {
             speech_locale: None,
             appearance: Appearance::default(),
             zoom_factor: 1.0,
+            sidebar_open: BTreeMap::new(),
         }
     }
 }
@@ -228,6 +231,18 @@ pub const DEFAULT_MAX_PARALLEL_TURNS: u32 = 1;
 pub const DEFAULT_SYSTEM_PROMPT: &str = "You are Baudet, an accurate, critical coding assistant. Tests protect intended behavior. Change tests only when requirements changed or the test is objectively incorrect. Answer briefly and factually.";
 
 impl Settings {
+    pub fn is_sidebar_open(&self, key: &str) -> bool {
+        self.sidebar_open.get(key).copied().unwrap_or(true)
+    }
+
+    pub fn set_sidebar_open(&mut self, key: String, open: bool) {
+        if open {
+            self.sidebar_open.remove(&key);
+        } else {
+            self.sidebar_open.insert(key, false);
+        }
+    }
+
     pub fn resolved_key(&self) -> Option<String> {
         Self::resolve_key(self.api_key.as_deref(), &self.api_key_env_var)
     }
@@ -746,5 +761,31 @@ mod tests {
         assert_eq!(read.base_url, "http://studio:8000/v1");
         assert_eq!(read.model, None);
         assert_eq!(read, Settings { base_url: "http://studio:8000/v1".into(), ..Default::default() });
+    }
+
+    #[test]
+    fn given_settings_without_sidebar_state_when_a_node_is_unknown_then_it_starts_open() {
+        let loaded: Settings = serde_json::from_str(r#"{"language":"nl"}"#).unwrap();
+        assert!(loaded.is_sidebar_open("project-1"));
+        assert!(loaded.is_sidebar_open("Unassigned"));
+        assert!(!serde_json::to_string(&loaded).unwrap().contains("sidebar_open"));
+    }
+
+    #[test]
+    fn given_a_collapsed_project_when_the_choice_is_saved_and_reloaded_then_exact_state_is_restored() {
+        let mut settings = Settings::default();
+        settings.set_sidebar_open("project-1".into(), false);
+        settings.set_sidebar_open("Unassigned".into(), false);
+
+        let reloaded: Settings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert!(!reloaded.is_sidebar_open("project-1"));
+        assert!(!reloaded.is_sidebar_open("Unassigned"));
+        assert!(reloaded.is_sidebar_open("project-2"));
+
+        let mut reopened = reloaded;
+        reopened.set_sidebar_open("project-1".into(), true);
+        assert!(reopened.is_sidebar_open("project-1"));
+        assert!(!reopened.is_sidebar_open("Unassigned"));
+        assert!(!serde_json::to_string(&reopened).unwrap().contains("project-1"));
     }
 }
