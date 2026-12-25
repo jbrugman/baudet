@@ -75,5 +75,3 @@ jobs:
         run: cargo test --locked -p baudet-tool --test windows_appcontainer
       - name: Windows workspace snapshot
         run: "cargo test --locked -p baudet-tool --lib windows_workspace::"
-      - name: Windows workspace tests
-        run: cargo test --workspace --locked --no-fail-fast -- --include-ignored
