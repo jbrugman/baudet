@@ -10,10 +10,11 @@ Dit document is een architectuurrichting en een gefaseerd uitvoeringsplan. Het i
 
 Bij de laatste controle was dit de stand:
 
-- Branch: `refactor`, gelijk aan `origin/refactor`. `main` en `develop` zijn ongewijzigd.
-- HEAD: `a1cb983` (`bugfix phase 3, english text`); fase 3 is geïmplementeerd in `d843982` en `a1cb983`.
-- Fase 0 is gestart, maar niet volledig afgerond. Fase 1 is als verticale proef geïmplementeerd. Fase 2 en fase 3 zijn geïmplementeerd.
-- De gebruiker heeft fase 3 afgerond verklaard op basis van een groene `cargo test --workspace --locked --no-fail-fast` buiten de Codex-sandbox. `cargo fmt --all -- --check` en `cargo clippy --workspace --all-targets --locked -- -D warnings` zijn op `a1cb983` groen.
+- Branch: `refactor`, lokaal `ahead 3` van `origin/refactor`. `main` en `develop` zijn ongewijzigd.
+- HEAD: `d99970f` (`fase 4: sessieleven extraheren naar SessionManager`); fase 3 is geïmplementeerd in `d843982` en `a1cb983`, fase 4 in `d99970f`.
+- Fase 0 is gestart, maar niet volledig afgerond. Fase 1 is als verticale proef geïmplementeerd. Fase 2, fase 3 en fase 4 zijn geïmplementeerd.
+- De gebruiker heeft fase 3 afgerond verklaard op basis van een groene `cargo test --workspace --locked --no-fail-fast` buiten de Codex-sandbox. `cargo fmt --all -- --check` en `cargo clippy --workspace --all-targets --locked -- -D warnings` zijn op `d99970f` groen.
+- Fase 4 is geïmplementeerd met `baudet-session` als sessiefacade en `AppState` als ongewijzigde publieke facade; de gerichte tests zijn groen. De volledige workspace-test in deze harness heeft dezelfde 10 bekende Rosetta-/rechtenfouten in 4 targets als vóór fase 4, zonder nieuwe failures; de groene workspace-run van de gebruiker blijft hiervoor de referentie.
 - De settings→provider-wrapperdependency blijft bewust tijdelijk tot fase 6 en de volledige smoke-afsluiting blijft open; de wrapperdependency wordt pas in fase 6 verwijderd, na een aparte UI-migratie.
 - Bestaande front-end/egui-code blijft ongemoeid. Voor deze migratie zijn geen nieuwe front-end-wijzigingen toegestaan.
 
@@ -68,7 +69,7 @@ Dit is de map op basis van de huidige manifests en modules. De gewenste volgorde
 
 | Crate | Huidige eigenaar | Interne afhankelijkheden |
 |---|---|---|
-| `baudet-core` | Delen van protocol, items, messages en events | geen interne crate |
+| `baudet-core` | Delen van protocol, items, messages, events en completionmarkers | geen interne crate |
 | `baudet-provider` | Model listing, endpointnormalisatie, credentials, protocol-dialecten en discovery | geen interne crate |
 | `baudet-store` | `Session`, `Transcript`, repository/rollout, contextlimits, paging | `baudet-core` |
 | `baudet-backend` | `Backend`, `SendRequest`, `TurnHandle`, HTTP/SSE, Responses/Chat-mapping, scripted backend en compatibele discovery-re-exports | `baudet-core`, `baudet-provider` |
@@ -77,7 +78,8 @@ Dit is de map op basis van de huidige manifests en modules. De gewenste volgorde
 | `baudet-tool-port` | Neutrale tool-, resultaat- en runnercontracten | `baudet-core` |
 | `baudet-agent` | `tool_loop`, `turn_source`, call-extractor en agent-toolcontracten; geen concrete tools | `baudet-core`, `baudet-tool-port` |
 | `baudet-tool` | Tools, approvals/sandboxing, MCP, git, tool-transcriptlogica en tijdelijke re-exports naar `baudet-agent` | `baudet-core`, `baudet-store`, `baudet-agent`, `baudet-tool-port` |
-| `baudet-app` | `AppState`, sessielevenscyclus, turn-adapter in `session/tool_turn.rs`, compaction, providerconfiguratie en ACP-adapter | `baudet-core`, `baudet-agent`, `baudet-provider`, `baudet-backend`, `baudet-store`, `baudet-tool`, `baudet-settings`, `baudet-projects` |
+| `baudet-session` | `SessionManager`: laden, opslaan, wisselen, paging en compaction-commit van de actieve sessie | `baudet-core`, `baudet-store` |
+| `baudet-app` | `AppState`-facade, turn-adapter in `session/tool_turn.rs`, compactionbeleid, providerconfiguratie en ACP-adapter | `baudet-core`, `baudet-agent`, `baudet-session`, `baudet-provider`, `baudet-backend`, `baudet-store`, `baudet-tool`, `baudet-settings`, `baudet-projects` |
 | `baudet-ui` | egui en directe imports van onder andere backend/scripted backend | `baudet-app` en meerdere lagere crates |
 
 Kernpunten voor de fasering:
@@ -309,6 +311,16 @@ De oude `ToolLoop`/`TurnSource`-paden en de `AppState`-facade opnieuw als produc
 - Bestaande JSONL/rollout-fixtures worden zonder conversie gelezen en geschreven.
 - Summary, `previous_response_id`, persisted boundaries, paging en compaction blijven correct.
 - Bestaande persistence-, store-, compaction- en projecttests slagen.
+
+### Geïmplementeerde fase-4-extractie
+
+- Nieuwe crate `baudet-session` met `SessionManager`, die `transcript`, `active` en `project` bezit en laden, opslaan, wisselen, paging, compaction-commit en storage-attach implementeert.
+- `AppState` behoudt exact dezelfde publieke facade en display-state (`rows`); sessiemethoden delegeren naar `SessionManager`. De turn-adapter in `session/tool_turn.rs` gebruikt `sessions.active()`.
+- De pure completionmarker-helper verhuisde naar `baudet-core::completion` en blijft via `baudet_agent::tool_loop` gereëxporteerd, zodat `baudet-session` geen afhankelijkheid op `baudet-agent` heeft.
+- `baudet-store` blijft de enige storage-implementatie; er is geen nieuw opslagformaat, database of conversie.
+- Vijf BDD-tests op `SessionManager` dekken herstel van messages/`previous_response_id`, wisselen van project en storage, paging zonder duplicaten, compaction-commit en marker-sanitizing.
+
+**Status:** fase 4 is geïmplementeerd. `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, de unit-tests van `baudet-session`, `baudet-core`, `baudet-store` en `baudet-app`, en de bestaande `persistence`-, `history`-, `reducer`- en `turn_flow`-tests zijn groen. De volledige workspace-test in deze harness vertoont uitsluitend dezelfde 10 bekende Rosetta-/rechtenfouten in 4 targets als vóór deze fase; er zijn geen nieuwe failures. De clean build, volledige smoke-lijst en een eigen groene workspace-run van de gebruiker voor `d99970f` staan nog open, dus er wordt geen onvoorwaardelijke mijlpaal-greenclaim gedaan.
 
 ### Rollback
 
