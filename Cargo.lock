@@ -181,7 +181,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "baudet-agent"
-version = "0.1.34"
+version = "0.1.35"
 dependencies = [
  "baudet-core",
  "baudet-tool",
@@ -261,7 +261,7 @@ dependencies = [
 
 [[package]]
 name = "baudet-provider"
-version = "0.1.34"
+version = "0.1.35"
 dependencies = [
  "reqwest",
  "serde",
@@ -271,7 +271,7 @@ dependencies = [
 
 [[package]]
 name = "baudet-session"
-version = "0.1.34"
+version = "0.1.35"
 dependencies = [
  "baudet-core",
  "baudet-store",
@@ -326,7 +326,7 @@ dependencies = [
 
 [[package]]
 name = "baudet-tool-port"
-version = "0.1.34"
+version = "0.1.35"
 dependencies = [
  "baudet-core",
  "serde_json",
