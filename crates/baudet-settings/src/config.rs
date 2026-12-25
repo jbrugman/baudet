@@ -151,6 +151,8 @@ pub struct Settings {
     pub thinking_height: i32,
     #[serde(deserialize_with = "parse_language")]
     pub language: Language,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speech_locale: Option<String>,
     pub appearance: Appearance,
     pub zoom_factor: f32,
 }
@@ -206,6 +208,7 @@ impl Default for Settings {
             composer_height: 0,
             thinking_height: 0,
             language: Language::default(),
+            speech_locale: None,
             appearance: Appearance::default(),
             zoom_factor: 1.0,
         }
@@ -361,6 +364,14 @@ mod tests {
         let read: Settings = serde_json::from_str(json).unwrap();
         assert_eq!(read.language, Language::En);
         assert_eq!(read.model.as_deref(), Some("gemma"));
+    }
+
+    #[test]
+    fn given_an_older_settings_file_when_read_then_speech_locale_follows_the_system_language() {
+        let json = r#"{"base_url":"http://studio:8000/v1","model":"gemma"}"#;
+        let read: Settings = serde_json::from_str(json).expect("older settings without a speech locale still load");
+        assert_eq!(read.speech_locale, None);
+        assert!(!serde_json::to_string(&read).unwrap().contains("speech_locale"));
     }
 
     #[test]

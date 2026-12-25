@@ -13,6 +13,7 @@ use crate::panels::{self, Changes, SidebarIntent, Workspace, NO_FOLDER, NO_READ}
 use crate::rows::Row;
 use crate::settings::{self, SettingsCommand, SettingsEvent, SettingsView};
 use crate::sidebar::SidebarModel;
+use crate::speech::{dictated_text, Speech, SpeechEvent};
 use baudet_app::provider::{configured_backend, endpoint_from_settings};
 use baudet_app::session::{pump, ContextStatus};
 use baudet_app::AppState;
@@ -101,6 +102,9 @@ pub struct TranscriptApp {
     shell_output_visible: bool,
     help: Option<bool>,
     input: String,
+    speech: Speech,
+    dictation_base: String,
+    status_before_dictation: Option<String>,
     rows: Vec<Row>,
     busy: bool,
     status: String,
@@ -192,6 +196,9 @@ impl TranscriptApp {
             std::thread::spawn(move || settings_worker_loop(settings_rx, report_tx, configure, writable_settings));
         let mut settings = SettingsView::new();
         settings.load(&settings_file);
+        let mut speech = Speech::new();
+        speech.set_locale(settings.speech_locale().map(str::to_owned));
+        settings.set_speech_options(speech.supported(), Speech::available_locales());
         let dividers = settings.dividers();
         TranscriptApp {
             attachment: None,
@@ -199,6 +206,9 @@ impl TranscriptApp {
             shell_output_visible: false,
             help: None,
             input: String::new(),
+            speech,
+            dictation_base: String::new(),
+            status_before_dictation: None,
             rows: Vec::new(),
             busy: false,
             status: "idle".to_string(),
@@ -404,6 +414,9 @@ impl TranscriptApp {
     }
 
     fn paint_layout(&mut self, ui: &mut egui::Ui) {
+        if self.active_tab.is_some_and(|tab| tab != Tab::Chat) && self.speech.listening() {
+            self.speech.stop();
+        }
         let mut menu_frame = egui::Frame::side_top_panel(ui.style());
         if ui.visuals().dark_mode {
             menu_frame = menu_frame.fill(palette::FIELD_ALT);
@@ -513,6 +526,9 @@ impl TranscriptApp {
             if let SettingsEvent::ConnectionChanged(problem) = &event {
                 self.server_turn = problem.is_none();
                 self.fell_back.clone_from(problem);
+            }
+            if let SettingsEvent::Saved(Ok(())) = &event {
+                self.speech.set_locale(self.settings.speech_locale().map(str::to_owned));
             }
             self.settings.apply_event(event);
         }
@@ -1209,14 +1225,18 @@ impl TranscriptApp {
         let can_start = can_submit && !self.busy;
         let can_steer = can_submit && self.busy && !stopping && !self.input.trim().is_empty();
         let send_label = if self.busy { Key::SteerButton } else { Key::SendButton };
-        let (send_clicked, compact_clicked, stop_clicked) = ui
+        let has_mic = self.speech.supported();
+        let (send_clicked, compact_clicked, stop_clicked, mic_clicked) = ui
             .horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing = palette::ACTION_SPACING;
                 let stop_text = Texts::get(Key::StopButton);
                 let font = egui::TextStyle::Button.resolve(ui.style());
-                let text_width = ui.painter().layout_no_wrap(stop_text.to_owned(), font, palette::TEXT).size().x;
+                let text_width =
+                    ui.painter().layout_no_wrap(stop_text.to_owned(), font.clone(), palette::TEXT).size().x;
                 let stop_width = (text_width + 2.0 * ui.spacing().button_padding.x).max(ui.spacing().interact_size.x);
-                let left_width = (ui.available_width() - stop_width - ui.spacing().item_spacing.x).max(0.0);
+                let mic_width = (font.size + 2.0 * ui.spacing().button_padding.y).max(22.0);
+                let right_width = stop_width + if has_mic { mic_width + ui.spacing().item_spacing.x } else { 0.0 };
+                let left_width = (ui.available_width() - right_width - ui.spacing().item_spacing.x).max(0.0);
                 let (send, compact) = ui
                     .allocate_ui_with_layout(
                         egui::vec2(left_width, 0.0),
@@ -1243,15 +1263,80 @@ impl TranscriptApp {
                         },
                     )
                     .inner;
+                let mic = if has_mic {
+                    let listening = self.speech.listening();
+                    ui.push_id("dictate-button", |ui| {
+                        let mut button =
+                            egui::Button::new("").min_size(egui::vec2(mic_width, mic_width)).selected(listening);
+                        if listening {
+                            button = button.stroke(egui::Stroke::new(1.0, palette::DIFF_REMOVED));
+                        }
+                        let response = ui.add(button);
+                        let ink = if listening { palette::DIFF_REMOVED } else { palette::TEXT };
+                        draw_microphone_icon(ui, response.rect, ink);
+                        Some(
+                            response
+                                .on_hover_text(Texts::get(if listening {
+                                    Key::DictateStopButton
+                                } else {
+                                    Key::DictateButton
+                                }))
+                                .clicked(),
+                        )
+                    })
+                    .inner
+                } else {
+                    None
+                };
                 let stop = ui
                     .add_enabled(self.busy, egui::Button::new(stop_text).min_size(egui::vec2(stop_width, 0.0)))
                     .clicked();
-                (send, compact, stop)
+                (send, compact, stop, mic)
             })
             .inner;
         if compact_clicked {
             self.start_compaction();
             ui.request_repaint();
+        }
+        if mic_clicked == Some(true) {
+            if self.speech.listening() {
+                self.speech.stop();
+            } else {
+                match self.speech.start(ui.ctx()) {
+                    Ok(()) => {
+                        self.dictation_base = self.input.clone();
+                        self.status_before_dictation =
+                            Some(std::mem::replace(&mut self.status, Texts::get(Key::Listening).to_owned()));
+                    }
+                    Err(error) => self.status = error,
+                }
+            }
+            ui.request_repaint();
+        }
+        while let Some(event) = self.speech.poll() {
+            match event {
+                SpeechEvent::Transcript(text) => {
+                    self.input = dictated_text(&self.dictation_base, &text);
+                    ui.request_repaint();
+                }
+                SpeechEvent::Finished => {
+                    self.dictation_base.clear();
+                    if self.status == Texts::get(Key::Listening) {
+                        if let Some(status) = self.status_before_dictation.take() {
+                            self.status = status;
+                        }
+                    } else {
+                        self.status_before_dictation = None;
+                    }
+                    ui.request_repaint();
+                }
+                SpeechEvent::Error(message) => {
+                    self.dictation_base.clear();
+                    self.status_before_dictation = None;
+                    self.status = message;
+                    ui.request_repaint();
+                }
+            }
         }
 
         self.thinking_dock(ui);
@@ -1299,6 +1384,8 @@ impl TranscriptApp {
             }
         }
         if (send_clicked || send_requested) && can_steer {
+            self.speech.stop();
+            self.dictation_base.clear();
             self.compaction = None;
             let text = std::mem::take(&mut self.input);
             if let Err(mpsc::SendError(Intent::Steer { text, .. })) =
@@ -1314,6 +1401,8 @@ impl TranscriptApp {
             && !self.loading
             && (!self.input.trim().is_empty() || self.attachment.is_some())
         {
+            self.speech.stop();
+            self.dictation_base.clear();
             self.compaction = None;
             let text = std::mem::take(&mut self.input);
             let image = self.attachment.take().map(|attachment| attachment.image);
@@ -1322,10 +1411,25 @@ impl TranscriptApp {
             self.status = Texts::get(Key::TurnStarting).to_owned();
         }
         if stop_clicked {
+            self.speech.stop();
+            self.dictation_base.clear();
             let _ = self.intents.send(Intent::Stop);
             self.status = Texts::get(Key::Stopping).to_owned();
         }
     }
+}
+
+fn draw_microphone_icon(ui: &egui::Ui, rect: egui::Rect, ink: egui::Color32) {
+    let center = rect.center();
+    let scale = rect.height() / 24.0;
+    let stroke = egui::Stroke::new(1.5, ink);
+    let p = |x: f32, y: f32| egui::pos2(center.x + x * scale, center.y + y * scale);
+    let capsule = egui::Rect::from_min_max(p(-3.0, -8.0), p(3.0, 1.0));
+    ui.painter().rect(capsule, 3.0 * scale, egui::Color32::TRANSPARENT, stroke, egui::StrokeKind::Inside);
+    let arc = [p(-7.0, -1.0), p(-6.0, 4.0), p(0.0, 7.0), p(6.0, 4.0), p(7.0, -1.0)];
+    ui.painter().add(egui::Shape::line(arc.to_vec(), stroke));
+    ui.painter().line_segment([p(0.0, 7.0), p(0.0, 10.0)], stroke);
+    ui.painter().line_segment([p(-4.0, 10.0), p(4.0, 10.0)], stroke);
 }
 
 impl TranscriptApp {
@@ -1407,6 +1511,7 @@ impl eframe::App for TranscriptApp {
 
 impl Drop for TranscriptApp {
     fn drop(&mut self) {
+        self.speech.stop();
         let _ = self.intents.send(Intent::Quit);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -2566,6 +2671,176 @@ mod geometry_tests {
             app.thinking_hidden = false;
             app.dividers.thinking = 0;
         }
+    }
+
+    fn composer_paint(app: &mut TranscriptApp, ctx: &egui::Context, events: Vec<egui::Event>) -> egui::FullOutput {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui(raw, |ui| app.paint(ui))
+    }
+
+    fn stop_button_frame(out: &egui::FullOutput) -> egui::Rect {
+        let label = Texts::get(Key::StopButton);
+        let center = out
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => Some(text.visual_bounding_rect().center()),
+                _ => None,
+            })
+            .unwrap();
+        out.shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(frame) if frame.corner_radius.nw > 0 && frame.rect.contains(center) => {
+                    Some(frame.rect)
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.area().total_cmp(&b.area()))
+            .unwrap()
+    }
+
+    fn mic_button_frame(out: &egui::FullOutput) -> Option<egui::Rect> {
+        let stop = stop_button_frame(out);
+        out.shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(frame)
+                    if frame.corner_radius.nw > 0
+                        && stop.left() - frame.rect.right() >= 4.0
+                        && stop.left() - frame.rect.right() <= palette::ACTION_SPACING.x
+                        && (frame.rect.top() - stop.top()).abs() < 5.0
+                        && (frame.rect.height() - stop.height()).abs() < 6.0 =>
+                {
+                    Some(frame.rect)
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.area().total_cmp(&b.area()))
+    }
+
+    fn click_at(ctx: &egui::Context, app: &mut TranscriptApp, pos: egui::Pos2) {
+        composer_paint(
+            app,
+            ctx,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    pressed: true,
+                    button: egui::PointerButton::Primary,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        )
+        .drop_without_applying_deltas();
+        composer_paint(
+            app,
+            ctx,
+            vec![egui::Event::PointerButton {
+                pos,
+                pressed: false,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        )
+        .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn given_speech_support_when_the_composer_is_painted_then_the_microphone_button_sits_next_to_stop() {
+        let (_root, mut app) = isolated_app();
+        let (speech, _events) = crate::speech::Speech::test_double(true);
+        app.speech = speech;
+        let ctx = egui::Context::default();
+        palette::install(&ctx);
+        let out = composer_paint(&mut app, &ctx, Vec::new());
+        let stop = stop_button_frame(&out);
+        let mic = mic_button_frame(&out).expect("supported speech must show a microphone button");
+        assert!(stop.left() - mic.right() <= palette::ACTION_SPACING.x);
+        assert!((mic.height() - stop.height()).abs() < 6.0);
+        assert!(out
+            .shapes
+            .iter()
+            .any(|shape| matches!(shape.shape, egui::Shape::LineSegment { .. }) && shape.clip_rect.contains_rect(mic)));
+        out.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn given_active_dictation_when_recognition_fails_then_the_status_explains_it_and_listening_stops() {
+        let (_root, mut app) = isolated_app();
+        let (speech, _events) = crate::speech::Speech::test_double(true);
+        app.speech = speech;
+        let ctx = egui::Context::default();
+        palette::install(&ctx);
+        let out = composer_paint(&mut app, &ctx, Vec::new());
+        let mic = mic_button_frame(&out).unwrap().center();
+        out.drop_without_applying_deltas();
+        click_at(&ctx, &mut app, mic);
+        assert!(app.speech.listening());
+
+        app.speech.emit(crate::speech::SpeechEvent::Error(Texts::get(Key::SpeechFailed).to_owned()));
+        composer_paint(&mut app, &ctx, Vec::new()).drop_without_applying_deltas();
+        assert!(!app.speech.listening());
+        assert_eq!(app.header_status(), Texts::get(Key::SpeechFailed));
+    }
+
+    #[test]
+    fn given_no_speech_support_when_the_composer_is_painted_then_no_microphone_button_appears() {
+        let (_root, mut app) = isolated_app();
+        let (speech, _events) = crate::speech::Speech::test_double(false);
+        app.speech = speech;
+        let ctx = egui::Context::default();
+        palette::install(&ctx);
+        let out = composer_paint(&mut app, &ctx, Vec::new());
+        assert_eq!(mic_button_frame(&out), None, "unsupported speech must not show a microphone button");
+        out.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn given_speech_support_when_the_microphone_is_clicked_twice_then_listening_starts_and_stops() {
+        let (_root, mut app) = isolated_app();
+        let (speech, _events) = crate::speech::Speech::test_double(true);
+        app.speech = speech;
+        let ctx = egui::Context::default();
+        palette::install(&ctx);
+        let out = composer_paint(&mut app, &ctx, Vec::new());
+        let mic = mic_button_frame(&out).unwrap().center();
+        out.drop_without_applying_deltas();
+
+        assert!(!app.speech.listening());
+        click_at(&ctx, &mut app, mic);
+        assert!(app.speech.listening());
+        assert_eq!(app.header_status(), Texts::get(Key::Listening));
+        click_at(&ctx, &mut app, mic);
+        assert!(!app.speech.listening());
+    }
+
+    #[test]
+    fn given_active_dictation_when_transcripts_and_completion_arrive_then_they_update_the_composer() {
+        let (_root, mut app) = isolated_app();
+        let (speech, _events) = crate::speech::Speech::test_double(true);
+        app.speech = speech;
+        let ctx = egui::Context::default();
+        palette::install(&ctx);
+        app.input = "Please ".into();
+        let out = composer_paint(&mut app, &ctx, Vec::new());
+        let mic = mic_button_frame(&out).unwrap().center();
+        out.drop_without_applying_deltas();
+        click_at(&ctx, &mut app, mic);
+        app.speech.emit(crate::speech::SpeechEvent::Transcript("show the diff".into()));
+        composer_paint(&mut app, &ctx, Vec::new()).drop_without_applying_deltas();
+        assert_eq!(app.input, "Please show the diff");
+        assert!(app.speech.listening());
+
+        app.speech.emit(crate::speech::SpeechEvent::Finished);
+        composer_paint(&mut app, &ctx, Vec::new()).drop_without_applying_deltas();
+        assert_eq!(app.input, "Please show the diff");
+        assert!(!app.speech.listening());
     }
 
     #[test]
