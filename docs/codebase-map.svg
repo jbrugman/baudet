@@ -65,7 +65,7 @@
   <text x="400" y="544" text-anchor="middle" font-size="14" font-weight="700" fill="#334155">baudet-tool</text>
   <text x="400" y="565" text-anchor="middle" font-size="12" fill="#475569">read_file · edit_file · patch (tolerant matching)</text>
   <text x="400" y="585" text-anchor="middle" font-size="12" fill="#475569">command_policy · execute_tool · Git · MCP</text>
-  <text x="400" y="605" text-anchor="middle" font-size="12" fill="#475569">approvals · sandboxing · re-exports to agent</text>
+  <text x="400" y="605" text-anchor="middle" font-size="12" fill="#475569">approvals · sandboxing · policy gates</text>
 
   <!-- Backend -->
   <rect x="640" y="520" width="380" height="96" rx="8" fill="#e0f5f1" stroke="#2bb3a3" stroke-width="2"/>
@@ -89,7 +89,7 @@
 
   <rect x="430" y="750" width="170" height="90" rx="8" fill="#fbe9f1" stroke="#c05b8a" stroke-width="2"/>
   <text x="515" y="776" text-anchor="middle" font-size="12" font-weight="700" fill="#334155">baudet-settings</text>
-  <text x="515" y="797" text-anchor="middle" font-size="10.5" fill="#475569">config · provider wrapper</text>
+  <text x="515" y="797" text-anchor="middle" font-size="10.5" fill="#475569">config · settings store</text>
   <text x="515" y="816" text-anchor="middle" font-size="10.5" fill="#475569">endpoint · model windows</text>
 
   <rect x="640" y="750" width="170" height="90" rx="8" fill="#fbe9e8" stroke="#d9534f" stroke-width="2"/>

@@ -338,11 +338,13 @@ version = "0.1.34"
 dependencies = [
  "arboard",
  "base64 0.22.1",
+ "baudet-agent",
  "baudet-app",
  "baudet-backend",
  "baudet-core",
  "baudet-i18n",
  "baudet-projects",
+ "baudet-provider",
  "baudet-settings",
  "baudet-store",
  "baudet-tool",

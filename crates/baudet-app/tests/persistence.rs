@@ -606,7 +606,7 @@ fn given_an_unfinished_model_reply_when_the_retry_stalls_then_status_reports_it_
         )
         .unwrap();
 
-    assert_eq!(status.as_deref(), Some(baudet_tool::tool_loop::MISSING_COMPLETION));
+    assert_eq!(status.as_deref(), Some(baudet_agent::tool_loop::MISSING_COMPLETION));
     assert_eq!(mentions_exact(&state, "Ik lees het bestand."), 1);
     assert_eq!(mentions_exact(&state, "Ik ga het bestand zo lezen."), 0);
     assert!(!state.rows().iter().any(|item| matches!(item, Item::Error(_))));
@@ -972,7 +972,7 @@ fn given_a_read_and_edit_in_one_batch_when_a_new_instruction_scope_is_found_then
     std::fs::write(&file, "original").unwrap();
     let edit = r#"{"tool":"edit_file","arguments":{"file":"nested/example.txt","edits":[{"old_text":"original","new_text":"updated"}]}}"#;
     let read = r#"{"tool":"read_file","arguments":{"file":"nested/example.txt"}}"#;
-    let tag = baudet_tool::turn_source::FENCE_TAG;
+    let tag = baudet_agent::turn_source::FENCE_TAG;
     let batch = format!("```{tag}\n[{read},{edit}]\n```");
     let fixture = format!("```{tag}\n{edit}\n```");
     let completed = |turn: &str, text: &str| {
@@ -1233,9 +1233,9 @@ fn mcp_is_advertised_and_approved_without_project_write_access() {
 #[test]
 fn given_two_native_tool_calls_when_responses_continues_then_the_verification_tool_runs_in_the_same_turn() {
     use baudet_app::session::tool_turn::ToolTurn;
-    use baudet_backend::protocol::Protocol;
     use baudet_backend::transport::{Credential, Endpoint, ResponsesBackend};
     use baudet_projects::{FolderPermission, Permissions, Project};
+    use baudet_provider::Protocol;
     use baudet_tool::mcp::McpServers;
     use serde_json::{json, Value};
     use std::io::{BufRead, BufReader, Read, Write};

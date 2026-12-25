@@ -239,7 +239,7 @@ fn check_file_turn(decision: Option<&str>) {
             {"tool":"read_file","arguments":{"file":"../outside.txt"}}
         ]);
         reasoning_chunk(&mut socket);
-        finish_chat(&mut socket, &format!("```{}\n{reads}\n```", baudet_tool::turn_source::FENCE_TAG));
+        finish_chat(&mut socket, &format!("```{}\n{reads}\n```", baudet_agent::turn_source::FENCE_TAG));
         drop(socket);
 
         let (mut socket, request) = accept_request(&listener);

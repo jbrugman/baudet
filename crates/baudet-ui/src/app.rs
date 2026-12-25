@@ -17,14 +17,13 @@ use crate::speech::{dictated_text, Speech, SpeechEvent};
 use baudet_app::provider::{configured_backend, endpoint_from_settings};
 use baudet_app::session::{pump, ContextStatus};
 use baudet_app::AppState;
-use baudet_backend::protocol::Protocol;
 use baudet_backend::scripted::{Script, ScriptedBackend};
 use baudet_backend::transport::Endpoint;
 use baudet_backend::Backend;
 use baudet_core::{AgentMessageItem, Item, ItemStatus, ThreadEvent};
 use baudet_i18n::{Key, Texts};
+use baudet_provider::{ListingError, Model, Protocol, Provider};
 use baudet_settings::config::Appearance;
-use baudet_settings::Provider;
 use eframe::egui;
 use egui::{CentralPanel, ColorImage, Frame, Id, Panel, ScrollArea, UiBuilder};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -571,13 +570,13 @@ impl TranscriptApp {
                 self.scroll_restore = None;
             }
             self.status = match (&report.reason, &self.fell_back, report.busy, report.loading) {
-                (Some(reason), _, _, _) if reason == baudet_tool::tool_loop::MISSING_COMPLETION => {
+                (Some(reason), _, _, _) if reason == baudet_agent::tool_loop::MISSING_COMPLETION => {
                     Texts::get(Key::ModelTurnUnfinished).to_owned()
                 }
-                (Some(reason), _, _, _) if reason == baudet_tool::tool_loop::MAX_ITERATIONS_REASON => {
+                (Some(reason), _, _, _) if reason == baudet_agent::tool_loop::MAX_ITERATIONS_REASON => {
                     Texts::get(Key::ToolIterationLimit).to_owned()
                 }
-                (Some(reason), _, _, _) if reason == baudet_tool::tool_loop::APPROVAL_DENIED_REASON => {
+                (Some(reason), _, _, _) if reason == baudet_agent::tool_loop::APPROVAL_DENIED_REASON => {
                     Texts::get(Key::ToolApprovalDeclined).to_owned()
                 }
                 (Some(reason), _, _, _) if baudet_core::error::looks_like_context_overflow(Some(reason)) => {
@@ -3571,11 +3570,7 @@ fn apply_configuration(
     state.set_request_choices(settings.model, settings.reasoning, settings.max_output_tokens);
 }
 
-fn remember_listed_windows(
-    settings: &mut baudet_settings::Settings,
-    endpoint: &str,
-    models: &[baudet_settings::Model],
-) -> bool {
+fn remember_listed_windows(settings: &mut baudet_settings::Settings, endpoint: &str, models: &[Model]) -> bool {
     let mut changed = false;
     for model in models {
         let Some(tokens) = model.context_window.filter(|tokens| *tokens > 0) else { continue };
@@ -3840,10 +3835,10 @@ pub fn port_is_listening(endpoint: &str) -> bool {
     std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_millis(250)).is_ok()
 }
 
-pub fn discover_local(api_key: Option<String>) -> baudet_backend::protocol::Discovery {
+pub fn discover_local(api_key: Option<String>) -> baudet_provider::Discovery {
     let candidates = local_candidates();
     let scan_one = move |endpoint: &str| match Provider::with_key(endpoint, api_key.clone()) {
-        Ok(provider) => baudet_backend::protocol::scan(
+        Ok(provider) => baudet_provider::scan(
             provider.base_url(),
             || {
                 provider
@@ -3853,17 +3848,17 @@ pub fn discover_local(api_key: Option<String>) -> baudet_backend::protocol::Disc
             },
             |dialect, _, body| probe_dialect(&provider, dialect, body),
         ),
-        Err(error) => baudet_backend::protocol::ScanOutcome {
+        Err(error) => baudet_provider::ScanOutcome {
             endpoint: endpoint.to_string(),
             protocols: Vec::new(),
             models: Vec::new(),
             notes: vec![format!("not a usable address: {error}")],
         },
     };
-    baudet_backend::protocol::discover(&candidates, port_is_listening, scan_one)
+    baudet_provider::discover(&candidates, port_is_listening, scan_one)
 }
 
-pub fn describe_discovery(discovery: &baudet_backend::protocol::Discovery) -> String {
+pub fn describe_discovery(discovery: &baudet_provider::Discovery) -> String {
     let names = |protocols: &[Protocol]| protocols.iter().map(Protocol::word).collect::<Vec<_>>().join(", ");
     let mut lines = Vec::new();
     for outcome in &discovery.tried {
@@ -3886,13 +3881,10 @@ pub fn describe_discovery(discovery: &baudet_backend::protocol::Discovery) -> St
     }
 }
 
-fn scan_endpoint(
-    endpoint: &str,
-    api_key: Option<String>,
-) -> Result<baudet_backend::protocol::ScanOutcome, baudet_settings::ListingError> {
-    let provider = baudet_settings::Provider::with_key(endpoint, api_key)?;
+fn scan_endpoint(endpoint: &str, api_key: Option<String>) -> Result<baudet_provider::ScanOutcome, ListingError> {
+    let provider = Provider::with_key(endpoint, api_key)?;
     let address = provider.base_url().to_string();
-    Ok(baudet_backend::protocol::scan(
+    Ok(baudet_provider::scan(
         &address,
         || {
             provider
@@ -3905,12 +3897,12 @@ fn scan_endpoint(
 }
 
 fn probe_dialect(
-    provider: &baudet_settings::Provider,
+    provider: &Provider,
     dialect: Protocol,
     body: &serde_json::Map<String, serde_json::Value>,
-) -> (Option<baudet_backend::protocol::Protocol>, String) {
+) -> (Option<baudet_provider::Protocol>, String) {
     let url = format!("{}{}", provider.base_url(), dialect.path());
-    let client = match reqwest::blocking::Client::builder().timeout(baudet_backend::protocol::PROBE_TIMEOUT).build() {
+    let client = match reqwest::blocking::Client::builder().timeout(baudet_provider::PROBE_TIMEOUT).build() {
         Ok(client) => client,
         Err(error) => return (None, format!("no request could be built: {error}")),
     };
@@ -3926,7 +3918,7 @@ fn probe_dialect(
     let status = answer.status().as_u16();
     let text = answer.text().unwrap_or_default();
     let value = serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text));
-    baudet_backend::protocol::judge_probe(dialect, status, &value)
+    baudet_provider::judge_probe(dialect, status, &value)
 }
 
 fn progress_indicator(ui: &mut egui::Ui) {

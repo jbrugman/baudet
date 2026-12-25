@@ -1,7 +1,7 @@
-use baudet_backend::protocol::Protocol;
 use baudet_backend::transport::{Credential, Endpoint, ResponsesBackend};
 use baudet_backend::{Backend, SendRequest};
 use baudet_core::{ItemStatus, ThreadEvent};
+use baudet_provider::Protocol;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;

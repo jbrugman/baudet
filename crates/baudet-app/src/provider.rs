@@ -1,7 +1,7 @@
-use baudet_backend::protocol::Protocol;
 use baudet_backend::provider::BackendProviderAdapter;
 use baudet_backend::transport::{Endpoint, ResponsesBackend};
 use baudet_backend::Backend;
+use baudet_provider::Protocol;
 use std::sync::Arc;
 
 pub fn configured_backend(

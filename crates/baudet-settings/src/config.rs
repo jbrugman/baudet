@@ -277,8 +277,8 @@ impl Settings {
     }
 
     pub fn context_limits(&self) -> baudet_store::ContextLimits {
-        let endpoint = crate::Provider::from_base_url(&self.base_url);
-        let base_url = endpoint.as_ref().map_or(self.base_url.as_str(), crate::Provider::base_url);
+        let endpoint = baudet_provider::Provider::from_base_url(&self.base_url);
+        let base_url = endpoint.as_ref().map_or(self.base_url.as_str(), baudet_provider::Provider::base_url);
         self.context_limits_for(base_url, self.model_name())
     }
 

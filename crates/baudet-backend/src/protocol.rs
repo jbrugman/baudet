@@ -2,11 +2,6 @@ use crate::openai::REASONING_NONE;
 use baudet_core::Msg;
 use serde_json::{Map, Value};
 
-pub use baudet_provider::{
-    discover, judge_probe, likely_chat_model, scan, Discovery, Protocol, ScanOutcome, CHAT_COMPLETIONS_PATH,
-    PROBE_TIMEOUT,
-};
-
 // Chat uses message content parts and a different token-limit field from Responses.
 pub fn chat_request_body(shape: &crate::openai::RequestShape<'_>) -> Map<String, Value> {
     let mut body = Map::new();

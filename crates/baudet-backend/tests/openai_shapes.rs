@@ -1,6 +1,6 @@
 use baudet_backend::openai::{events_for_payload, request_body, Delta, StreamState, TurnAccumulator, REASONING_NONE};
-use baudet_backend::protocol::Protocol;
 use baudet_core::{ItemKind, ThreadEvent};
+use baudet_provider::Protocol;
 use serde_json::Value;
 
 fn body(shape: baudet_backend::openai::RequestShape<'_>) -> Value {

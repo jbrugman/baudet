@@ -1,8 +1,9 @@
 use crate::openai::{events_for_payload, request_body, Delta, StreamState, TurnAccumulator};
-use crate::protocol::{chat_request_body, chat_summary_body, wire_history, Protocol};
+use crate::protocol::{chat_request_body, chat_summary_body, wire_history};
 use crate::sse::Framer;
 use crate::{Backend, BackendError, SendRequest, TurnHandle};
 use baudet_core::{CoreError, ItemStatus, ThreadEvent, Turn};
+use baudet_provider::Protocol;
 use serde_json::Value;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;

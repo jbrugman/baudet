@@ -1,9 +1,9 @@
 use crate::palette;
 use crate::speech::SpeechLocale;
-use baudet_backend::protocol::Protocol;
 use baudet_i18n::{Key, Language, Texts};
+use baudet_provider::{ListingError, Model, Protocol, Provider};
 use baudet_settings::config::{Appearance, ContextStrategy, ToolMode};
-use baudet_settings::{ListingError, Model, ReadOutcome, Settings, SettingsFile, WriteError};
+use baudet_settings::{ReadOutcome, Settings, SettingsFile, WriteError};
 use egui::Ui;
 
 pub enum SettingsCommand {
@@ -415,7 +415,7 @@ impl SettingsView {
             }
             SettingsEvent::ConnectionChanged(_) => {}
             SettingsEvent::ContextLearned { key, tokens } => {
-                if let Ok(endpoint) = baudet_settings::Provider::from_base_url(&self.base_url) {
+                if let Ok(endpoint) = Provider::from_base_url(&self.base_url) {
                     if key == baudet_store::window_key(endpoint.base_url(), self.model.as_deref().unwrap_or("")) {
                         self.model_window = Some(tokens);
                     }
@@ -1271,7 +1271,7 @@ mod tests {
         body, command_rows, endpoint_actions, mcp_rows, palette, save_row, speech_locale_row, split_trusted_lines, Key,
         Language, Reasoning, SettingsCommand, SettingsEvent, SettingsView, SpeechLocale, Texts, ToolMode,
     };
-    use baudet_settings::{ListingError, Model};
+    use baudet_provider::{ListingError, Model};
     use std::path::PathBuf;
 
     #[test]

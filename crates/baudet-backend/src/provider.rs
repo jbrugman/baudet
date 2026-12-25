@@ -4,12 +4,6 @@
 //! until a neutral provider wire contract is introduced. This module does not own
 //! transport, tools, sessions, or UI state.
 
-pub use baudet_provider::discovery;
-pub use discovery::{
-    discover, judge_probe, likely_chat_model, scan, Discovery, Protocol, ScanOutcome, CHAT_COMPLETIONS_PATH,
-    PROBE_TIMEOUT, RESPONSES_PATH,
-};
-
 use crate::{Backend, BackendError, SendRequest, TurnHandle};
 use baudet_core::Turn;
 use std::sync::Arc;
