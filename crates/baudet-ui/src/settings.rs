@@ -1,4 +1,5 @@
 use crate::palette;
+use crate::speech::SpeechLocale;
 use baudet_backend::protocol::Protocol;
 use baudet_i18n::{Key, Language, Texts};
 use baudet_settings::config::{Appearance, ContextStrategy, ToolMode};
@@ -91,6 +92,9 @@ pub struct SettingsView {
     probing: bool,
     reveal_key: bool,
     language: Language,
+    speech_locale: Option<String>,
+    speech_supported: bool,
+    speech_locales: Vec<SpeechLocale>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -219,6 +223,7 @@ impl SettingsView {
         self.stored_context.composer_height = settings.composer_height;
         self.stored_context.thinking_height = settings.thinking_height;
         self.language = settings.language;
+        self.speech_locale = settings.speech_locale.clone();
         self.fetched_for = None;
         self.listing_answered = false;
         self.model_window = settings.reported_context_window(&settings.context_limits().identity_key());
@@ -284,6 +289,7 @@ impl SettingsView {
             composer_height: self.stored_context.composer_height,
             thinking_height: self.stored_context.thinking_height,
             language: self.language,
+            speech_locale: self.speech_locale.clone(),
             appearance: self.appearance(),
             zoom_factor: self.zoom_factor(),
         })
@@ -343,6 +349,15 @@ impl SettingsView {
 
     pub fn language(&self) -> Language {
         self.language
+    }
+
+    pub(crate) fn speech_locale(&self) -> Option<&str> {
+        self.speech_locale.as_deref()
+    }
+
+    pub(crate) fn set_speech_options(&mut self, supported: bool, locales: Vec<SpeechLocale>) {
+        self.speech_supported = supported;
+        self.speech_locales = locales;
     }
 
     pub fn file_path(&self) -> Option<&std::path::Path> {
@@ -608,6 +623,9 @@ pub fn body(ui: &mut Ui, view: &mut SettingsView, tx: &std::sync::mpsc::Sender<S
             group_break(ui);
         }
         language_row(ui, view, 0.0);
+        if view.speech_supported {
+            speech_locale_row(ui, view, ROW_GAP);
+        }
         group_break(ui);
         let endpoint_enter = endpoint_row(ui, view);
         key_row(ui, view, ROW_GAP);
@@ -696,6 +714,39 @@ fn language_row(ui: &mut Ui, view: &mut SettingsView, above: f32) {
             .response;
         picker.on_hover_text(Texts::get(Key::TipLanguage));
         view.language = current;
+    });
+}
+
+fn speech_locale_row(ui: &mut Ui, view: &mut SettingsView, above: f32) {
+    form_row_with_gap(ui, above, Texts::get(Key::SpeechLanguageLabel), |ui| {
+        let system = Texts::get(Key::SpeechLanguageSystem);
+        let selected = match view.speech_locale.as_deref() {
+            None => system.to_owned(),
+            Some(id) => view
+                .speech_locales
+                .iter()
+                .find(|locale| locale.id == id)
+                .map_or_else(|| id.to_owned(), |locale| locale.label.to_owned()),
+        };
+        let mut current = view.speech_locale.clone();
+        let picker = egui::ComboBox::from_id_salt("settings-speech-language")
+            .width(ui.available_width())
+            .truncate()
+            .selected_text(selected)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut current, None, system);
+                for option in &view.speech_locales {
+                    ui.selectable_value(&mut current, Some(option.id.to_owned()), option.label);
+                }
+                if let Some(id) =
+                    view.speech_locale.as_deref().filter(|id| !view.speech_locales.iter().any(|l| l.id == *id))
+                {
+                    ui.selectable_value(&mut current, Some(id.to_owned()), id);
+                }
+            })
+            .response;
+        picker.on_hover_text(Texts::get(Key::TipSpeechLanguage));
+        view.speech_locale = current;
     });
 }
 
@@ -1210,8 +1261,8 @@ fn describe_path(path: &std::path::Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        command_rows, endpoint_actions, mcp_rows, palette, split_trusted_lines, Key, Language, Reasoning,
-        SettingsCommand, SettingsEvent, SettingsView, Texts, ToolMode,
+        body, command_rows, endpoint_actions, mcp_rows, palette, save_row, speech_locale_row, split_trusted_lines, Key,
+        Language, Reasoning, SettingsCommand, SettingsEvent, SettingsView, SpeechLocale, Texts, ToolMode,
     };
     use baudet_settings::{ListingError, Model};
     use std::path::PathBuf;
@@ -1453,6 +1504,107 @@ mod tests {
             )));
             output.drop_without_applying_deltas();
         }
+    }
+
+    #[test]
+    fn given_speech_is_unsupported_when_settings_are_drawn_then_no_speech_language_setting_appears() {
+        let ctx = egui::Context::default();
+        palette::install(&ctx);
+        let mut view = SettingsView::new();
+        let (tx, _) = std::sync::mpsc::channel();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(940.0, 660.0));
+        let output = ctx
+            .run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| body(ui, &mut view, &tx));
+
+        assert!(!output.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::Text(text) if text.galley.text() == Texts::get(Key::SpeechLanguageLabel)
+        )));
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn given_speech_is_supported_when_a_speech_language_is_chosen_then_it_is_saved_with_the_settings() {
+        let ctx = egui::Context::default();
+        palette::install(&ctx);
+        let mut view = SettingsView::new();
+        view.max_tool_iterations = "8".into();
+        view.temperature = "0.7".into();
+        view.max_parallel_turns = "1".into();
+        view.set_speech_options(
+            true,
+            vec![
+                SpeechLocale { id: "nl-NL", label: "Nederlands (Nederland)" },
+                SpeechLocale { id: "en-GB", label: "English (UK)" },
+            ],
+        );
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(940.0, 660.0));
+        let mut paint = |events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| speech_locale_row(ui, &mut view, 0.0));
+            let shapes = output.shapes.clone();
+            output.textures_delta.clear();
+            output.drop_without_applying_deltas();
+            shapes
+        };
+        let click = |pos: egui::Pos2, pressed: bool| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        let text_center = |shapes: &[egui::epaint::ClippedShape], label: &str| {
+            shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => Some(text.pos + text.galley.size() / 2.0),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing label {label}"))
+        };
+
+        let shapes = paint(Vec::new());
+        assert!(shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::Text(text) if text.galley.text() == Texts::get(Key::SpeechLanguageLabel)
+        )));
+        let picker = text_center(&shapes, Texts::get(Key::SpeechLanguageSystem));
+
+        for pressed in [true, false] {
+            paint(click(picker, pressed));
+        }
+        let opened = paint(Vec::new());
+        let dutch = text_center(&opened, "Nederlands (Nederland)");
+
+        for pressed in [true, false] {
+            paint(click(dutch, pressed));
+        }
+        paint(Vec::new());
+        assert_eq!(view.speech_locale(), Some("nl-NL"));
+        assert_eq!(view.draft().unwrap().speech_locale.as_deref(), Some("nl-NL"));
+
+        let mut commands = Vec::new();
+        let mut render_save = |events: Vec<egui::Event>, commands: &mut Vec<SettingsCommand>| {
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| save_row(ui, &mut view, commands));
+            let shapes = output.shapes.clone();
+            output.textures_delta.clear();
+            output.drop_without_applying_deltas();
+            shapes
+        };
+        let shapes = render_save(Vec::new(), &mut commands);
+        let save = text_center(&shapes, Texts::get(Key::SaveButton));
+        for pressed in [true, false] {
+            render_save(click(save, pressed), &mut commands);
+        }
+        assert!(
+            matches!(commands.as_slice(), [SettingsCommand::Save(settings)] if settings.speech_locale.as_deref() == Some("nl-NL"))
+        );
     }
 
     fn model(id: &str) -> Model {

@@ -116,6 +116,14 @@ pub enum Key {
     NewSessionButton,
     CompactButton,
     StopButton,
+    DictateButton,
+    DictateStopButton,
+    Listening,
+    SpeechPermissionDenied,
+    SpeechUnavailable,
+    SpeechFailed,
+    SpeechLanguageLabel,
+    SpeechLanguageSystem,
     TurnStopped,
     ModelTurnUnfinished,
     ToolIterationLimit,
@@ -191,6 +199,7 @@ pub enum Key {
     TipTest,
     TipReload,
     TipLanguage,
+    TipSpeechLanguage,
     TipMaxTokens,
     TipContextBudget,
     TipThinkingToggle,
@@ -513,6 +522,16 @@ fn en(k: Key) -> &'static str {
         Key::NewSessionButton => r"New session",
         Key::CompactButton => r"Compact",
         Key::StopButton => r"Stop",
+        Key::DictateButton => r"Dictate a command (microphone)",
+        Key::DictateStopButton => r"Stop dictation",
+        Key::Listening => r"Listening…",
+        Key::SpeechPermissionDenied => {
+            r"Microphone or speech recognition access is denied. Enable it in System Settings."
+        }
+        Key::SpeechUnavailable => r"Speech recognition is not available right now.",
+        Key::SpeechFailed => r"Speech recognition failed.",
+        Key::SpeechLanguageLabel => r"speech language",
+        Key::SpeechLanguageSystem => r"System language",
         Key::TurnStopped => r"stopped",
         Key::ToolIterationLimit => r"The model reached the tool iteration limit.",
         Key::ToolApprovalDeclined => r"Tool execution stopped after you declined approval.",
@@ -594,6 +613,7 @@ fn en(k: Key) -> &'static str {
         Key::TipTest => r"Saves, then contacts the backend and runs the capability probe.",
         Key::TipReload => r"Discard unsaved edits and refill the form from the last saved settings.",
         Key::TipLanguage => r"Interface language; applied when you press Save.",
+        Key::TipSpeechLanguage => r"Language used for dictation; applied when you press Save.",
         Key::TipMaxTokens => {
             r"Upper bound on the tokens the model may generate in one turn. 0 or blank leaves that to the server, which applies the model's own limit."
         }
@@ -1012,6 +1032,16 @@ fn nl(k: Key) -> &'static str {
         Key::NewSessionButton => r"Nieuwe sessie",
         Key::CompactButton => r"Compacten",
         Key::StopButton => r"Stop",
+        Key::DictateButton => r"Dicteer een commando (microfoon)",
+        Key::DictateStopButton => r"Dictaat stoppen",
+        Key::Listening => r"Luisteren…",
+        Key::SpeechPermissionDenied => {
+            r"Toegang tot de microfoon of spraakherkenning is geweigerd. Schakel dit in via Systeeminstellingen."
+        }
+        Key::SpeechUnavailable => r"Spraakherkenning is op dit moment niet beschikbaar.",
+        Key::SpeechFailed => r"Spraakherkenning is mislukt.",
+        Key::SpeechLanguageLabel => r"spraaktaal",
+        Key::SpeechLanguageSystem => r"Systeemtaal",
         Key::TurnStopped => r"gestopt",
         Key::ToolIterationLimit => r"Het model heeft de limiet voor toolrondes bereikt.",
         Key::ToolApprovalDeclined => r"De uitvoering is gestopt nadat je de actie hebt geweigerd.",
@@ -1095,6 +1125,7 @@ fn nl(k: Key) -> &'static str {
             r"Verwerp niet-opgeslagen wijzigingen en vul het formulier opnieuw vanuit de laatst opgeslagen instellingen."
         }
         Key::TipLanguage => r"Taal van de interface; toegepast zodra u Opslaan drukt.",
+        Key::TipSpeechLanguage => r"Taal voor spraakherkenning; toegepast zodra u Opslaan drukt.",
         Key::TipMaxTokens => {
             r"Bovengrens voor de tokens die het model in één beurt mag genereren. Bij 0 of leeg bepaalt de server dat, naar de eigen limiet van het model."
         }
@@ -1521,6 +1552,16 @@ fn fr(k: Key) -> &'static str {
         Key::NewSessionButton => r"Nouvelle session",
         Key::CompactButton => r"Compresser",
         Key::StopButton => r"Arrêter",
+        Key::DictateButton => r"Dicter une commande (microphone)",
+        Key::DictateStopButton => r"Arrêter la dictée",
+        Key::Listening => r"Écoute…",
+        Key::SpeechPermissionDenied => {
+            r#"L'accès au microphone ou à la reconnaissance vocale est refusé. Activez-le dans les réglages système."#
+        }
+        Key::SpeechUnavailable => r#"La reconnaissance vocale n'est pas disponible pour le moment."#,
+        Key::SpeechFailed => r#"La reconnaissance vocale a échoué."#,
+        Key::SpeechLanguageLabel => r"langue de dictée",
+        Key::SpeechLanguageSystem => r"Langue du système",
         Key::TurnStopped => r"arrêté",
         Key::ToolIterationLimit => r"Le modèle a atteint la limite de cycles d’outils.",
         Key::ToolApprovalDeclined => r"L’exécution des outils s’est arrêtée après votre refus.",
@@ -1606,6 +1647,7 @@ fn fr(k: Key) -> &'static str {
             r"Ignorez les modifications non enregistrées et rechargez le formulaire depuis les derniers paramètres enregistrés."
         }
         Key::TipLanguage => r"Langue de l'interface ; appliquée lorsque vous enregistrez.",
+        Key::TipSpeechLanguage => r"Langue utilisée pour la dictée ; appliquée lorsque vous enregistrez.",
         Key::TipMaxTokens => {
             r"Limite supérieure des jetons que le modèle peut générer en un tour. À 0 ou vide, le serveur décide et applique la propre limite du modèle."
         }
@@ -2042,6 +2084,16 @@ fn de(k: Key) -> &'static str {
         Key::NewSessionButton => r"Neue Sitzung",
         Key::CompactButton => r"Kompaktieren",
         Key::StopButton => r"Stopp",
+        Key::DictateButton => r"Befehl diktieren (Mikrofon)",
+        Key::DictateStopButton => r"Diktat beenden",
+        Key::Listening => r"Zuhören…",
+        Key::SpeechPermissionDenied => {
+            r"Zugriff auf Mikrofon oder Spracherkennung verweigert. In den Systemeinstellungen aktivieren."
+        }
+        Key::SpeechUnavailable => r"Spracherkennung ist derzeit nicht verfügbar.",
+        Key::SpeechFailed => r"Spracherkennung fehlgeschlagen.",
+        Key::SpeechLanguageLabel => r"Diktatsprache",
+        Key::SpeechLanguageSystem => r"Systemsprache",
         Key::TurnStopped => r"gestoppt",
         Key::ToolIterationLimit => r"Das Modell hat die maximale Anzahl an Toolrunden erreicht.",
         Key::ToolApprovalDeclined => r"Die Toolausführung wurde nach deiner Ablehnung beendet.",
@@ -2127,6 +2179,7 @@ fn de(k: Key) -> &'static str {
             r"Nicht gespeicherte Änderungen verwerfen und das Formular aus den zuletzt gespeicherten Einstellungen neu ausfüllen."
         }
         Key::TipLanguage => r"Sprache der Oberfläche; wird beim Speichern angewendet.",
+        Key::TipSpeechLanguage => r"Sprache für die Spracherkennung; wird beim Speichern angewendet.",
         Key::TipMaxTokens => {
             r"Obergrenze für die Token, die das Modell in einer Runde erzeugen darf. Bei 0 oder leer entscheidet das Server und wendet die eigene Grenze des Modells an."
         }

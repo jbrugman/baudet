@@ -301,6 +301,7 @@ dependencies = [
  "baudet-settings",
  "baudet-store",
  "baudet-tool",
+ "block2 0.6.2",
  "chrono",
  "eframe",
  "egui",

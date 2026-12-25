@@ -14,6 +14,7 @@ pub mod panels;
 mod rows;
 mod settings;
 pub mod sidebar;
+pub mod speech;
 mod svg_preview;
 
 pub use app::{chosen_backend, run, run_from, startup_status, with_chosen_backend, Startup, TranscriptApp};

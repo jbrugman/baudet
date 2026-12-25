@@ -46,6 +46,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>$MACOSX_DEPLOYMENT_TARGET</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>Baudet uses the microphone to dictate commands.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Baudet uses speech recognition to dictate commands.</string>
 </dict>
 </plist>
 PLIST

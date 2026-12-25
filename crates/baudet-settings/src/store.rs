@@ -152,6 +152,7 @@ mod tests {
             composer_height: 166,
             thinking_height: 82,
             language: Language::Nl,
+            speech_locale: Some("nl-NL".into()),
             appearance: crate::config::Appearance::Dark,
             zoom_factor: 1.2,
         };
