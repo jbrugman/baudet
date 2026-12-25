@@ -20,7 +20,7 @@ const TRUNCATION_SKELETON: &str = "\n\n[... output truncated: keeping the first 
 
 pub const MAX_ITERATIONS_REASON: &str = "The model reached the tool iteration limit.";
 pub const APPROVAL_DENIED_REASON: &str = "Tool execution stopped after the user declined approval.";
-pub const STOPPED_REASON: &str = crate::execute_tool::STOPPED_OUTPUT;
+pub const STOPPED_REASON: &str = "run_command stopped because the user stopped the turn";
 
 /// A tool call that ends because the user stopped the turn reports this instead of a real result.
 pub fn was_stopped(result: &ToolResult) -> bool {
@@ -37,8 +37,7 @@ const ACTION_NUDGE: &str = "Your previous tool call was invalid. If the tool is 
 const CONTINUE_TURN: &str = "Continue the current request.";
 pub const MISSING_COMPLETION: &str =
     "The model still did not produce a usable answer or tool call after automatic recovery.";
-pub const FINAL_DONE: &str = "[[BAUDET_DONE]]";
-pub const FINAL_BLOCKED: &str = "[[BAUDET_BLOCKED]]";
+pub use baudet_core::completion::{hide_completion_markers, FINAL_BLOCKED, FINAL_DONE};
 const FINAL_MARKERS: [&str; 2] = [FINAL_DONE, FINAL_BLOCKED];
 
 pub fn is_retry_nudge(message: &Msg) -> bool {
@@ -175,18 +174,6 @@ pub fn filter_completion_delta(chunk: &str, pending: &mut String) -> String {
     std::mem::replace(pending, rest)
 }
 
-pub fn hide_completion_markers(text: &mut String) {
-    let trailing = FINAL_MARKERS.iter().any(|marker| text.trim_end().ends_with(marker));
-    for marker in FINAL_MARKERS {
-        if text.contains(marker) {
-            *text = text.replace(marker, "");
-        }
-    }
-    if trailing {
-        text.truncate(text.trim_end().len());
-    }
-}
-
 fn is_blankish(text: &str) -> bool {
     text.chars().all(|c| c.is_whitespace() || c == '.' || c == '\u{2026}')
 }
@@ -208,7 +195,7 @@ pub fn cap_model_text(text: &str, max_chars: usize) -> String {
 }
 
 fn estimate_tokens_of(messages: &[Msg]) -> u64 {
-    messages.iter().map(|msg| baudet_store::cost_chars(msg) as u64).sum::<u64>() / 3
+    messages.iter().map(|msg| baudet_core::cost_chars(msg) as u64).sum::<u64>() / 3
 }
 
 fn detail_of(arguments: &Value) -> String {
@@ -1605,7 +1592,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("news.txt");
         std::fs::write(&file, "old").unwrap();
-        let registry = ToolRegistry::new(vec![Box::new(crate::edit_file::EditFileTool)]);
+        let registry = ToolRegistry::new(vec![Box::new(baudet_tool::edit_file::EditFileTool)]);
         let source = source(vec![
             StubSource::ongoing("I am fetching the news again."),
             StubSource::calls_for(
@@ -1945,7 +1932,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("notes.txt");
         std::fs::write(&file, "old").unwrap();
-        let registry = ToolRegistry::new(vec![Box::new(crate::edit_file::EditFileTool)]);
+        let registry = ToolRegistry::new(vec![Box::new(baudet_tool::edit_file::EditFileTool)]);
         let arguments = json!({"file": "notes.txt", "edits": [{"old_text": "old", "new_text": "updated"}]});
         let source = source(vec![
             StubSource::calls_for("", &[("edit_file", arguments.clone()), ("edit_file", arguments.clone())]),
@@ -2404,8 +2391,8 @@ mod tests {
     #[test]
     fn given_an_elevated_command_card_when_the_project_opted_into_trust_then_the_card_says_trusted() {
         let source = StubSource::empty();
-        let registry = ToolRegistry::new(vec![Box::new(crate::execute_tool::ExecuteTool::for_project(
-            crate::git_tool::GitTool::read_only(),
+        let registry = ToolRegistry::new(vec![Box::new(baudet_tool::execute_tool::ExecuteTool::for_project(
+            baudet_tool::git_tool::GitTool::read_only(),
         ))]);
         let loop_ = ToolLoop::new(&source, &registry, 1);
         let call = ToolCall {

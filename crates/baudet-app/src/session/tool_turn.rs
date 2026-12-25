@@ -1,5 +1,9 @@
 use super::{failed, history_events, receive_turn, AppState, RequestChoices, TurnBusy};
 use crate::compaction::{summarize, CompactionOutcome, CompactionPlan, Compactor};
+use baudet_agent::call_extractor::{protocol_for, ExtraTool};
+use baudet_agent::tool::{approved, Tool, ToolCall, ToolContext, ToolRegistry};
+use baudet_agent::tool_loop::{ItemSink, LoopOutcome, LoopRun, ToolLoop};
+use baudet_agent::turn_source::{TurnFuture, TurnRequest, TurnSource};
 use baudet_backend::{Backend, SendRequest};
 use baudet_core::{
     AgentMessageItem, ApprovalDecision, ApprovalRequest, CommandExecutionItem, FileChangeItem, ImageItem, Item,
@@ -9,7 +13,6 @@ use baudet_projects::{agent_instructions::AgentInstructions, tool_gate, FolderPe
 use baudet_settings::{config::ToolMode, Settings};
 use baudet_store::ContextStrategy;
 use baudet_tool::{
-    call_extractor::{protocol_for, ExtraTool},
     edit_file::EditFileTool,
     execute_tool::ExecuteTool,
     folder_boundary::{FolderBoundary, Resolved},
@@ -17,9 +20,6 @@ use baudet_tool::{
     mcp::McpServers,
     project_files::ProjectFilesTool,
     read_file::ReadFileTool,
-    tool::{approved, Tool, ToolCall, ToolContext, ToolRegistry},
-    tool_loop::{ItemSink, LoopOutcome, LoopRun, ToolLoop},
-    turn_source::{TurnFuture, TurnRequest, TurnSource},
 };
 use std::collections::{HashSet, VecDeque};
 use std::sync::{
@@ -151,7 +151,7 @@ impl AppState {
         }));
         // The tool loop owns model history. The sink writes display items only.
         let (history, summary, previous) = {
-            let mut active = self.active.lock().unwrap();
+            let mut active = self.sessions.active();
             active.messages.push(Msg::user(text));
             (active.messages.clone(), active.summary.clone(), active.previous_response_id.clone())
         };
@@ -330,7 +330,7 @@ impl AppState {
             }
         };
         {
-            let mut active = self.active.lock().unwrap();
+            let mut active = self.sessions.active();
             let mut messages = messages.into_iter().peekable();
             while let Some(message) = messages.next() {
                 if keep_tool_history_message(&message, messages.peek()) {
@@ -345,7 +345,7 @@ impl AppState {
         let replay = source.replay.into_inner().unwrap();
         if replay.folded > 0 {
             let retained = {
-                let active = self.active.lock().unwrap();
+                let active = self.sessions.active();
                 active
                     .messages
                     .strip_prefix(replay.prefix.as_slice())
@@ -539,7 +539,7 @@ impl Source<'_> {
             .filter(|(index, msg)| {
                 *index < replay.initial_len
                     || (keep_tool_history_message(msg, history.get(index + 1))
-                        && !baudet_tool::tool_loop::is_retry_nudge(msg))
+                        && !baudet_agent::tool_loop::is_retry_nudge(msg))
             })
             .map(|(_, msg)| msg.clone())
             .collect();
@@ -700,7 +700,7 @@ impl Sink<'_> {
                 item: item.clone(),
             }));
         }
-        let mut active = self.app.active.lock().unwrap();
+        let mut active = self.app.sessions.active();
         let mut rows = self.app.rows.lock().unwrap();
         crate::Emitter::storing(&mut rows, &mut active.items, "th_1", &self.turn).completed(item);
     }

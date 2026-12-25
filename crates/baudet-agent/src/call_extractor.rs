@@ -218,7 +218,7 @@ mod tests {
     use serde_json::json;
 
     fn extract(turn: &Turn) -> Vec<ToolCall> {
-        let registry = ToolRegistry::new(vec![Box::new(crate::git_tool::GitTool::with_writes())]);
+        let registry = ToolRegistry::new(vec![Box::new(baudet_tool::git_tool::GitTool::with_writes())]);
         PromptedCallExtractor.extract(turn, &registry)
     }
 

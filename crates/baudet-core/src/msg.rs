@@ -32,22 +32,38 @@ impl Msg {
     }
 }
 
+pub const PER_TURN_OVERHEAD: usize = 8;
+
+pub fn cost_chars(msg: &Msg) -> usize {
+    let call_cost = msg.native_call.as_ref().map_or(0, |call| {
+        call.name.chars().count()
+            + call.arguments.chars().count()
+            + call.call_id.as_deref().map_or(0, |id| id.chars().count())
+            + PER_TURN_OVERHEAD
+    });
+    msg.content.chars().count() + msg.role.chars().count() + PER_TURN_OVERHEAD + call_cost
+}
+
+pub fn estimate_tokens(messages: &[Msg]) -> usize {
+    messages.iter().map(cost_chars).sum::<usize>() / 3
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_turn_without_backend_answers_stays_silent_about_them() {
-        let json = serde_json::to_string(&Msg::user("hallo")).unwrap();
-        assert_eq!(json, r#"{"role":"user","content":"hallo"}"#);
-        assert!(!Msg::user("hallo").chained());
+        let json = serde_json::to_string(&Msg::user("hello")).unwrap();
+        assert_eq!(json, r#"{"role":"user","content":"hello"}"#);
+        assert!(!Msg::user("hello").chained());
     }
 
     #[test]
     fn backend_answers_round_trip_under_their_wire_spelling() {
         let msg = Msg {
             role: "assistant".into(),
-            content: "antwoord".into(),
+            content: "answer".into(),
             response_id: Some("resp_7".into()),
             prompt_tokens: Some(1234),
             native_call: None,

@@ -323,6 +323,7 @@ pub fn project_sidebar(
     width: &mut f32,
     visible: f32,
     max: f32,
+    settings_tx: &std::sync::mpsc::Sender<crate::settings::SettingsCommand>,
 ) -> Vec<SidebarIntent> {
     let mut intents = Vec::new();
     side_panel(ui, Panel::left("projects"), "projects", width, visible, max, |ui| {
@@ -443,15 +444,21 @@ pub fn project_sidebar(
                 let projects = model.catalog().list_projects();
                 for project in &projects {
                     let sessions = model.catalog().sessions_in(Some(&project.id));
+                    let open = model.is_sidebar_open(&project.id);
                     let response = egui::CollapsingHeader::new(project_label(&project.name, project.archived))
                         .icon(compact_chevron)
                         .id_salt(project.id.clone())
-                        .default_open(true)
+                        .open(Some(open))
                         .show(ui, |ui| {
                             for session in &sessions {
                                 session_row(ui, model, Some(project.id.clone()), session, &mut intents);
                             }
                         });
+                    if let Some(command) =
+                        model.remember_sidebar_open(&project.id, open ^ response.header_response.clicked())
+                    {
+                        let _ = settings_tx.send(command);
+                    }
                     row_menu(ui, &response.header_response, model, Some(project.id.clone()), None, &mut intents);
                 }
 
@@ -461,15 +468,21 @@ pub fn project_sidebar(
                 } else {
                     egui::RichText::new(Texts::get(Key::InboxNode))
                 };
+                let open = model.is_sidebar_open(UNASSIGNED);
                 let response = egui::CollapsingHeader::new(inbox_label)
                     .icon(compact_chevron)
                     .id_salt(UNASSIGNED)
-                    .default_open(true)
+                    .open(Some(open))
                     .show(ui, |ui| {
                         for session in &inbox {
                             session_row(ui, model, None, session, &mut intents);
                         }
                     });
+                if let Some(command) =
+                    model.remember_sidebar_open(UNASSIGNED, open ^ response.header_response.clicked())
+                {
+                    let _ = settings_tx.send(command);
+                }
                 row_menu(ui, &response.header_response, model, None, None, &mut intents);
             },
         );

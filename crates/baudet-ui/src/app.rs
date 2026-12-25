@@ -17,14 +17,13 @@ use crate::speech::{dictated_text, Speech, SpeechEvent};
 use baudet_app::provider::{configured_backend, endpoint_from_settings};
 use baudet_app::session::{pump, ContextStatus};
 use baudet_app::AppState;
-use baudet_backend::protocol::Protocol;
 use baudet_backend::scripted::{Script, ScriptedBackend};
 use baudet_backend::transport::Endpoint;
 use baudet_backend::Backend;
 use baudet_core::{AgentMessageItem, Item, ItemStatus, ThreadEvent};
 use baudet_i18n::{Key, Texts};
+use baudet_provider::{ListingError, Model, Protocol, Provider};
 use baudet_settings::config::Appearance;
-use baudet_settings::Provider;
 use eframe::egui;
 use egui::{CentralPanel, ColorImage, Frame, Id, Panel, ScrollArea, UiBuilder};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -200,6 +199,8 @@ impl TranscriptApp {
         speech.set_locale(settings.speech_locale().map(str::to_owned));
         settings.set_speech_options(speech.supported(), Speech::available_locales());
         let dividers = settings.dividers();
+        let mut sidebar = sidebar;
+        sidebar.load_sidebar_open(settings.sidebar_open().clone());
         TranscriptApp {
             attachment: None,
             thinking_hidden: !settings.show_reasoning(),
@@ -492,7 +493,7 @@ impl TranscriptApp {
         let visible_right = (right * scale).floor();
         let mut intents = if self.show_sidebar {
             let max = budget - if self.show_filetree { visible_right } else { 0.0 };
-            panels::project_sidebar(ui, &mut self.sidebar, &mut left, visible_left, max)
+            panels::project_sidebar(ui, &mut self.sidebar, &mut left, visible_left, max, &self.settings_tx)
         } else {
             Vec::new()
         };
@@ -569,13 +570,13 @@ impl TranscriptApp {
                 self.scroll_restore = None;
             }
             self.status = match (&report.reason, &self.fell_back, report.busy, report.loading) {
-                (Some(reason), _, _, _) if reason == baudet_tool::tool_loop::MISSING_COMPLETION => {
+                (Some(reason), _, _, _) if reason == baudet_agent::tool_loop::MISSING_COMPLETION => {
                     Texts::get(Key::ModelTurnUnfinished).to_owned()
                 }
-                (Some(reason), _, _, _) if reason == baudet_tool::tool_loop::MAX_ITERATIONS_REASON => {
+                (Some(reason), _, _, _) if reason == baudet_agent::tool_loop::MAX_ITERATIONS_REASON => {
                     Texts::get(Key::ToolIterationLimit).to_owned()
                 }
-                (Some(reason), _, _, _) if reason == baudet_tool::tool_loop::APPROVAL_DENIED_REASON => {
+                (Some(reason), _, _, _) if reason == baudet_agent::tool_loop::APPROVAL_DENIED_REASON => {
                     Texts::get(Key::ToolApprovalDeclined).to_owned()
                 }
                 (Some(reason), _, _, _) if baudet_core::error::looks_like_context_overflow(Some(reason)) => {
@@ -765,7 +766,10 @@ impl TranscriptApp {
     fn status_line(status: &ContextStatus) -> String {
         let reading = status.reading;
         let compact = if !reading.trimming && reading.percent > 80 { Texts::get(Key::CompactRecommended) } else { "" };
-        let capacity = status.context_window.or_else(|| (reading.budget > 0).then_some(reading.budget));
+        let capacity = status
+            .configured_budget
+            .or(status.context_window)
+            .or_else(|| (reading.budget > 0).then_some(reading.budget));
         let context = match capacity {
             Some(capacity) => {
                 let percent = reading.used.saturating_mul(100) / u64::from(capacity);
@@ -2297,6 +2301,27 @@ mod geometry_tests {
     }
 
     #[test]
+    fn status_line_uses_updated_context_budget_for_an_active_session() {
+        let state = AppState::new(TranscriptApp::demo_backend(), "");
+        let mut settings = baudet_settings::Settings {
+            base_url: "http://localhost:8000/v1".into(),
+            model: Some("gpt-4.1".into()),
+            context_budget_tokens: 1_047_576,
+            ..Default::default()
+        };
+        let mut session = baudet_store::session::Session::new("fixture", "");
+        session.messages.push(baudet_core::Msg::user("A short question."));
+        state.adopt(session);
+
+        let original = TranscriptApp::status_line(&state.context_status(&settings, false));
+        assert!(original.ends_with("/ 1047576 tokens (0%) · client-side replay"));
+
+        settings.context_budget_tokens = 265_000;
+        let updated = TranscriptApp::status_line(&state.context_status(&settings, false));
+        assert!(updated.ends_with("/ 265000 tokens (0%) · client-side replay"));
+    }
+
+    #[test]
     fn compact_click_shows_progress_and_result_in_the_fixed_chat_status() {
         let mut app = TranscriptApp::new(TranscriptApp::demo_backend()).with_server("Ready for a local model".into());
         let (intents, submitted) = mpsc::channel();
@@ -2894,6 +2919,84 @@ mod geometry_tests {
             assert_eq!(panel.size().x, width);
         }
     }
+
+    #[test]
+    fn given_a_collapsed_project_when_baudet_restarts_then_that_node_stays_collapsed_and_unknown_nodes_open() {
+        let root = tempfile::tempdir().unwrap();
+        let catalog = baudet_projects::Catalog::open(root.path()).unwrap();
+        let project = catalog.create_project("Fixture project").unwrap();
+        catalog.save_acp_session("session-1", "demo", Some(&project.id), 0, "Fixture session".into()).unwrap();
+        let start = |root: &std::path::Path| {
+            TranscriptApp::new_with_storage(
+                TranscriptApp::demo_backend(),
+                false,
+                false,
+                root.to_owned(),
+                SidebarModel::new(baudet_projects::Catalog::open(root).unwrap()),
+            )
+        };
+        let mut app = start(root.path());
+        let ctx = egui::Context::default();
+        let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0));
+        let paint_tree = |app: &mut TranscriptApp, ctx: &egui::Context, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(screen_rect), events, ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                let mut width = 260.0;
+                let visible = width;
+                let _ =
+                    crate::panels::project_sidebar(ui, &mut app.sidebar, &mut width, visible, 500.0, &app.settings_tx);
+            });
+            output.textures_delta.clear();
+            output
+        };
+        let has_text = |output: &egui::FullOutput, text: &str| {
+            output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == text))
+        };
+        let initial = paint_tree(&mut app, &ctx, Vec::new());
+        assert!(has_text(&initial, "Fixture session"), "a project starts open");
+        let header = initial
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Fixture project" => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .expect("the project header is visible");
+        for pressed in [true, false] {
+            paint_tree(
+                &mut app,
+                &ctx,
+                vec![
+                    egui::Event::PointerMoved(header),
+                    egui::Event::PointerButton {
+                        pos: header,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            )
+            .drop_without_applying_deltas();
+        }
+        assert!(!app.sidebar.is_sidebar_open(&project.id), "clicking the header collapses the project");
+        paint_tree(&mut app, &ctx, Vec::new()).drop_without_applying_deltas();
+
+        let file = baudet_settings::SettingsFile::at(root.path().join("settings.json"));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !file.read().settings().sidebar_open.contains_key(&project.id) {
+            assert!(std::time::Instant::now() < deadline, "the collapse choice must be persisted");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        drop(app);
+
+        let mut reopened = start(root.path());
+        let fresh_ctx = egui::Context::default();
+        let fresh = paint_tree(&mut reopened, &fresh_ctx, Vec::new());
+        assert!(!has_text(&fresh, "Fixture session"), "the chosen collapsed state is restored");
+        assert!(has_text(&fresh, Texts::get(Key::InboxNode)), "unknown nodes still start open");
+    }
 }
 
 #[cfg(test)]
@@ -3335,7 +3438,15 @@ fn worker_loop(
                 }
             }
             Intent::DeleteSession { id, reply } => {
-                let result = (|| {
+                let was_active = state.session_id() == id;
+                let active = if was_active && root.is_some() && state.persists() {
+                    let active = (state.session_id(), state.model());
+                    state.close_transcript();
+                    Some(active)
+                } else {
+                    None
+                };
+                let mut result = (|| {
                     let root = root.as_deref().ok_or_else(|| "conversation storage unavailable".to_owned())?;
                     let catalog = catalog.as_ref().ok_or_else(|| "project catalogue unavailable".to_owned())?;
                     let project = catalog.project_of_session(&id);
@@ -3344,13 +3455,19 @@ fn worker_loop(
                         Err(error @ baudet_projects::CatalogError::SessionCleanup(_)) => Some(error.to_string()),
                         Err(error) => return Err(error.to_string()),
                     };
-                    let was_active = state.session_id() == id;
                     if was_active {
                         state.switch_project(project.clone());
                         state.clear_session();
                     }
                     Ok(DeletedConversation { id, project, was_active, cleanup_warning })
                 })();
+                if let (Some(error), Some((id, model)), Some(root)) =
+                    (result.as_ref().err().cloned(), active, root.as_deref())
+                {
+                    if let Err(restore_error) = state.reopen_transcript(root, &id, &model) {
+                        result = Err(format!("{error}; could not restore active conversation: {restore_error}"));
+                    }
+                }
                 publish(&state, false, &catalog, None, None);
                 let _ = reply.send(result);
                 continue;
@@ -3453,11 +3570,7 @@ fn apply_configuration(
     state.set_request_choices(settings.model, settings.reasoning, settings.max_output_tokens);
 }
 
-fn remember_listed_windows(
-    settings: &mut baudet_settings::Settings,
-    endpoint: &str,
-    models: &[baudet_settings::Model],
-) -> bool {
+fn remember_listed_windows(settings: &mut baudet_settings::Settings, endpoint: &str, models: &[Model]) -> bool {
     let mut changed = false;
     for model in models {
         let Some(tokens) = model.context_window.filter(|tokens| *tokens > 0) else { continue };
@@ -3524,6 +3637,13 @@ fn settings_worker_loop(
                     let _ = report.send(SettingsEvent::Saved(Err(error)));
                 }
             }
+            SettingsCommand::SaveSidebarOpen { key, open } => {
+                let mut settings = file.read().settings().clone();
+                settings.set_sidebar_open(key, open);
+                if let Err(error) = file.write(&settings) {
+                    let _ = report.send(SettingsEvent::Saved(Err(error)));
+                }
+            }
             SettingsCommand::SaveAppearance(appearance) => {
                 let mut settings = file.read().settings().clone();
                 settings.appearance = appearance;
@@ -3550,6 +3670,7 @@ fn settings_worker_loop(
                 settings.show_reasoning = current.settings().show_reasoning;
                 settings.appearance = current.settings().appearance;
                 settings.zoom_factor = current.settings().zoom_factor;
+                settings.sidebar_open = current.settings().sidebar_open.clone();
                 settings.learned_context_windows = current.settings().learned_context_windows.clone();
                 settings.listed_context_windows = current.settings().listed_context_windows.clone();
                 let outcome = file.write(&settings);
@@ -3714,10 +3835,10 @@ pub fn port_is_listening(endpoint: &str) -> bool {
     std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_millis(250)).is_ok()
 }
 
-pub fn discover_local(api_key: Option<String>) -> baudet_backend::protocol::Discovery {
+pub fn discover_local(api_key: Option<String>) -> baudet_provider::Discovery {
     let candidates = local_candidates();
     let scan_one = move |endpoint: &str| match Provider::with_key(endpoint, api_key.clone()) {
-        Ok(provider) => baudet_backend::protocol::scan(
+        Ok(provider) => baudet_provider::scan(
             provider.base_url(),
             || {
                 provider
@@ -3727,17 +3848,17 @@ pub fn discover_local(api_key: Option<String>) -> baudet_backend::protocol::Disc
             },
             |dialect, _, body| probe_dialect(&provider, dialect, body),
         ),
-        Err(error) => baudet_backend::protocol::ScanOutcome {
+        Err(error) => baudet_provider::ScanOutcome {
             endpoint: endpoint.to_string(),
             protocols: Vec::new(),
             models: Vec::new(),
             notes: vec![format!("not a usable address: {error}")],
         },
     };
-    baudet_backend::protocol::discover(&candidates, port_is_listening, scan_one)
+    baudet_provider::discover(&candidates, port_is_listening, scan_one)
 }
 
-pub fn describe_discovery(discovery: &baudet_backend::protocol::Discovery) -> String {
+pub fn describe_discovery(discovery: &baudet_provider::Discovery) -> String {
     let names = |protocols: &[Protocol]| protocols.iter().map(Protocol::word).collect::<Vec<_>>().join(", ");
     let mut lines = Vec::new();
     for outcome in &discovery.tried {
@@ -3760,13 +3881,10 @@ pub fn describe_discovery(discovery: &baudet_backend::protocol::Discovery) -> St
     }
 }
 
-fn scan_endpoint(
-    endpoint: &str,
-    api_key: Option<String>,
-) -> Result<baudet_backend::protocol::ScanOutcome, baudet_settings::ListingError> {
-    let provider = baudet_settings::Provider::with_key(endpoint, api_key)?;
+fn scan_endpoint(endpoint: &str, api_key: Option<String>) -> Result<baudet_provider::ScanOutcome, ListingError> {
+    let provider = Provider::with_key(endpoint, api_key)?;
     let address = provider.base_url().to_string();
-    Ok(baudet_backend::protocol::scan(
+    Ok(baudet_provider::scan(
         &address,
         || {
             provider
@@ -3779,12 +3897,12 @@ fn scan_endpoint(
 }
 
 fn probe_dialect(
-    provider: &baudet_settings::Provider,
+    provider: &Provider,
     dialect: Protocol,
     body: &serde_json::Map<String, serde_json::Value>,
-) -> (Option<baudet_backend::protocol::Protocol>, String) {
+) -> (Option<baudet_provider::Protocol>, String) {
     let url = format!("{}{}", provider.base_url(), dialect.path());
-    let client = match reqwest::blocking::Client::builder().timeout(baudet_backend::protocol::PROBE_TIMEOUT).build() {
+    let client = match reqwest::blocking::Client::builder().timeout(baudet_provider::PROBE_TIMEOUT).build() {
         Ok(client) => client,
         Err(error) => return (None, format!("no request could be built: {error}")),
     };
@@ -3800,7 +3918,7 @@ fn probe_dialect(
     let status = answer.status().as_u16();
     let text = answer.text().unwrap_or_default();
     let value = serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text));
-    baudet_backend::protocol::judge_probe(dialect, status, &value)
+    baudet_provider::judge_probe(dialect, status, &value)
 }
 
 fn progress_indicator(ui: &mut egui::Ui) {

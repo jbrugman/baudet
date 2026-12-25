@@ -180,12 +180,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "baudet-agent"
+version = "0.1.34"
+dependencies = [
+ "baudet-core",
+ "baudet-tool",
+ "baudet-tool-port",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "baudet-app"
 version = "0.1.34"
 dependencies = [
+ "baudet-agent",
  "baudet-backend",
  "baudet-core",
  "baudet-projects",
+ "baudet-provider",
+ "baudet-session",
  "baudet-settings",
  "baudet-store",
  "baudet-tool",
@@ -201,6 +216,7 @@ name = "baudet-backend"
 version = "0.1.34"
 dependencies = [
  "baudet-core",
+ "baudet-provider",
  "futures-util",
  "reqwest",
  "serde",
@@ -244,13 +260,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "baudet-provider"
+version = "0.1.34"
+dependencies = [
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "baudet-session"
+version = "0.1.34"
+dependencies = [
+ "baudet-core",
+ "baudet-store",
+ "tempfile",
+]
+
+[[package]]
 name = "baudet-settings"
 version = "0.1.34"
 dependencies = [
  "baudet-core",
  "baudet-i18n",
+ "baudet-provider",
  "baudet-store",
- "reqwest",
  "serde",
  "serde_json",
  "tempfile",
@@ -273,8 +308,10 @@ dependencies = [
 name = "baudet-tool"
 version = "0.1.34"
 dependencies = [
+ "baudet-agent",
  "baudet-core",
  "baudet-store",
+ "baudet-tool-port",
  "cap-std",
  "libc",
  "same-file",
@@ -288,16 +325,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "baudet-tool-port"
+version = "0.1.34"
+dependencies = [
+ "baudet-core",
+ "serde_json",
+]
+
+[[package]]
 name = "baudet-ui"
 version = "0.1.34"
 dependencies = [
  "arboard",
  "base64 0.22.1",
+ "baudet-agent",
  "baudet-app",
  "baudet-backend",
  "baudet-core",
  "baudet-i18n",
  "baudet-projects",
+ "baudet-provider",
  "baudet-settings",
  "baudet-store",
  "baudet-tool",

@@ -1,9 +1,9 @@
 use crate::palette;
 use crate::speech::SpeechLocale;
-use baudet_backend::protocol::Protocol;
 use baudet_i18n::{Key, Language, Texts};
+use baudet_provider::{ListingError, Model, Protocol, Provider};
 use baudet_settings::config::{Appearance, ContextStrategy, ToolMode};
-use baudet_settings::{ListingError, Model, ReadOutcome, Settings, SettingsFile, WriteError};
+use baudet_settings::{ReadOutcome, Settings, SettingsFile, WriteError};
 use egui::Ui;
 
 pub enum SettingsCommand {
@@ -16,6 +16,7 @@ pub enum SettingsCommand {
     Save(Box<Settings>),
     SaveAppearance(Appearance),
     SaveZoomFactor(f32),
+    SaveSidebarOpen { key: String, open: bool },
     SaveChatLayout { composer: i32, thinking: i32 },
     SaveReasoningVisibility(bool),
     LearnContext { key: String, tokens: u32 },
@@ -219,6 +220,7 @@ impl SettingsView {
         self.stored_context.right_divider = settings.right_divider;
         self.stored_context.right_panel_width = settings.right_panel_width;
         self.stored_context.diff_window_size = settings.diff_window_size;
+        self.stored_context.sidebar_open = settings.sidebar_open.clone();
         self.stored_context.files_divider = settings.files_divider;
         self.stored_context.composer_height = settings.composer_height;
         self.stored_context.thinking_height = settings.thinking_height;
@@ -285,6 +287,7 @@ impl SettingsView {
             right_divider: self.stored_context.right_divider,
             right_panel_width: self.stored_context.right_panel_width,
             diff_window_size: self.stored_context.diff_window_size,
+            sidebar_open: self.stored_context.sidebar_open.clone(),
             files_divider: self.stored_context.files_divider,
             composer_height: self.stored_context.composer_height,
             thinking_height: self.stored_context.thinking_height,
@@ -293,6 +296,10 @@ impl SettingsView {
             appearance: self.appearance(),
             zoom_factor: self.zoom_factor(),
         })
+    }
+
+    pub(crate) fn sidebar_open(&self) -> &std::collections::BTreeMap<String, bool> {
+        &self.stored_context.sidebar_open
     }
 
     pub(crate) fn zoom_factor(&self) -> f32 {
@@ -408,7 +415,7 @@ impl SettingsView {
             }
             SettingsEvent::ConnectionChanged(_) => {}
             SettingsEvent::ContextLearned { key, tokens } => {
-                if let Ok(endpoint) = baudet_settings::Provider::from_base_url(&self.base_url) {
+                if let Ok(endpoint) = Provider::from_base_url(&self.base_url) {
                     if key == baudet_store::window_key(endpoint.base_url(), self.model.as_deref().unwrap_or("")) {
                         self.model_window = Some(tokens);
                     }
@@ -1264,7 +1271,7 @@ mod tests {
         body, command_rows, endpoint_actions, mcp_rows, palette, save_row, speech_locale_row, split_trusted_lines, Key,
         Language, Reasoning, SettingsCommand, SettingsEvent, SettingsView, SpeechLocale, Texts, ToolMode,
     };
-    use baudet_settings::{ListingError, Model};
+    use baudet_provider::{ListingError, Model};
     use std::path::PathBuf;
 
     #[test]

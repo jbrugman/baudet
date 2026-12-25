@@ -1,0 +1,15 @@
+[package]
+name = "baudet-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+baudet-core = { workspace = true }
+baudet-tool-port = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+baudet-tool = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }

@@ -6,12 +6,12 @@ license.workspace = true
 
 [dependencies]
 baudet-core = { workspace = true }
+baudet-provider = { workspace = true }
 baudet-store = { workspace = true }
 baudet-i18n = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-reqwest = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

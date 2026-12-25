@@ -217,7 +217,7 @@ pub fn reduce(rows: &mut Rows, event: &ThreadEvent) -> bool {
             if let Some(reason) = incomplete_reason.as_deref().filter(|reason| {
                 !matches!(
                     *reason,
-                    baudet_tool::tool_loop::MISSING_COMPLETION | baudet_tool::tool_loop::APPROVAL_DENIED_REASON
+                    baudet_agent::tool_loop::MISSING_COMPLETION | baudet_agent::tool_loop::APPROVAL_DENIED_REASON
                 )
             }) {
                 rows.open(Item::Error(ErrorRow::build(turn_id, reason)));
