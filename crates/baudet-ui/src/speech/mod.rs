@@ -1,6 +1,6 @@
 #[cfg(all(target_os = "macos", not(test)))]
 mod macos;
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(test)))]
 mod unsupported;
 
 use std::sync::mpsc;
@@ -28,6 +28,7 @@ const SPEECH_LOCALES: &[SpeechLocale] = &[
     SpeechLocale { id: "es-ES", label: "Español (España)" },
 ];
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub(crate) enum SpeechEvent {
     Transcript(String),
     Finished,
