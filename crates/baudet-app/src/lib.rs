@@ -6,5 +6,6 @@ pub mod provider;
 pub mod reducer;
 pub mod session;
 
+pub use baudet_session::SessionError;
 pub use reducer::{reduce, Emitter, Rows};
 pub use session::{AppState, Sent};

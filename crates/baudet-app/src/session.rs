@@ -4,7 +4,7 @@ use crate::reducer::{reduce, Emitter, Rows};
 use baudet_agent::tool_loop::filter_completion_delta;
 use baudet_backend::{Backend, SendRequest, TurnHandle};
 use baudet_core::{Item, ItemKind, ItemStatus, Msg, ThreadEvent, Turn};
-use baudet_session::{sanitize_model_item, SessionManager};
+use baudet_session::{sanitize_model_item, SessionError, SessionManager};
 use baudet_store::session::Session;
 use baudet_store::Transcript;
 use std::collections::BTreeMap;
@@ -261,7 +261,7 @@ impl AppState {
             if let CompactionOutcome::Compacted { summary, folded }
             | CompactionOutcome::PartiallyCompacted { summary, folded, .. } = &outcome
             {
-                self.commit_compacted_context(&messages[*folded..], summary)?;
+                self.commit_compacted_context(&messages[*folded..], summary).map_err(|error| error.to_string())?;
             }
             Ok(outcome)
         })();
@@ -269,7 +269,7 @@ impl AppState {
         result
     }
 
-    fn commit_compacted_context(&self, retained: &[Msg], summary: &str) -> Result<(), String> {
+    fn commit_compacted_context(&self, retained: &[Msg], summary: &str) -> Result<(), SessionError> {
         self.sessions.commit_compacted_context(retained, summary)?;
         *self.last_turn.lock().unwrap() = None;
         Ok(())
@@ -591,7 +591,7 @@ impl AppState {
         self.sessions.transcript_len()
     }
 
-    pub fn load_older(&self, before_seq: u64) -> Result<usize, String> {
+    pub fn load_older(&self, before_seq: u64) -> Result<usize, SessionError> {
         let (older, older_seq) = self.sessions.older_window(before_seq)?;
         Ok(self.prepend_older(older, older_seq))
     }
@@ -620,7 +620,7 @@ impl AppState {
         }
     }
 
-    pub fn build_session(&self) -> Result<Session, String> {
+    pub fn build_session(&self) -> Result<Session, SessionError> {
         self.sessions.build_session(&self.model())
     }
 
@@ -630,7 +630,7 @@ impl AppState {
         session_id: &str,
         model: &str,
         project_id: Option<&str>,
-    ) -> Result<(Transcript, Session), String> {
+    ) -> Result<(Transcript, Session), SessionError> {
         self.sessions.open_store(root, session_id, model, project_id)
     }
 
@@ -680,7 +680,7 @@ impl AppState {
         self.sessions.close_transcript();
     }
 
-    pub fn reopen_transcript(&self, root: &std::path::Path, session_id: &str, model: &str) -> Result<(), String> {
+    pub fn reopen_transcript(&self, root: &std::path::Path, session_id: &str, model: &str) -> Result<(), SessionError> {
         self.sessions.reopen_transcript(root, session_id, model)
     }
 
@@ -718,7 +718,7 @@ impl AppState {
         }
     }
 
-    pub(crate) fn assign_acp_project(&self, project_id: String) -> Result<(), String> {
+    pub(crate) fn assign_acp_project(&self, project_id: String) -> Result<(), SessionError> {
         self.sessions.set_active_project(project_id)
     }
 
@@ -727,11 +727,11 @@ impl AppState {
         root: &std::path::Path,
         session_id: &str,
         project_id: Option<&str>,
-    ) -> Result<(), String> {
+    ) -> Result<(), SessionError> {
         self.sessions.attach_storage(root, session_id, &self.model(), project_id)
     }
 
-    pub fn with_persistence(self, root: &std::path::Path, model: &str) -> Result<AppState, String> {
+    pub fn with_persistence(self, root: &std::path::Path, model: &str) -> Result<AppState, SessionError> {
         self.on_session(root, &baudet_projects::new_session_id(), model, None)
     }
 
@@ -741,7 +741,7 @@ impl AppState {
         session_id: &str,
         model: &str,
         project_id: Option<&str>,
-    ) -> Result<AppState, String> {
+    ) -> Result<AppState, SessionError> {
         let items = self.sessions.open_session(root, session_id, model, project_id)?;
         self.turn_counter.fetch_max(Self::highest_turn_index(&items), Ordering::SeqCst);
         self.draw(&items);

@@ -70,6 +70,7 @@ fn every_key_in_the_sample_has_text_in_all_four_languages() {
         Key::TipBaseUrl,
         Key::HelpBodyChat,
         Key::AboutBody,
+        Key::McpStartupErrorsLabel,
     ];
     for lang in [Language::En, Language::Nl, Language::Fr, Language::De] {
         in_language(lang, || {

@@ -493,7 +493,7 @@ fn given_a_completed_ide_chat_when_the_agent_closes_then_baudet_can_continue_wit
     let backend = configured_backend(&settings, endpoint_from_settings(&settings).unwrap()).unwrap();
     let app = AppState::new(backend, settings.resolved_system_prompt());
     let open = || app.open_store(&client.root, id, "fixture-model", Some(&project.id));
-    assert!(matches!(open(), Err(reason) if reason.contains("open in the IDE")));
+    assert!(matches!(open(), Err(reason) if reason.to_string().contains("open in the IDE")));
     client.child.kill().unwrap();
     client.child.wait().unwrap();
 

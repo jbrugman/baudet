@@ -249,7 +249,7 @@ impl Session {
             .and_then(|catalog| catalog.update_workspace_access(&self.cwd, project.as_ref(), &name, bits, session_id))
             .map_err(|error| error.to_string())?;
         if self.app.persists() {
-            self.app.assign_acp_project(linked.id)?;
+            self.app.assign_acp_project(linked.id).map_err(|error| error.to_string())?;
         }
         Ok(format!("Project access for {}: {}.", linked.name, access_label(bits)))
     }
@@ -287,7 +287,9 @@ impl Session {
             *lock = Some(baudet_store::Rollout::hold_for_acp(&root, id).map_err(|error| error.to_string())?);
         }
         let project = Self::linked_project(&self.cwd);
-        self.app.attach_acp_storage(&root, id, project.as_ref().map(|project| project.id.as_str()))
+        self.app
+            .attach_acp_storage(&root, id, project.as_ref().map(|project| project.id.as_str()))
+            .map_err(|error| error.to_string())
     }
 
     fn save_turn(&self, id: &str, text: &str) -> Result<(), String> {

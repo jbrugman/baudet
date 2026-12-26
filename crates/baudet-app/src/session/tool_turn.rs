@@ -6,8 +6,8 @@ use baudet_agent::tool_loop::{ItemSink, LoopOutcome, LoopRun, ToolLoop};
 use baudet_agent::turn_source::{TurnFuture, TurnRequest, TurnSource};
 use baudet_backend::{Backend, SendRequest};
 use baudet_core::{
-    AgentMessageItem, ApprovalDecision, ApprovalRequest, CommandExecutionItem, FileChangeItem, ImageItem, Item,
-    ItemKind, ItemStatus, Msg, ReasoningItem, ThreadEvent, ToolCallItem, UserMessageItem,
+    AgentMessageItem, ApprovalDecision, ApprovalRequest, CommandExecutionItem, ErrorItem, FileChangeItem, ImageItem,
+    Item, ItemKind, ItemStatus, Msg, ReasoningItem, ThreadEvent, ToolCallItem, UserMessageItem,
 };
 use baudet_projects::{agent_instructions::AgentInstructions, tool_gate, FolderPermission, Project};
 use baudet_settings::{config::ToolMode, Settings};
@@ -182,6 +182,13 @@ impl AppState {
         }
         if full_tools {
             tools.extend(run.servers.tools(&s.mcp_servers, &run.cancelled));
+            for error in run.servers.take_new_startup_errors() {
+                sink.completed(Item::Error(ErrorItem {
+                    item_id: sink.next_item_id(),
+                    message: format!("MCP server `{}`: {}", error.server, error.error),
+                    status: ItemStatus::Failed,
+                }));
+            }
         }
         let names: Vec<&str> = tools.iter().map(|tool| tool.name()).collect();
         let extra: Vec<ExtraTool> = tools
@@ -353,7 +360,10 @@ impl AppState {
             };
             let saved = retained
                 .ok_or_else(|| "the compacted history changed before it could be saved".to_owned())
-                .and_then(|retained| self.commit_compacted_context(&retained, replay.summary.as_deref().unwrap()));
+                .and_then(|retained| {
+                    self.commit_compacted_context(&retained, replay.summary.as_deref().unwrap())
+                        .map_err(|error| error.to_string())
+                });
             if let Err(error) = saved {
                 failure = Some(format!("Automatic compaction could not be saved: {error}"));
             } else if let Some(observe) = observe {

@@ -1231,6 +1231,83 @@ fn mcp_is_advertised_and_approved_without_project_write_access() {
 }
 
 #[test]
+fn given_an_mcp_server_that_fails_to_start_when_tool_turns_run_then_the_error_names_the_server_once() {
+    use baudet_app::session::tool_turn::ToolTurn;
+    use baudet_settings::Settings;
+    use baudet_tool::mcp::McpServers;
+    use std::sync::atomic::AtomicBool;
+
+    let root = scratch("mcp-startup-error");
+    let completed = || {
+        vec![ThreadEvent::TurnCompleted {
+            thread_id: "th_1".into(),
+            turn_id: "tu_1".into(),
+            response_id: None,
+            usage: None,
+            final_event: Some("response.completed".into()),
+            end_turn: None,
+            message_phase: None,
+            incomplete_reason: None,
+        }]
+    };
+    let (_, state) = persistent(&root, vec![completed(), completed(), completed()]);
+    let mut servers = McpServers::default();
+    let mut settings = Settings::default();
+    settings.mcp_servers.push(baudet_core::mcp::McpServerConfig {
+        id: "broken".into(),
+        command: "/nonexistent/baudet-mcp-fixture".into(),
+        args: vec![],
+        env: Default::default(),
+        enabled: true,
+        timeout_seconds: Some(1),
+    });
+    let mut run = |settings: &Settings| {
+        state
+            .run_tools(
+                "Hello",
+                None,
+                ToolTurn {
+                    project: None,
+                    settings,
+                    servers: &mut servers,
+                    approval: Arc::new(|_| ApprovalDecision::Decline),
+                    cancelled: Arc::new(AtomicBool::new(false)),
+                },
+            )
+            .unwrap();
+    };
+    let startup_errors = || {
+        state
+            .rows()
+            .iter()
+            .filter_map(|item| match item {
+                Item::Error(error) if error.message.contains("MCP server `broken`") => Some(error.message.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    run(&settings);
+    let errors = startup_errors();
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].contains("broken"), "missing server id: {}", errors[0]);
+    run(&settings);
+    assert_eq!(startup_errors().len(), 1, "a repeated failure does not add another error row");
+
+    settings.mcp_servers = vec![baudet_core::mcp::McpServerConfig {
+        id: "working".into(),
+        command: std::env::current_exe().unwrap().to_str().unwrap().into(),
+        args: vec!["--exact".into(), "mcp_echo_fixture".into(), "--nocapture".into()],
+        env: [("BAUDET_MCP_ECHO_FIXTURE".into(), "1".into())].into_iter().collect(),
+        enabled: true,
+        timeout_seconds: Some(5),
+    }];
+    run(&settings);
+    assert!(servers.startup_errors().is_empty(), "a server that starts has no current startup error");
+    assert_eq!(startup_errors().len(), 1, "recovery does not add an error row");
+}
+
+#[test]
 fn given_two_native_tool_calls_when_responses_continues_then_the_verification_tool_runs_in_the_same_turn() {
     use baudet_app::session::tool_turn::ToolTurn;
     use baudet_backend::transport::{Credential, Endpoint, ResponsesBackend};

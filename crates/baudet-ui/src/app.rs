@@ -3285,6 +3285,7 @@ fn worker_loop(
                 let tool_cancelled = Arc::clone(&cancelled);
                 let approvals = Arc::clone(&approvals);
                 let servers = Arc::clone(&servers);
+                let report_servers = Arc::clone(&servers);
                 let steering = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
                 let tool_steering = Arc::clone(&steering);
                 let drain = std::thread::spawn(move || {
@@ -3380,6 +3381,7 @@ fn worker_loop(
                     }
                 }
                 let failure = drain.join().ok().flatten();
+                let startup_errors = report_servers.lock().unwrap().startup_errors().to_vec();
                 let mut rejected_draft = rejected_drafts.pop_front();
                 let mut pending = steering.lock().unwrap();
                 if !pending.is_empty() {
@@ -3402,9 +3404,11 @@ fn worker_loop(
                         learned_windows.insert(key.clone(), tokens);
                         let _ = settings_tx.send(SettingsCommand::LearnContext { key, tokens });
                     }
+                    let _ = settings_tx.send(SettingsCommand::McpStartupErrors(startup_errors));
                     publish(&state, false, &catalog, Some(Texts::get(Key::ContextOverflow).to_owned()), rejected_draft);
                     continue;
                 }
+                let _ = settings_tx.send(SettingsCommand::McpStartupErrors(startup_errors));
                 publish(&state, false, &catalog, failure, rejected_draft);
                 continue;
             }
@@ -3543,7 +3547,7 @@ fn load_session(
                 loading: false,
                 context: None,
                 has_more_older: state.paging().0,
-                reason: Some(reason),
+                reason: Some(reason.to_string()),
                 rejected_draft: None,
                 compaction: None,
             });
@@ -3594,6 +3598,9 @@ fn settings_worker_loop(
             | SettingsCommand::ClearMcpAllow
             | SettingsCommand::AllowMcp(_)) => {
                 update_mcp(command, &report);
+            }
+            SettingsCommand::McpStartupErrors(errors) => {
+                let _ = report.send(SettingsEvent::McpStartupErrors(errors));
             }
             SettingsCommand::Fetch { endpoint, api_key } => {
                 let result = Provider::with_key(&endpoint, api_key).and_then(|provider| {

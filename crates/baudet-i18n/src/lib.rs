@@ -413,6 +413,7 @@ pub enum Key {
     TipApplyMcp,
     TipClearMcpAllow,
     McpDropped,
+    McpStartupErrorsLabel,
     ApprovalMcpHeading,
     ImageRemoveButton,
     ImageAttached,
@@ -956,6 +957,7 @@ By dropping cloud-first assumptions and putting real telemetry on screen, Baudet
         Key::TipApplyMcp => r"Parse each line as a JSON MCP server config; invalid lines are dropped.",
         Key::TipClearMcpAllow => r"Remove every always-allowed server, so every MCP tool asks again.",
         Key::McpDropped => r"MCP servers applied; {0} line(s) dropped as not valid server JSON",
+        Key::McpStartupErrorsLabel => r"MCP startup errors",
         Key::ApprovalMcpHeading => r"Run external MCP tool {1} from `{0}`?",
         Key::ImageRemoveButton => r"Remove",
         Key::ImageAttached => r"(image attached) ",
@@ -1476,6 +1478,7 @@ Door cloud-first aannames los te laten en echte telemetrie in beeld te brengen, 
         Key::TipApplyMcp => r"Parse elke regel als een JSON MCP-serverconfig; ongeldige regels worden verwijderd.",
         Key::TipClearMcpAllow => r"Verwijder elke altijd-toegestane server, zodat elke MCP-tool opnieuw vraagt.",
         Key::McpDropped => r"MCP-servers toegepast; {0} regel(s) verwijderd omdat het geen geldige server-JSON is",
+        Key::McpStartupErrorsLabel => r"MCP-opstartfouten",
         Key::ApprovalMcpHeading => r"Externe MCP-tool {1} van `{0}` uitvoeren?",
         Key::ImageRemoveButton => r"Verwijderen",
         Key::ImageAttached => r"(afbeelding toegevoegd) ",
@@ -2008,6 +2011,7 @@ En abandonnant les réflexes cloud-first et en affichant une télémétrie réel
         Key::McpDropped => {
             r"Serveurs MCP appliqués ; {0} ligne(s) écartée(s) car ce n'est pas un JSON de serveur valide"
         }
+        Key::McpStartupErrorsLabel => r"Erreurs de démarrage MCP",
         Key::ApprovalMcpHeading => r"Exécuter l'outil MCP externe {1} de `{0}` ?",
         Key::ImageRemoveButton => r"Retirer",
         Key::ImageAttached => r"(image jointe) ",
@@ -2538,6 +2542,7 @@ Indem Baudet Cloud-first-Annahmen ablegt und echte Telemetrie anzeigt, können d
         }
         Key::TipClearMcpAllow => r"Alle immer erlaubten Server entfernen, damit jedes MCP-Tool erneut fragt.",
         Key::McpDropped => r"MCP-Server angewendet; {0} Zeile(n) verworfen, weil sie kein gültiges Server-JSON sind",
+        Key::McpStartupErrorsLabel => r"MCP-Startfehler",
         Key::ApprovalMcpHeading => r"Externes MCP-Tool {1} von `{0}` ausführen?",
         Key::ImageRemoveButton => r"Entfernen",
         Key::ImageAttached => r"(Bild angehängt) ",

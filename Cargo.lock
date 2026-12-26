@@ -276,6 +276,7 @@ dependencies = [
  "baudet-core",
  "baudet-store",
  "tempfile",
+ "thiserror 1.0.69",
 ]
 
 [[package]]

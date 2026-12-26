@@ -6,6 +6,16 @@ use baudet_store::{repository, Transcript};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error("dit gesprek heeft geen opslag-map")]
+    NoStorage,
+    #[error("{0}")]
+    Persist(String),
+}
+
 /// Owns the active session and its optional storage handle without owning display state or transport.
 pub struct SessionManager {
     transcript: Mutex<Option<Transcript>>,
@@ -57,10 +67,9 @@ impl SessionManager {
         session_id: &str,
         model: &str,
         project_id: Option<&str>,
-    ) -> Result<(Transcript, Session), String> {
-        baudet_store::Rollout::require_acp_closed(root, session_id).map_err(|error| error.to_string())?;
-        let opened =
-            Transcript::open_or_create(root, session_id, Some(model), None).map_err(|error| error.to_string())?;
+    ) -> Result<(Transcript, Session), SessionError> {
+        baudet_store::Rollout::require_acp_closed(root, session_id)?;
+        let opened = Transcript::open_or_create(root, session_id, Some(model), None)?;
         let mut session = match opened.build(model) {
             Ok(session) => session,
             Err(_) => Session::new(session_id, model),
@@ -75,11 +84,10 @@ impl SessionManager {
     }
 
     /// Reads an older page from storage.
-    pub fn older_window(&self, before_seq: u64) -> Result<(Vec<Item>, Option<u64>), String> {
+    pub fn older_window(&self, before_seq: u64) -> Result<(Vec<Item>, Option<u64>), SessionError> {
         let transcript = self.transcript.lock().unwrap();
-        let transcript = transcript.as_ref().ok_or("dit gesprek heeft geen opslag-map")?;
-        let window =
-            transcript.items_window(repository::page::SCROLL, Some(before_seq)).map_err(|error| error.to_string())?;
+        let transcript = transcript.as_ref().ok_or(SessionError::NoStorage)?;
+        let window = transcript.items_window(repository::page::SCROLL, Some(before_seq))?;
         Ok((window.items, window.older_seq))
     }
 
@@ -130,9 +138,8 @@ impl SessionManager {
         session_id: &str,
         model: &str,
         project_id: Option<&str>,
-    ) -> Result<Vec<Item>, String> {
-        let opened =
-            Transcript::open_or_create(root, session_id, Some(model), None).map_err(|error| error.to_string())?;
+    ) -> Result<Vec<Item>, SessionError> {
+        let opened = Transcript::open_or_create(root, session_id, Some(model), None)?;
         let mut active = match opened.build(model) {
             Ok(session) => session,
             Err(_) => Session::new(session_id, model),
@@ -145,10 +152,10 @@ impl SessionManager {
         Ok(items)
     }
 
-    pub fn build_session(&self, fallback_model: &str) -> Result<Session, String> {
+    pub fn build_session(&self, fallback_model: &str) -> Result<Session, SessionError> {
         let transcript = self.transcript.lock().unwrap();
-        let transcript = transcript.as_ref().ok_or("dit gesprek heeft geen opslag-map")?;
-        let mut session = transcript.build(fallback_model).map_err(|error| error.to_string())?;
+        let transcript = transcript.as_ref().ok_or(SessionError::NoStorage)?;
+        let mut session = transcript.build(fallback_model)?;
         if session.model.trim().is_empty() {
             session.model = fallback_model.to_owned();
         }
@@ -167,7 +174,7 @@ impl SessionManager {
         *self.transcript.lock().unwrap() = None;
     }
 
-    pub fn reopen_transcript(&self, root: &Path, session_id: &str, model: &str) -> Result<(), String> {
+    pub fn reopen_transcript(&self, root: &Path, session_id: &str, model: &str) -> Result<(), SessionError> {
         let (transcript, _) = self.open_store(root, session_id, model, None)?;
         *self.transcript.lock().unwrap() = Some(transcript);
         Ok(())
@@ -191,11 +198,11 @@ impl SessionManager {
     }
 
     /// Commits a compaction result to the transcript and active session before memory is changed further.
-    pub fn commit_compacted_context(&self, retained: &[Msg], summary: &str) -> Result<(), String> {
+    pub fn commit_compacted_context(&self, retained: &[Msg], summary: &str) -> Result<(), SessionError> {
         let mut transcript = self.transcript.lock().unwrap();
         let mut active = self.active.lock().unwrap();
         if let Some(transcript) = transcript.as_mut() {
-            transcript.compact_context(&mut active, retained, summary).map_err(|error| error.to_string())?;
+            transcript.compact_context(&mut active, retained, summary)?;
             active.persisted_messages = retained.len();
         }
         active.messages = retained.to_vec();
@@ -204,10 +211,10 @@ impl SessionManager {
         Ok(())
     }
 
-    pub fn set_active_project(&self, project_id: String) -> Result<(), String> {
+    pub fn set_active_project(&self, project_id: String) -> Result<(), SessionError> {
         self.active.lock().unwrap().project_id = Some(project_id.clone());
         self.switch_project(Some(project_id));
-        self.persist().map_or(Ok(()), Err)
+        self.persist().map_or(Ok(()), |error| Err(SessionError::Persist(error)))
     }
 
     pub fn attach_storage(
@@ -216,9 +223,8 @@ impl SessionManager {
         session_id: &str,
         model: &str,
         project_id: Option<&str>,
-    ) -> Result<(), String> {
-        let opened =
-            Transcript::open_or_create(root, session_id, Some(model), None).map_err(|error| error.to_string())?;
+    ) -> Result<(), SessionError> {
+        let opened = Transcript::open_or_create(root, session_id, Some(model), None)?;
         let mut active = self.active.lock().unwrap();
         active.session_id = session_id.to_owned();
         active.model = model.to_owned();

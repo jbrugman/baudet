@@ -21,7 +21,7 @@ Source is [Harness Engineering, §16](https://arxiv.org/pdf/2609.00006#page=67).
 11. **Declarative safety and a non-overridable floor — Partial.** A bundled hard-rule table takes precedence over approval, recognized read-only commands and saved grants. **Remaining** Expand policy coverage based on observed needs and add independently configurable rules if a shared deployment requires them.
 12. **Single-agent first — Done.** One agent per turn with parallel execution of eligible tool calls. **Follow-up** Require evidence of a context-isolated workflow before adding delegation.
 13. **ACP host integration — Done.** Editors can launch the ACP server with `baudet-ui --acp` and use the shared Rust runtime for chat and project file tools.
-14. **Skills and MCP — Done.** Project Skills provide workflows and MCP connects external tools. **Follow-up** Add provenance and trust management if Baudet adds third-party skill installation.
+14. **Skills and MCP — Done.** Project Skills provide workflows and MCP connects external tools, and startup errors are shown alongside the affected server. **Follow-up** Add provenance and trust management if Baudet adds third-party skill installation.
 15. **Avoid generic agent frameworks — Done.** The Rust runtime owns streaming, turns, policies and tool execution. **Follow-up** Retain direct visibility into requests and responses as integrations grow.
 16. **Avoid a vector index for code — Done.** Code retrieval uses deterministic tools. **Follow-up** Reconsider only if a held-out local task set shows a measurable benefit.
 17. **Task-oriented tool APIs — Done.** Built-in tools group common operations and external APIs enter through MCP. **Follow-up** Keep new integrations focused on useful tasks.
@@ -29,16 +29,14 @@ Source is [Harness Engineering, §16](https://arxiv.org/pdf/2609.00006#page=67).
 
 ## P2 — Workspace security
 -  **Done.** Recover interrupted staged project writeback from a Baudet-managed journal. Forced-termination tests cover restoration and preserve independent edits.
--  Make direct `edit_file` writes crash-safe.
+-  **Done.** Make direct `edit_file` writes crash-safe through private staged siblings and atomic replacement, including undo.
 
 ## P3 — Reliability and storage
 
--  Report process wait failures as execution errors.
-      Show MCP startup errors alongside the affected server.
-      **Prompt:** Report when stdout or stderr capture ends before EOF, keep the drain wait bounded, and count omitted bytes from the raw byte buffers. Verify the reporting with incomplete output and truncated multibyte text.
+-  **Done.** Report process wait failures as execution errors, keep the stdout and stderr drain wait bounded, and count omitted bytes from the raw byte buffers.
+-  Report when stdout or stderr capture ends before EOF. Verify the reporting with incomplete output and truncated multibyte text.
 -  **Done.** Atomically replace settings, compacted transcripts, and rewritten session history through uniquely named private temporary files. Test concurrent saves and failed replacement.
--  Open the window immediately when the protocol is missing or the server is unreachable.
-      Let **Scan endpoint** start discovery.
+-  **Done.** Open the window immediately when the protocol is missing or the server is unreachable, and let **Scan endpoint** start discovery.
 -  **Done.** Mark streams that end without a provider completion signal as incomplete and suppress tool calls from the interrupted turn.
 -  Finish the turn with an error when a parallel tool fails.
       Enforce thread safety for shared callbacks through Rust's type system.

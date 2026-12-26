@@ -7,6 +7,7 @@ use baudet_settings::{ReadOutcome, Settings, SettingsFile, WriteError};
 use egui::Ui;
 
 pub enum SettingsCommand {
+    McpStartupErrors(Vec<baudet_tool::mcp::McpStartupError>),
     ApplyMcp { servers: String, allowed: String },
     ClearMcpAllow,
     AllowMcp(String),
@@ -26,6 +27,7 @@ pub enum SettingsCommand {
 }
 
 pub enum SettingsEvent {
+    McpStartupErrors(Vec<baudet_tool::mcp::McpStartupError>),
     McpUpdated {
         servers: Vec<baudet_core::mcp::McpServerConfig>,
         allowed: Vec<String>,
@@ -77,6 +79,7 @@ pub struct SettingsView {
     trusted_text: String,
     mcp_servers_text: String,
     mcp_allow_text: String,
+    mcp_startup_errors: Vec<baudet_tool::mcp::McpStartupError>,
     auto_allow_text: String,
     api_key: String,
     api_key_env_var: String,
@@ -422,9 +425,11 @@ impl SettingsView {
                 }
                 self.stored_context.record_context_window(key, tokens);
             }
+            SettingsEvent::McpStartupErrors(errors) => self.mcp_startup_errors = errors,
             SettingsEvent::McpUpdated { servers, allowed, refresh_servers, status, outcome } => match outcome {
                 Ok(()) => {
                     if refresh_servers {
+                        self.mcp_startup_errors.clear();
                         self.mcp_servers_text = mcp_text(&servers);
                     }
                     self.mcp_allow_text = allowed.join("\n");
@@ -704,6 +709,12 @@ fn mcp_rows(ui: &mut Ui, view: &mut SettingsView, commands: &mut Vec<SettingsCom
             commands.push(SettingsCommand::ClearMcpAllow);
         }
     });
+    if !view.mcp_startup_errors.is_empty() {
+        ui.colored_label(palette::GIT_DELETED, Texts::get(Key::McpStartupErrorsLabel));
+        for error in &view.mcp_startup_errors {
+            ui.colored_label(palette::GIT_DELETED, format!("{}: {}", error.server, error.error));
+        }
+    }
 }
 
 fn language_row(ui: &mut Ui, view: &mut SettingsView, above: f32) {
@@ -1305,6 +1316,33 @@ mod tests {
             assert!(labels.contains(&label.as_str()), "missing preview {label:?}: {labels:?}");
         }
         assert!(commands.is_empty());
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn given_an_mcp_startup_error_when_the_settings_are_drawn_then_the_error_names_the_affected_server() {
+        let ctx = egui::Context::default();
+        let mut view = SettingsView::new();
+        view.apply_event(SettingsEvent::McpStartupErrors(vec![baudet_tool::mcp::McpStartupError {
+            server: "broken".into(),
+            error: "could not start".into(),
+        }]));
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 600.0))),
+            ..Default::default()
+        };
+        let mut commands = Vec::new();
+        let output = ctx.run_ui(input, |ui| mcp_rows(ui, &mut view, &mut commands));
+        let labels: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .collect();
+        assert!(labels.contains(&Texts::get(Key::McpStartupErrorsLabel)), "{labels:?}");
+        assert!(labels.contains(&"broken: could not start"), "{labels:?}");
         output.drop_without_applying_deltas();
     }
 

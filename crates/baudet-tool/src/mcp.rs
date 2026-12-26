@@ -176,9 +176,17 @@ struct Connection {
     tools: Vec<Value>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpStartupError {
+    pub server: String,
+    pub error: String,
+}
+
 #[derive(Default)]
 pub struct McpServers {
     connections: HashMap<String, Connection>,
+    errors: Vec<McpStartupError>,
+    reported: HashMap<String, String>,
 }
 
 impl McpServers {
@@ -191,6 +199,7 @@ impl McpServers {
             configs.iter().any(|cfg| cfg.enabled && &cfg.id == id && *cfg == conn.config)
                 && !conn.client.lock().unwrap().broken
         });
+        self.errors.clear();
         let mut result: Vec<Box<dyn Tool + Send + Sync>> = Vec::new();
         let mut names = HashSet::new();
         for config in configs.iter().filter(|cfg| cfg.enabled && cfg.valid()) {
@@ -198,8 +207,20 @@ impl McpServers {
                 break;
             }
             if !self.connections.contains_key(&config.id) {
-                let Ok(mut client) = Client::start(config, cancelled) else { continue };
-                let Ok(tools) = client.list_tools(cancelled) else { continue };
+                let mut client = match Client::start(config, cancelled) {
+                    Ok(client) => client,
+                    Err(error) => {
+                        self.errors.push(McpStartupError { server: config.id.clone(), error });
+                        continue;
+                    }
+                };
+                let tools = match client.list_tools(cancelled) {
+                    Ok(tools) => tools,
+                    Err(error) => {
+                        self.errors.push(McpStartupError { server: config.id.clone(), error });
+                        continue;
+                    }
+                };
                 self.connections.insert(
                     config.id.clone(),
                     Connection { config: config.clone(), client: Arc::new(Mutex::new(client)), tools },
@@ -234,6 +255,22 @@ impl McpServers {
             }
         }
         result
+    }
+
+    pub fn startup_errors(&self) -> &[McpStartupError] {
+        &self.errors
+    }
+
+    pub fn take_new_startup_errors(&mut self) -> Vec<McpStartupError> {
+        let current: HashMap<_, _> =
+            self.errors.iter().map(|error| (error.server.clone(), error.error.clone())).collect();
+        self.reported.retain(|server, error| current.get(server) == Some(error));
+        let new =
+            self.errors.iter().filter(|error| !self.reported.contains_key(&error.server)).cloned().collect::<Vec<_>>();
+        for error in &new {
+            self.reported.insert(error.server.clone(), error.error.clone());
+        }
+        new
     }
 }
 
@@ -367,5 +404,27 @@ mod tests {
         drop(tools);
         manager.tools(&[], &running);
         assert!(manager.connections.is_empty());
+    }
+
+    #[test]
+    fn given_an_mcp_server_that_cannot_start_when_tools_are_discovered_then_the_error_names_the_server() {
+        let config = McpServerConfig {
+            id: "broken".into(),
+            command: "/nonexistent/baudet-mcp-fixture".into(),
+            args: vec![],
+            env: Default::default(),
+            enabled: true,
+            timeout_seconds: Some(1),
+        };
+        let running = Arc::new(AtomicBool::new(false));
+        let mut manager = McpServers::default();
+        assert!(manager.tools(&[config], &running).is_empty());
+        let errors = manager.startup_errors();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].server, "broken");
+        assert!(!errors[0].error.is_empty());
+
+        manager.tools(&[], &running);
+        assert!(manager.startup_errors().is_empty());
     }
 }

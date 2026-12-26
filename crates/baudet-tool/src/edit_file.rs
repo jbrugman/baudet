@@ -12,7 +12,6 @@ use same_file::Handle;
 use serde_json::{json, Value};
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 #[derive(Debug, Default)]
 pub struct EditFileTool;
@@ -176,29 +175,37 @@ impl TextFileSnapshot {
     }
 
     pub fn save(&self, updated: &str) -> Result<(), TextFileSaveError> {
-        let verify = || {
-            let mut current = self.target.reopen(true).map_err(|error| match error.kind() {
-                io::ErrorKind::NotFound => TextFileSaveError::Changed,
-                _ => TextFileSaveError::Io(error),
+        self.target.replace_verified(&self.target.preview, &self.text, updated).map(drop).map_err(Into::into)
+    }
+}
+
+impl EditTarget {
+    /// Replace a verified file through a private staged sibling and an atomic rename.
+    /// Returns the handle of the new inode so a later undo can guard its own write.
+    fn replace_verified(&self, expected: &Handle, expected_text: &str, updated: &str) -> Result<Handle, ReplaceError> {
+        let verify = || -> Result<Handle, ReplaceError> {
+            let mut current = self.reopen(true).map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound => ReplaceError::Changed,
+                _ => ReplaceError::Io(error),
             })?;
             let mut bytes = Vec::new();
-            current.as_file_mut().take(self.text.len() as u64 + 1).read_to_end(&mut bytes)?;
-            if current != self.target.preview || bytes != self.text.as_bytes() {
-                return Err(TextFileSaveError::Changed);
+            current.as_file_mut().take(expected_text.len() as u64 + 1).read_to_end(&mut bytes)?;
+            if current != *expected || bytes != expected_text.as_bytes() {
+                return Err(ReplaceError::Changed);
             }
             Ok(current)
         };
 
         let current = verify()?;
-        let canonical = self.target.resolved.canonicalize()?;
+        let canonical = self.resolved.canonicalize()?;
         let relative = canonical
-            .strip_prefix(&self.target.root)
+            .strip_prefix(&self.root)
             .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "path leaves the project folder"))?;
         let (Some(parent), Some(name)) = (relative.parent(), relative.file_name()) else {
-            return Err(TextFileSaveError::Changed);
+            return Err(ReplaceError::Changed);
         };
         let parent = if parent.as_os_str().is_empty() { Path::new(".") } else { parent };
-        let directory = self.target.project.open_dir(parent)?;
+        let directory = self.project.open_dir(parent)?;
         let directory_identity = Handle::from_file(directory.try_clone()?.into_std_file())?;
         let permissions = current.as_file().metadata()?.permissions();
         let mut options = OpenOptions::new();
@@ -212,28 +219,50 @@ impl TextFileSnapshot {
         let mut stage = tempfile::Builder::new()
             .prefix(".baudet-edit-")
             .disable_cleanup(true)
-            .make_in(&self.target.root, |path| directory.open_with(path.file_name().unwrap(), &options))?;
+            .make_in(&self.root, |path| directory.open_with(path.file_name().unwrap(), &options))?;
         let staged_name = stage.path().file_name().unwrap().to_owned();
-        let written = (|| {
+        let written = (|| -> Result<Handle, ReplaceError> {
             stage.as_file_mut().write_all(updated.as_bytes())?;
             stage.as_file().try_clone()?.into_std().set_permissions(permissions)?;
             stage.as_file().sync_all()?;
             verify()?;
-            if Handle::from_file(self.target.project.open_dir(parent)?.into_std_file())? != directory_identity
-                || Handle::from_file(directory.open(name)?.into_std())? != self.target.preview
+            if Handle::from_file(self.project.open_dir(parent)?.into_std_file())? != directory_identity
+                || Handle::from_file(directory.open(name)?.into_std())? != *expected
                 || Handle::from_file(directory.open(&staged_name)?.into_std())?
                     != Handle::from_file(stage.as_file().try_clone()?.into_std())?
             {
-                return Err(TextFileSaveError::Changed);
+                return Err(ReplaceError::Changed);
             }
+            let written = Handle::from_file(stage.as_file().try_clone()?.into_std())?;
             drop(stage);
             directory.rename(&staged_name, &directory, name)?;
-            Ok(())
+            Ok(written)
         })();
         if written.is_err() {
             let _ = directory.remove_file(&staged_name);
         }
         written
+    }
+}
+
+#[derive(Debug)]
+enum ReplaceError {
+    Changed,
+    Io(io::Error),
+}
+
+impl From<io::Error> for ReplaceError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<ReplaceError> for TextFileSaveError {
+    fn from(error: ReplaceError) -> Self {
+        match error {
+            ReplaceError::Changed => Self::Changed,
+            ReplaceError::Io(error) => Self::Io(error),
+        }
     }
 }
 
@@ -243,13 +272,6 @@ fn contents(handle: &mut Handle) -> io::Result<String> {
     let mut text = String::new();
     file.read_to_string(&mut text)?;
     Ok(text)
-}
-
-fn replace_contents(handle: &mut Handle, text: &str) -> io::Result<()> {
-    let file = handle.as_file_mut();
-    file.rewind()?;
-    file.write_all(text.as_bytes())?;
-    file.set_len(text.len() as u64)
 }
 
 fn write_if_approved(
@@ -285,19 +307,17 @@ fn write_if_approved(
     if current != original {
         return fail(format!("{rel} changed since the preview; not overwriting a newer edit"));
     }
-    if let Err(error) = replace_contents(&mut file, updated) {
-        return fail(format!("writing {rel} failed: {error}"));
-    }
-    let file = Mutex::new(file);
+    let written = match target.replace_verified(&target.preview, original, updated) {
+        Ok(written) => written,
+        Err(ReplaceError::Changed) => {
+            return fail(format!("{rel} changed since the preview; not overwriting a newer edit"));
+        }
+        Err(ReplaceError::Io(error)) => return fail(format!("writing {rel} failed: {error}")),
+    };
     let restore = original.to_owned();
     let expected = updated.to_owned();
     let undo: Undo = Box::new(move || {
-        let Ok(mut file) = file.lock() else { return };
-        if target.reopen(false).is_ok_and(|current| current == *file)
-            && contents(&mut file).is_ok_and(|current| current == expected)
-        {
-            let _ = replace_contents(&mut file, &restore);
-        }
+        let _ = target.replace_verified(&written, &expected, &restore);
     });
     ToolResult {
         ok: true,
@@ -372,6 +392,15 @@ mod tests {
         let recorder = Recorder::new(answer);
         let result = edit(root, args, &recorder);
         (result, recorder)
+    }
+
+    fn assert_no_staged_files(dir: &StdPath) {
+        let leftovers: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name.to_string_lossy().starts_with(".baudet-edit-"))
+            .collect();
+        assert!(leftovers.is_empty(), "staged files were left behind: {leftovers:?}");
     }
 
     #[test]
@@ -608,6 +637,51 @@ mod tests {
         let undo = result.undo.expect("een gelande write draagt zijn handgreep mee");
         undo();
         assert_eq!(fs::read_to_string(&file).unwrap(), "eerste regel\n");
+    }
+
+    #[test]
+    fn given_an_approved_edit_when_the_file_is_replaced_then_open_readers_keep_the_complete_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("notes.txt");
+        let original = "eerste regel\n".repeat(64);
+        let updated = original.replace("eerste", "tweede");
+        fs::write(&file, &original).unwrap();
+        let mut reader = fs::File::open(&file).unwrap();
+
+        let (result, _) = edit_with(
+            true,
+            dir.path(),
+            json!({"file": "notes.txt", "edits": [{"old_text": "eerste", "new_text": "tweede", "replace_all": true}]}),
+        );
+        assert!(result.ok, "{}", result.output);
+
+        let mut seen_by_reader = String::new();
+        reader.read_to_string(&mut seen_by_reader).unwrap();
+        assert_eq!(seen_by_reader, original, "an open reader must keep seeing the complete original");
+        assert_eq!(fs::read_to_string(&file).unwrap(), updated);
+        assert_no_staged_files(dir.path());
+    }
+
+    #[test]
+    fn given_a_landed_edit_when_it_is_undone_then_open_readers_keep_the_complete_updated_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("notes.txt");
+        fs::write(&file, "eerste regel\n").unwrap();
+        let (result, _) = edit_with(
+            true,
+            dir.path(),
+            json!({"file": "notes.txt", "edits": [{"old_text": "eerste", "new_text": "tweede"}]}),
+        );
+        assert!(result.ok, "{}", result.output);
+        let mut reader = fs::File::open(&file).unwrap();
+
+        result.undo.unwrap()();
+
+        let mut seen_by_reader = String::new();
+        reader.read_to_string(&mut seen_by_reader).unwrap();
+        assert_eq!(seen_by_reader, "tweede regel\n");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "eerste regel\n");
+        assert_no_staged_files(dir.path());
     }
 
     #[test]
